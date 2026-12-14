@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "glimps"
+version = "0.8.1.dev0"
+description = "Gupta Lab Integrated Microbial Phylogeny and Supermatrix (GLIMPS) Pipeline — Python 3 port (work in progress)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "GPL-3.0" }
+authors = [
+    { name = "Mobolaji Adeolu" },
+]
+dependencies = []
+
+[project.optional-dependencies]
+# DendroPy is used opportunistically by the FastTree/RAxML steps to
+# ladderize the final tree; without it the raw tree file is copied instead.
+dendropy = ["dendropy"]
+test = ["pytest"]
+
+# No restructuring in this port: the two top-level modules stay as-is.
+[project.scripts]
+glimps = "GLIMPS_Pipeline:main"
+
+[tool.setuptools]
+py-modules = ["GLIMPS_Pipeline", "GLIMPS_UI"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

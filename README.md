@@ -69,16 +69,16 @@ Skipping stages: `--Fast_Cluster` skips stage 2a's HMM refinement, `--Fast_Phylo
 ## System requirements
 
 - **Operating system:** Linux, macOS (listed as "OSX" in the `Dependencies` folder), or Windows
-- **Python:** 2.7. The GUI additionally requires Tkinter:
-    - Linux: `sudo apt-get install python-tk`
-    - macOS and Windows: Tkinter was included with the standard Python 2.7 installer (per the original 2016 README; this is not verified for current installers)
+- **Python:** 3.10 or newer. The GUI additionally requires Tkinter:
+    - Linux: `sudo apt-get install python3-tk`
+    - macOS and Windows: Tkinter is included with the standard Python 3 installer from python.org (check your distribution's packaging on Linux)
 - **External tools:** CD-HIT, HMMER, Clustal Omega, FastTree, RAxML and trimAl are **bundled** in the `Dependencies` folder for all three operating systems. The `--cdhit`, `--jackhmmer`, `--hmmbuild`, `--hmmsearch`, `--clustalo`, `--trimal`, `--fasttree` and `--raxml` options are intended to point GLIMPS at your own builds, but see the caveat in [Command line reference](#command-line-reference): on the command line, a custom path can be silently discarded in favour of the bundled copy. Paths entered in the GUI's Settings are passed to the pipeline directly.
-- **Optional:** [DendroPy](https://www.dendropy.org/) (Python 2 version). If it is installed, GLIMPS uses it to ladderize the final tree; if it is not, the tree is copied to the output unchanged.
+- **Optional:** [DendroPy](https://www.dendropy.org/). If it is installed, GLIMPS uses it to ladderize the final tree; if it is not, the tree is copied to the output unchanged.
 - **Hardware:** GLIMPS is multithreaded. By default it uses every CPU core it can detect. Runtime and memory use grow rapidly with the number and size of input genomes — see [Performance notes](#performance-notes).
 
 ## Installation
 
-1. Download the [latest release](https://github.com/Mobolaji-Adeolu/GLIMPS/releases) (v0.8) and extract it to a local directory, or clone this repository:
+1. Clone this repository and check out this branch, or download its source archive from GitHub:
 
 ```bash
    git clone https://github.com/Mobolaji-Adeolu/GLIMPS.git
@@ -95,12 +95,12 @@ Skipping stages: `--Fast_Cluster` skips stage 2a's HMM refinement, `--Fast_Phylo
 3. Check that the pipeline starts:
 
 ```bash
-   python GLIMPS_Pipeline.py -h
+   python3 GLIMPS_Pipeline.py -h
 ```
 
    This should print the full list of command line options.
 
-There is no installer and no package to `pip install` on this branch: GLIMPS is run directly from the extracted folder, and it locates its bundled dependencies and PhyEco marker files relative to that folder. Do not move `GLIMPS_Pipeline.py` away from the `Dependencies` and `PhyEco Marker Protein Families` folders.
+This branch includes a `pyproject.toml` (the pipeline can be installed with `pip install .`, which provides a `glimps` command) and an `environment.yml` for installing the external tools with Conda/Bioconda. GLIMPS can also still be run directly from the source folder, and in that case it locates its bundled dependencies and PhyEco marker files relative to that folder. Do not move `GLIMPS_Pipeline.py` away from the `Dependencies` and `PhyEco Marker Protein Families` folders.
 
 ## Input files
 
@@ -119,13 +119,13 @@ Command line, automatic core genome analysis, using the default `Input` and `Out
 ```bash
 mkdir Input
 # copy one protein FASTA file per genome into Input/
-python GLIMPS_Pipeline.py
+python3 GLIMPS_Pipeline.py
 ```
 
 With explicit folders and the most common options:
 
 ```bash
-python GLIMPS_Pipeline.py \
+python3 GLIMPS_Pipeline.py \
   -i /path/to/genomes \
   -o /path/to/results \
   -d 0.8 \
@@ -135,14 +135,14 @@ python GLIMPS_Pipeline.py \
 Or use the graphical interface:
 
 ```bash
-python GLIMPS_UI.py
+python3 GLIMPS_UI.py
 ```
 
 > ⚠️ **GLIMPS overwrites its output directory.** At the start of every run it deletes and recreates the `Data`, `Logs` and `GLIMPSe Output` folders inside the output directory you select. Do not point it at a folder containing anything you want to keep, and copy results you want to preserve elsewhere before re-running.
 
 ## Command line reference
 
-Run `python GLIMPS_Pipeline.py -h` for the authoritative list. Summary:
+Run `python3 GLIMPS_Pipeline.py -h` for the authoritative list. Summary:
 
 | Option | Default | Description |
 | --- | --- | --- |
@@ -198,7 +198,7 @@ In all three modes, `-d` then decides which of the identified families go forwar
 Start it with:
 
 ```bash
-python GLIMPS_UI.py
+python3 GLIMPS_UI.py
 ```
 
 (double-clicking `GLIMPS_UI.py` also works if `.py` files are associated with Python on your system.)
@@ -255,32 +255,32 @@ All matrices are tab-separated. In the **PA matrix** the rows are protein famili
 **Core genome tree only, as fast as possible:**
 
 ```bash
-python GLIMPS_Pipeline.py -i genomes -o results --Fast_Cluster --Fast_Phylogeny
+python3 GLIMPS_Pipeline.py -i genomes -o results --Fast_Cluster --Fast_Phylogeny
 ```
 
 **Bacterial marker-gene phylogeny, with a presence/absence matrix:**
 
 ```bash
-python GLIMPS_Pipeline.py -i genomes -o results -m bacteria --PAMatrix
+python3 GLIMPS_Pipeline.py -i genomes -o results -m bacteria --PAMatrix
 ```
 
 **Families for a specific set of proteins, present in at least half the genomes:**
 
 ```bash
-python GLIMPS_Pipeline.py -i genomes -o results -p targets.fasta -d 0.5
+python3 GLIMPS_Pipeline.py -i genomes -o results -p targets.fasta -d 0.5
 ```
 
 **Full comparative output — PA, POCP and AAI matrices, single-copy core only, no tree:**
 
 ```bash
-python GLIMPS_Pipeline.py -i genomes -o results \
+python3 GLIMPS_Pipeline.py -i genomes -o results \
   --Single_Copy --PAMatrix --POCP --AAI --No_Tree
 ```
 
 **Run on a fixed number of threads:**
 
 ```bash
-python GLIMPS_Pipeline.py -i genomes -o results -t 8
+python3 GLIMPS_Pipeline.py -i genomes -o results -t 8
 ```
 
 To use system-installed tools instead of the bundled copies, enter their paths in the GUI's Settings screen, where they are passed to the pipeline directly. The equivalent command line options exist, but on the command line they are subject to the probing caveat in the notes under [Command line reference](#command-line-reference) and may be silently replaced by the bundled copies — check `Logs/` to confirm which binaries actually ran.
@@ -289,8 +289,8 @@ To use system-installed tools instead of the bundled copies, enter their paths i
 
 | Symptom | Likely cause and fix |
 | --- | --- |
-| `Required python module, Tkinter, is unavailable` when starting the GUI | Install Tkinter (Linux: `sudo apt-get install python-tk`). The command line pipeline does not need it. |
-| Nothing happens / syntax errors immediately under `python` | Check `python --version`. This branch needs Python **2.7**; most current systems default to Python 3. |
+| `Required python module, Tkinter, is unavailable` when starting the GUI | Install Tkinter (Linux: `sudo apt-get install python3-tk`). The command line pipeline does not need it. |
+| Nothing happens / syntax errors immediately under `python3` | Check `python3 --version`. This branch needs Python **3.10 or newer**. |
 | `Unable to execute <tool> dependency. Check binaries and permissions.` | The bundled binary for your OS is missing or not executable. Re-extract the release and run `chmod -R +x Dependencies` (Linux/macOS). To substitute a working install, enter its path in the GUI's Settings — a `--<tool>` path given on the command line is subject to the probing caveat under [Command line reference](#command-line-reference). |
 | `Operating system unrecognized.` | GLIMPS could not identify a supported platform (Linux / macOS / Windows) or a usable set of dependencies for it. |
 | `<file> is of an unsupported file type and will not be included` | Rename the file to end in `.fasta`, `.fsa`, `.faa` or `.fas`. |
@@ -330,7 +330,7 @@ GLIMPS builds on CD-HIT, HMMER, Clustal Omega, FastTree, RAxML and trimAl; pleas
 
 If you use GLIMPS in published work, please cite this repository and the thesis:
 
-> Adeolu, M. *GLIMPS: Gupta Lab Integrated Microbial Phylogeny and Supermatrix Pipeline*, version 0.8 (2016). https://github.com/Mobolaji-Adeolu/GLIMPS
+> Adeolu, M. *GLIMPS: Gupta Lab Integrated Microbial Phylogeny and Supermatrix Pipeline*, version 0.8 (2016); Python 3 port, 2026. https://github.com/Mobolaji-Adeolu/GLIMPS
 > >
 > Adeolu, M. (2016). *The Application of Molecular Signatures and Phylogenomic Techniques to The Classification and Identification of Prokaryotic Organisms* (Doctoral dissertation). Available at: https://macsphere.mcmaster.ca/items/cf688d71-fb22-48e3-b530-5af116e77880 — see Chapter 6: "GLIMPS: A User-Friendly Pipeline for the production of Core Genome and Concatenated Protein based Phylogenetic Trees and Protein based Comparative Genomic Analyses."
 

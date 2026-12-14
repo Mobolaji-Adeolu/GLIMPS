@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 
 """Gupta Lab Integrated Microbial Phylogenetic and Supermatrix Pipeline
 Written by Mobolaji Adeolu (Adeolum@McMaster.ca)
@@ -8,16 +8,16 @@ Copyright 2016."""
 
 import sys
 try:
-    import Tkinter
+    import tkinter as Tkinter
 except ImportError:
     Tkinter = None
-    sys.exit("Required python module, Tkinter, is unavailable. Please install TKinter to use the GLIMPS GUI.")
+    sys.exit("Required python module, tkinter, is unavailable. Please install tkinter to use the GLIMPS GUI.")
 import os
 import subprocess
-import ScrolledText
-import tkFileDialog
-import tkMessageBox
-import ttk
+from tkinter import scrolledtext as ScrolledText
+from tkinter import filedialog as tkFileDialog
+from tkinter import messagebox as tkMessageBox
+from tkinter import ttk
 import multiprocessing
 
 

@@ -1,0 +1,213 @@
+"""External-tool wrapper tests — subprocess is mocked throughout.
+
+No real binary in Dependencies/ (or anywhere else) is ever executed.
+Assertions encode the legacy behaviour: exact command lists, and the
+legacy error handling (some wrappers sys.exit, others return a string).
+"""
+import os
+import subprocess
+from unittest import mock
+
+import pytest
+
+import GLIMPS_Pipeline as gp
+
+
+def cpe(cmd, output="boom"):
+    return subprocess.CalledProcessError(1, cmd, output=output)
+
+
+# --- CD-HIT ---------------------------------------------------------------
+def test_cdhit_success_command_and_log(tmp_path, out):
+    with mock.patch.object(gp.subprocess, "check_output", return_value="cdhit-ok") as m:
+        gp.CDHIT_Subprocess("cd-hit", str(tmp_path), out, "in.fa", "out.fa", "0.9", "5")
+    assert m.call_args[0][0] == ["cd-hit", "-i", "in.fa", "-o", "out.fa",
+                                  "-c", "0.9", "-n", "5", "-s", "0.5",
+                                  "-M", "0", "-T", "0"]
+    assert m.call_args[1].get("text") is True
+    assert (tmp_path / "CDHIT.txt").read_text() == "cdhit-ok"
+
+
+def test_cdhit_called_process_error_exits(tmp_path, out):
+    with mock.patch.object(gp.subprocess, "check_output", side_effect=cpe(["cd-hit"])):
+        with pytest.raises(SystemExit):
+            gp.CDHIT_Subprocess("cd-hit", str(tmp_path), out, "i", "o", "0.9", "5")
+    assert "boom" in (tmp_path / "CDHIT.txt").read_text()
+    assert any("CD-HIT Error" in e for e in out.errors)
+
+
+def test_cdhit_oserror_exits(tmp_path, out):
+    with mock.patch.object(gp.subprocess, "check_output",
+                           side_effect=OSError(2, "missing binary")):
+        with pytest.raises(SystemExit):
+            gp.CDHIT_Subprocess("cd-hit", str(tmp_path), out, "i", "o", "0.9", "5")
+
+
+# --- HMMER: hmmbuild / hmmsearch / jackhmmer ------------------------------
+def test_hmmbuild_success_command(tmp_path, out):
+    with mock.patch.object(gp.subprocess, "check_output", return_value="hb-ok") as m:
+        result = gp.Run_HMMBUILD(str(tmp_path), "Fam.fasta", "hmmbuild", out)
+    assert result == "hb-ok"
+    assert m.call_args[0][0] == ["hmmbuild", "--cpu", "1",
+                                 os.path.join(str(tmp_path), "Fam"),
+                                 os.path.join(str(tmp_path), "Fam.fasta")]
+
+
+def test_hmmbuild_error_returns_string_no_exit(tmp_path, out):
+    # Legacy: HMMBUILD errors are reported but do NOT exit; the returned
+    # string accumulates the command/error text.
+    with mock.patch.object(gp.subprocess, "check_output", side_effect=cpe(["hmmbuild"])):
+        result = gp.Run_HMMBUILD(str(tmp_path), "Fam.fasta", "hmmbuild", out)
+    assert "Command:" in result and "boom" in result
+    assert any("HMMBUILD Error" in e for e in out.errors)
+
+
+def test_hmmsearch_success_command_and_tuple(tmp_path, out):
+    with mock.patch.object(gp.subprocess, "check_output", return_value="hs-ok") as m:
+        result = gp.Run_HMMSEARCH(str(tmp_path), "Fam", 3, str(tmp_path), "reps.fa", "hmmsearch", out)
+    assert result == (3, "hs-ok")
+    assert m.call_args[0][0] == ["hmmsearch", "-E", "1e-5", "--incE", "1e-20",
+                                 "--noali", "--cpu", "1",
+                                 os.path.join(str(tmp_path), "Fam"),
+                                 os.path.join(str(tmp_path), "reps.fa")]
+
+
+def test_jackhmmer_command_and_empty_output(tmp_path, out):
+    with mock.patch.object(gp.subprocess, "check_output", return_value="") as m:
+        result = gp.Run_JACKHMMER({}, "targets.fa", "all.fa", "jackhmmer", str(tmp_path), out)
+    assert result == {}
+    assert m.call_args[0][0] == ["jackhmmer", "-E", "1e-5", "--incE", "1e-20",
+                                  "--noali", "targets.fa", "all.fa"]
+    assert (tmp_path / "JACKHMMER.txt").exists()
+
+
+def test_marker_hmmsearch_command_and_empty_output(tmp_path, out):
+    with mock.patch.object(gp.subprocess, "check_output", return_value="") as m:
+        result = gp.Marker_HMMSEARCH([], "markers.hmm", "all.fa", "hmmsearch", str(tmp_path), out)
+    assert result == {}
+    assert m.call_args[0][0] == ["hmmsearch", "-E", "1e-5", "--incE", "1e-20",
+                                  "--noali", "markers.hmm", "all.fa"]
+
+
+# --- Clustal Omega ---------------------------------------------------------
+def test_align_proteins_success_command(tmp_path, out):
+    with mock.patch.object(gp.subprocess, "check_output", return_value="clustal-ok") as m:
+        result = gp.Align_Proteins(str(tmp_path), "Fam.fasta", str(tmp_path),
+                                   "clustalo", 1, True, out)
+    assert result == "clustal-ok"
+    assert m.call_args[0][0] == ["clustalo", "-v", "--force", "--threads=1",
+                                 "-i", os.path.join(str(tmp_path), "Fam.fasta"),
+                                 "-o", os.path.join(str(tmp_path), "Fam.fasta")]
+
+
+def test_align_proteins_skips_unsupported_extension(tmp_path, out):
+    with mock.patch.object(gp.subprocess, "check_output") as m:
+        result = gp.Align_Proteins(str(tmp_path), "Fam.txt", str(tmp_path),
+                                   "clustalo", 1, True, out)
+    m.assert_not_called()
+    assert result == ""
+
+
+def test_align_proteins_error_returns_string(tmp_path, out):
+    with mock.patch.object(gp.subprocess, "check_output", side_effect=cpe(["clustalo"])):
+        result = gp.Align_Proteins(str(tmp_path), "Fam.fasta", str(tmp_path),
+                                   "clustalo", 1, True, out)
+    assert "boom" in result
+
+
+# --- trimAl ----------------------------------------------------------------
+def test_create_trimmed_alignments_call_args(tmp_path, out):
+    with mock.patch.object(gp.subprocess, "call", return_value=0) as m:
+        gp.Create_Trimmed_Alignments(str(tmp_path), ["Fam.fasta"], "trimal", False, out)
+    assert m.call_args[0][0] == ["trimal", "-in", os.path.join(str(tmp_path), "Fam.fasta"),
+                                 "-out", os.path.join(str(tmp_path), "Trimmed_Fam.fasta"),
+                                 "-automated1"]
+
+
+def test_create_trimmed_alignments_polymorphic_removes_invariants(tmp_path, out):
+    # Exercises the Python 3 fix: Align_In_Keys = list(Align_In.keys()).
+    (tmp_path / "Trimmed_Fam.fasta").write_text(">0001\nACDE\n>0002\nACDF\n")
+    with mock.patch.object(gp.subprocess, "call", return_value=0):
+        gp.Create_Trimmed_Alignments(str(tmp_path), ["Fam.fasta"], "trimal", True, out)
+    # Positions 0-2 are invariant (A, C, D in both) and are removed.
+    assert (tmp_path / "Trimmed_Fam.fasta").read_text() == ">0001\nE\n>0002\nF\n"
+
+
+def test_create_weighted_alignments_mocked(tmp_path, out):
+    (tmp_path / "Fam.fasta").write_text(">s1\nAB\n")
+    # Two column scores: 0.0 -> repeat x1, 1.0 -> repeat x10 (round(9*score+1)).
+    trimal_out = "header\n\t\tcol\t0.0\n\t\tcol\t1.0\n"
+    with mock.patch.object(gp.subprocess, "check_output", return_value=trimal_out) as m:
+        length = gp.Create_Weighted_Alignments(str(tmp_path), ["Fam.fasta"], "trimal", out)
+    assert m.call_args[1].get("text") is True
+    assert length == 2
+    assert (tmp_path / "Weighted_Fam.fasta").read_text() == ">s1\n" + "A" + "B" * 10
+
+
+# --- FastTree ---------------------------------------------------------------
+class FakePopen:
+    def __init__(self, cmd, **kwargs):
+        self.cmd = cmd
+        self.kwargs = kwargs
+
+    def communicate(self):
+        return ("ft-out", None)
+
+
+def test_run_fasttree_success(tmp_path, out):
+    tree_dir = tmp_path / "tree"; log_dir = tmp_path / "logs"
+    tree_dir.mkdir(); log_dir.mkdir()
+    (tree_dir / "FastTree.nwk").write_text("(a,b);\n")  # non-empty: success check
+    with mock.patch.object(gp.subprocess, "Popen", FakePopen):
+        gp.Run_FastTree(str(tree_dir), str(tmp_path), "fasttree", str(log_dir), out)
+    assert (log_dir / "FastTree.txt").read_text() == "ft-out"
+
+
+def test_run_fasttree_empty_tree_exits(tmp_path, out):
+    tree_dir = tmp_path / "tree"; log_dir = tmp_path / "logs"
+    tree_dir.mkdir(); log_dir.mkdir()
+    (tree_dir / "FastTree.nwk").write_text("")
+    with mock.patch.object(gp.subprocess, "Popen", FakePopen):
+        with pytest.raises(SystemExit):
+            gp.Run_FastTree(str(tree_dir), str(tmp_path), "fasttree", str(log_dir), out)
+
+
+def test_run_fasttree_full_copies_when_no_dendropy(tmp_path, out):
+    # The test venv has no dendropy, so the legacy fallback copies the tree.
+    tree_dir = tmp_path / "tree"; log_dir = tmp_path / "logs"; out_dir = tmp_path / "final"
+    tree_dir.mkdir(); log_dir.mkdir(); out_dir.mkdir()
+    (tree_dir / "FastTree.nwk").write_text("(a,b);\n")
+    with mock.patch.object(gp.subprocess, "Popen", FakePopen):
+        gp.Run_FastTree_Full(str(tree_dir), str(tmp_path), "fasttree",
+                             str(log_dir), out, str(out_dir))
+    assert (out_dir / "Final_Tree.nwk").read_text() == "(a,b);\n"
+
+
+# --- RAxML ------------------------------------------------------------------
+def test_run_raxml_mocked(tmp_path, out):
+    tree_dir = tmp_path / "tree"; log_dir = tmp_path / "logs"; out_dir = tmp_path / "final"
+    tree_dir.mkdir(); log_dir.mkdir(); out_dir.mkdir()
+    (tree_dir / "RAxML_result.ML").write_text("(a,b);\n")       # skips the wait loop
+    (tree_dir / "RAxML_fastTreeSH_Support.SH").write_text("(a,b):0.9;\n")
+    popen_cmds = []
+
+    class RaxmlPopen(FakePopen):
+        def __init__(self, cmd, **kwargs):
+            super().__init__(cmd, **kwargs)
+            popen_cmds.append(cmd)
+
+    with mock.patch.object(gp.subprocess, "Popen", RaxmlPopen), \
+         mock.patch.object(gp.subprocess, "check_output", return_value="sh-out") as co:
+        gp.Run_RAxML(str(tree_dir), str(tmp_path), "raxml", 2,
+                     str(log_dir), str(out_dir), out)
+    cmd = popen_cmds[0]
+    assert cmd[:5] == ["raxml", "-f", "d", "-F", "-T"]
+    assert cmd[5] == "2"
+    assert cmd[6:9] == ["-m", "PROTCATLG", "-n"]
+    # Seed is legacy random and unrecorded: assert shape only, not a value.
+    assert cmd[cmd.index("-p") + 1].isdigit()
+    assert co.call_args[0][0][1:3] == ["-f", "J"]
+    log = (log_dir / "RAxML.txt").read_text()
+    assert "ft-out" in log and "sh-out" in log
+    # No dendropy in the test venv -> SH tree copied as the final tree.
+    assert (out_dir / "Final_Tree.nwk").read_text() == "(a,b):0.9;\n"

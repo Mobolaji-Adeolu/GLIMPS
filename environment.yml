@@ -1,0 +1,21 @@
+# GLIMPS runtime environment (Bioconda).
+#
+# The binaries bundled under Dependencies/ are the legacy 2016 builds and
+# are kept in this branch for reference only. Prefer the tools below,
+# which the pipeline finds on PATH (or via its --cdhit/--hmmsearch/...
+# command-line options).
+name: glimps
+channels:
+  - bioconda
+  - conda-forge
+  - defaults
+dependencies:
+  - python>=3.10
+  - cd-hit
+  - clustalo
+  - hmmer
+  - fasttree
+  - raxml
+  - trimal
+  - dendropy
+  - pytest  # for the test suite in tests/

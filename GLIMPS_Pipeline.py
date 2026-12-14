@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 
 """Gupta Lab Integrated Microbial Phylogenetic and Supermatrix Pipeline
 Written by Mobolaji Adeolu (Adeolum@McMaster.ca)
@@ -469,7 +469,7 @@ def Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger):
 def Replace_Chars(Text):
     """Replaces special characters in genome names"""
     Replacement_Dict = {" ": "_", "'": "", ":": "_", "/": "_", ",": "_", "(": "_", ")": "_"}
-    for target, replacement in Replacement_Dict.iteritems():
+    for target, replacement in Replacement_Dict.items():
         Text = Text.replace(target, replacement)
     return Text
 
@@ -546,7 +546,7 @@ def CDHIT_Subprocess(CDHIT, Log_Dir, Output, Input_File, Output_File, Threshold,
     cmd = [CDHIT, "-i", Input_File, "-o", Output_File, "-c", Threshold, "-n", Word_Size, "-s", "0.5", "-M", "0", "-T",
            "0"]
     try:
-        CDHIT_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT)
+        CDHIT_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True)
     except subprocess.CalledProcessError as call_err:
         with open(os.path.join(Log_Dir, "CDHIT.txt"), "a") as CDHIT_Log:
             CDHIT_Log.write(CDHIT_Output)
@@ -733,7 +733,7 @@ def Run_HMMBUILD(Alignment_Dir, Protein_Alignment, HMMBUILD, Output):
            os.path.join(Alignment_Dir, Protein_Alignment)]
     HMMBUILD_Output = ""
     try:
-        HMMBUILD_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT)
+        HMMBUILD_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True)
     except subprocess.CalledProcessError as call_err:
         HMMBUILD_Output += "\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(call_err.output)
         Output.error("\nHMMBUILD Error. Check Logs.\n")
@@ -749,7 +749,7 @@ def Run_HMMSEARCH(Alignment_Dir, Protein_Alignment, index, Genome_Dir, Represent
            os.path.join(Genome_Dir, Representative_File)]
     HMMSEARCH_Output = ""
     try:
-        HMMSEARCH_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT)
+        HMMSEARCH_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True)
     except subprocess.CalledProcessError as call_err:
         HMMSEARCH_Output += "\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(call_err.output)
         Output.error("\nHMMSEARCH Error. Check Logs.\n")
@@ -882,7 +882,7 @@ def Run_JACKHMMER(Input_Fasta_Dict, Target_Proteins, ConcatenatedGenomeFile, JAC
     JACKHMMER_Output = ""
     cmd = [JACKHMMER, "-E", "1e-5", "--incE", "1e-20", "--noali", Target_Proteins, ConcatenatedGenomeFile]
     try:
-        JACKHMMER_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT)
+        JACKHMMER_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True)
     except subprocess.CalledProcessError as call_err:
         with open(os.path.join(Log_Dir, "JACKHMMER.txt"), "a") as HMMer_Log:
             HMMer_Log.write(JACKHMMER_Output)
@@ -949,7 +949,7 @@ def Marker_HMMSEARCH(Marker_Names, Marker_File, ConcatenatedGenomeFile, HMMSEARC
     HMMSEARCH_Output = ""
     cmd = [HMMSEARCH, "-E", "1e-5", "--incE", "1e-20", "--noali", Marker_File, ConcatenatedGenomeFile]
     try:
-        HMMSEARCH_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT)
+        HMMSEARCH_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True)
     except subprocess.CalledProcessError as call_err:
         with open(os.path.join(Log_Dir, "HMMSEARCH.txt"), "a") as HMMer_Log:
             HMMer_Log.write(HMMSEARCH_Output)
@@ -969,7 +969,7 @@ def Marker_HMMSEARCH(Marker_Names, Marker_File, ConcatenatedGenomeFile, HMMSEARC
         if "Query:" in line:
             Prot_Found = True
             for Name in Marker_Names:
-                if re.search(" \w.+? ", line).group(0).strip() in Name:
+                if re.search(r" \w.+? ", line).group(0).strip() in Name:
                     Prot_Name = Replace_Chars(Name)
                     if Prot_Name not in Protein_Fams.keys():
                         Protein_Fams[Prot_Name] = []
@@ -1248,7 +1248,7 @@ def Align_Proteins(Protein_Dir, Protein_File, Alignment_Dir, ClustalOmega, Count
         cmd = [ClustalOmega, "-v", "--force", "--threads=1", "-i", os.path.join(Protein_Dir, Protein_File), "-o",
                os.path.join(Alignment_Dir, Protein_File)]
         try:
-            ClustalOmega_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT)
+            ClustalOmega_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True)
         except subprocess.CalledProcessError as call_err:
             ClustalOmega_Output += "\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(call_err.output)
             Output.error("\nClustal Omega Error. Check Logs.\n")
@@ -1301,7 +1301,7 @@ def Create_Weighted_Alignments(Alignment_Dir, Accepted_Proteins, TrimAl, Output)
                 "-in",
                 os.path.join(Alignment_Dir, Alignment_File),
                 "-sgc"
-            ])
+            ], text=True)
         except subprocess.CalledProcessError as call_err:
             Output.error("\nTrimAl Error.\n")
             Output.error("\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(call_err.output))
@@ -1368,7 +1368,7 @@ def Create_Trimmed_Alignments(Alignment_Dir, Accepted_Proteins, TrimAl, Polymorp
             sys.exit()
         if Polymorphic == True:
             Align_In = Parse_Fasta(os.path.join(Alignment_Dir, "Trimmed_" + Alignment_File))
-            Align_In_Keys = Align_In.keys()
+            Align_In_Keys = list(Align_In.keys())
             Invariants = []
             for index in range(len(Align_In[Align_In_Keys[0]])):
                 for key in Align_In:
@@ -1470,7 +1470,7 @@ def Run_FastTree(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output):
            Input_Alignment
            ]
     try:
-        FastTree_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE).communicate()[0]
+        FastTree_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True).communicate()[0]
         if os.path.getsize(Output_Tree) == 0:
             raise subprocess.CalledProcessError(1, str(cmd), str(FastTree_Output))
         else:
@@ -1500,7 +1500,7 @@ def Run_FastTree_Full(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, GLI
            Input_Alignment
            ]
     try:
-        FastTree_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE).communicate()[0]
+        FastTree_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True).communicate()[0]
         if os.path.getsize(Output_Tree) == 0:
             raise subprocess.CalledProcessError(1, str(cmd), str(FastTree_Output))
         else:
@@ -1551,7 +1551,7 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
             Tree_Dir
            ]
     try:
-        RAxML_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE).communicate()[0]
+        RAxML_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True).communicate()[0]
         count = 0
         while not os.path.exists(Input_RAxML) and count < 15:
                 count += 1
@@ -1582,7 +1582,7 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
                "-w",
                Tree_Dir
                ]
-        SH_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT)
+        SH_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True)
         with open(os.path.join(Log_Dir, "RAxML.txt"), "w") as RAxML_Log:
             RAxML_Log.write(RAxML_Output)
             RAxML_Log.write(SH_Output)
@@ -1674,26 +1674,19 @@ def Core_Pipeline(Input_Directory, Target_Proteins, Protein_Distribution, Alignm
             Output.write("Extracting PhyEco Marker proteins...\n")
             try:
                 with tarfile.open(os.path.join(Marker_Dir, "PhyEco Marker Protein Families.tar.bz2"), "r:bz2") as PhyEco:
-                    def is_within_directory(directory, target):
-                        
-                        abs_directory = os.path.abspath(directory)
-                        abs_target = os.path.abspath(target)
-                    
-                        prefix = os.path.commonprefix([abs_directory, abs_target])
-                        
-                        return prefix == abs_directory
-                    
-                    def safe_extract(tar, path=".", members=None, *, numeric_owner=False):
-                    
-                        for member in tar.getmembers():
-                            member_path = os.path.join(path, member.name)
-                            if not is_within_directory(path, member_path):
+                    try:
+                        # Python 3.12+ (and security backports): data filter
+                        # rejects path traversal / unsafe members on extract.
+                        PhyEco.extractall(Marker_Dir, filter="data")
+                    except TypeError:
+                        # Fallback for interpreters without the data filter:
+                        # verify every member stays inside Marker_Dir first.
+                        abs_marker_dir = os.path.abspath(Marker_Dir)
+                        for member in PhyEco.getmembers():
+                            member_path = os.path.abspath(os.path.join(Marker_Dir, member.name))
+                            if os.path.commonpath([abs_marker_dir, member_path]) != abs_marker_dir:
                                 raise Exception("Attempted Path Traversal in Tar File")
-                    
-                        tar.extractall(path, members, numeric_owner=numeric_owner) 
-                        
-                    
-                    safe_extract(PhyEco, Marker_Dir)
+                        PhyEco.extractall(Marker_Dir)
                 Output.write("PhyEco Marker proteins extracted.\n")
             except IOError:
                 Output.error("Unable to detect or extract all PhyEco Markers.\n")

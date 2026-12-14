@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+
+# GLIMPS run outputs (default directory names used by the pipeline)
+Input/
+Output/
+Data/
+Logs/
+GLIMPSe Output/
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
