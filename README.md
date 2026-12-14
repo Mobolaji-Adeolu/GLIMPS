@@ -1,36 +1,339 @@
-# The Gupta Lab Integrated Microbial Phylogeny and Supermatrix (GLIMPS) Pipeline
-_A User-Friendly Pipeline for the production of Core Genome and Concatenated Protein based_
-_Phylogenetic Trees and Protein based Comparative Genomic Analyses._
+# GLIMPS — Gupta Lab Integrated Microbial Phylogeny and Supermatrix Pipeline
+
+*A user-friendly pipeline for the production of core genome and concatenated protein based phylogenetic trees and protein based comparative genomic analyses*
+
+---
+
+## Contents
+
+- [What GLIMPS does](#what-glimps-does)
+- [Background](#background)
+- [How it works](#how-it-works)
+- [System requirements](#system-requirements)
+- [Installation](#installation)
+- [Input files](#input-files)
+- [Quick start](#quick-start)
+- [Command line reference](#command-line-reference)
+- [The three modes of analysis](#the-three-modes-of-analysis)
+- [Graphical interface](#graphical-interface)
+- [Output files](#output-files)
+- [Examples](#examples)
+- [Troubleshooting](#troubleshooting)
+- [Performance notes](#performance-notes)
+- [Version history](#version-history)
+- [Credits](#credits)
+- [Citation](#citation)
+- [Licence](#licence)
+
+---
+
+## What GLIMPS does
+
+Given a folder of protein sequence files — one per genome — GLIMPS will:
+
+1. Identify protein families shared across your genomes, either
+    - automatically, as a **core genome**,
+    - from a **target protein** FASTA file you supply, or
+    - from a predefined **PhyEco marker protein** set.
+2. Align each protein family and trim or weight the alignments.
+3. Concatenate the alignments into a single **supermatrix**.
+4. Build a **phylogenetic tree** from that supermatrix.
+5. Optionally produce comparative genomic matrices:
+    - **Presence/Absence (PA) matrix**
+    - **POCP matrix** — percentage of conserved (shared) protein families between each pair of genomes
+    - **AAI matrix** — average amino acid identity between each pair of genomes
+
+## Background
+
+GLIMPS is described in Chapter 6 of the author's PhD thesis (see [Citation](#citation)). It was built to make phylogenomic tree construction accessible to researchers outside bioinformatics: existing pipelines at the time were primarily command line tools, were often designed for eukaryotic transcriptome data, and made limited use of heuristic or computational acceleration. GLIMPS instead combines fast, well-established tools with heuristic steps and multicore processing, and wraps them in a graphical interface, so that robust *de novo* phylogenomic trees can be produced without extensive computational skills.
+
+Early versions of the pipeline were already used to produce phylogenomic trees in a number of published evolutionary microbiology and systematics studies (Campbell et al., 2015; Gupta et al., 2015; Naushad et al., 2015; Gupta et al., 2016; Zhang et al., 2016), and to generate the protein based phylogenetic trees and percentage of conserved proteins matrix in the manuscript presented as Chapter 7 of the thesis.
+
+## How it works
+
+| Stage | What happens | Tool used |
+| --- | --- | --- |
+| 1. Pre-processing | Input files are copied into the output tree, genome and protein IDs are assigned (see [Input files](#input-files)), and all proteins are concatenated into one file | GLIMPS |
+| 2a. Core identification (automatic mode) | Proteins are clustered iteratively with CD-HIT at 90%, 80%, 70% and 60% identity, then refined in two rounds of profile-HMM building and searching | CD-HIT, HMMER (`hmmbuild`, `hmmsearch`) |
+| 2b. Target mode | Your target proteins are searched against all input proteins iteratively | HMMER (`jackhmmer`) |
+| 2c. Marker mode | Predefined PhyEco marker HMM profiles are searched against all input proteins | HMMER (`hmmsearch`) |
+| 3. Filtering | Families are filtered by distribution across genomes, and optionally to single-copy homologs only; paralogous copies beyond the first per genome are removed | GLIMPS |
+| 4. Alignment | Each retained family is aligned | Clustal Omega |
+| 5. Alignment filtering | Alignments are trimmed, or weighted, optionally keeping only polymorphic (variable) amino acid positions | trimAl |
+| 6. Concatenation | Trimmed/weighted alignments are concatenated; genomes missing from a family are padded with gaps (`-`) | GLIMPS |
+| 7. Phylogeny | An initial maximum-likelihood tree is built, then optionally optimised | FastTree, then RAxML |
+| 8. Matrices | PA, POCP and AAI matrices are calculated, if requested | GLIMPS |
+
+Skipping stages: `--Fast_Cluster` skips stage 2a's HMM refinement, `--Fast_Phylogeny` skips the RAxML step in stage 7, and `--No_Tree` skips stage 7 entirely.
+
+## System requirements
+
+- **Operating system:** Linux, macOS (listed as "OSX" in the `Dependencies` folder), or Windows
+- **Python:** 2.7. The GUI additionally requires Tkinter:
+    - Linux: `sudo apt-get install python-tk`
+    - macOS and Windows: Tkinter was included with the standard Python 2.7 installer (per the original 2016 README; this is not verified for current installers)
+- **External tools:** CD-HIT, HMMER, Clustal Omega, FastTree, RAxML and trimAl are **bundled** in the `Dependencies` folder for all three operating systems. The `--cdhit`, `--jackhmmer`, `--hmmbuild`, `--hmmsearch`, `--clustalo`, `--trimal`, `--fasttree` and `--raxml` options are intended to point GLIMPS at your own builds, but see the caveat in [Command line reference](#command-line-reference): on the command line, a custom path can be silently discarded in favour of the bundled copy. Paths entered in the GUI's Settings are passed to the pipeline directly.
+- **Optional:** [DendroPy](https://www.dendropy.org/) (Python 2 version). If it is installed, GLIMPS uses it to ladderize the final tree; if it is not, the tree is copied to the output unchanged.
+- **Hardware:** GLIMPS is multithreaded. By default it uses every CPU core it can detect. Runtime and memory use grow rapidly with the number and size of input genomes — see [Performance notes](#performance-notes).
 
 ## Installation
-1. Download the latest release and extract to a local directory.
-1. Use `chmod +x` to make dependencies executable in Linux and OSX (dependencies should be executable by default in Windows).
-1. Use `python GLIMPS_Pipeline.py` to run the pipeline without the GUI from the Terminal or Command Line (requires Python 2.7 or newer).
-1. Use `sudo apt-get install python-tk` to install the Tkinter module required for the GLIMPS GUI in Linux (Tkinter should be included in the default installation of Python 2.7 in OSX and Windows).
-1. If Python is set as your default program for .py files, double click `GLIMPS_UI.py` to start the GLIMPS GUI. If not, run `python GLIMPS_UI.py` from the Terminal or Command Line to start the GLIMPS GUI.
 
-## Command Line Usage
-`python GLIMPS_Pipeline.py [options]` or `python GLIMPS_UI.py`
+1. Download the [latest release](https://github.com/Mobolaji-Adeolu/GLIMPS/releases) (v0.8) and extract it to a local directory, or clone this repository:
 
-Use command line argument `-h` to obtain a detailed list of arguments.
+```bash
+   git clone https://github.com/Mobolaji-Adeolu/GLIMPS.git
+```
 
-## Usage Guide
+2. On Linux and macOS, make the bundled dependencies executable:
 
-Coming Soon...
+```bash
+   chmod -R +x Dependencies
+```
 
-## History
-#### Version 0.8:
+   (On Windows the bundled executables should already be executable.)
 
-* Parallelized AAI calculation
-* Numerous Bugfixes
+3. Check that the pipeline starts:
 
-#### Version 0.5:
+```bash
+   python GLIMPS_Pipeline.py -h
+```
 
-* Initial Public Test Release
+   This should print the full list of command line options.
+
+There is no installer and no package to `pip install` on this branch: GLIMPS is run directly from the extracted folder, and it locates its bundled dependencies and PhyEco marker files relative to that folder. Do not move `GLIMPS_Pipeline.py` away from the `Dependencies` and `PhyEco Marker Protein Families` folders.
+
+## Input files
+
+- Create a folder and place **one protein FASTA file per genome** in it.
+- Accepted file extensions: `.fasta`, `.fsa`, `.faa`, `.fas` (case-insensitive). Files with any other extension are reported as unsupported and excluded from the analysis.
+- **Inputs must be protein (amino acid) sequences.** GLIMPS does not detect or translate nucleotide sequences.
+- Original FASTA headers are **not** retained. GLIMPS assigns each protein a 10-digit internal ID made up of a 4-digit genome number and a 6-digit protein number (for example `>0001000023`), and records which genome each number belongs to in `Logs/Genome_ID.tsv` in the output. At the end of a run, the sequence headers *inside* the files in `Data/Proteins` and `Data/Protein Alignments` are rewritten from these IDs back to genome names — the filenames themselves do not change. (The concatenated alignment and tree are written with genome names directly.)
+- Sequence lines are re-wrapped to 60 characters and converted to upper case, with one legacy quirk: the code checks for the ambiguous/non-standard residue letters `O U B Z J X` *before* upper-casing, so only **upper-case** occurrences match, and those residues are **dropped** from the sequence (they are not written as `-`). **Lower-case** `o u b z j x` in the input are upper-cased and kept as ordinary residues.
+- Spaces and the characters `' : / , ( )` in genome file names are replaced or removed, so avoid relying on them to distinguish genomes.
+- Practical limits implied by the ID scheme: at most 9,999 genomes, and at most 999,999 proteins per genome. These limits are **not enforced** anywhere in the code — beyond them, IDs simply overflow the fixed width and other parts of the pipeline that slice IDs by position will silently misbehave.
+
+## Quick start
+
+Command line, automatic core genome analysis, using the default `Input` and `Output` folders next to the script:
+
+```bash
+mkdir Input
+# copy one protein FASTA file per genome into Input/
+python GLIMPS_Pipeline.py
+```
+
+With explicit folders and the most common options:
+
+```bash
+python GLIMPS_Pipeline.py \
+  -i /path/to/genomes \
+  -o /path/to/results \
+  -d 0.8 \
+  --PAMatrix --AAI
+```
+
+Or use the graphical interface:
+
+```bash
+python GLIMPS_UI.py
+```
+
+> ⚠️ **GLIMPS overwrites its output directory.** At the start of every run it deletes and recreates the `Data`, `Logs` and `GLIMPSe Output` folders inside the output directory you select. Do not point it at a folder containing anything you want to keep, and copy results you want to preserve elsewhere before re-running.
+
+## Command line reference
+
+Run `python GLIMPS_Pipeline.py -h` for the authoritative list. Summary:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `-i`, `--Input_Directory` | `./Input` | Directory containing the input genome files |
+| `-o`, `--Output_Directory` | `./Output` | Directory in which output files are placed (see warning above) |
+| `-d`, `--Protein_Distribution` | `0.8` | Minimum proportion of input genomes in which a protein family must be present to be retained (0.00–1.00, in 0.01 steps). See the implementation note below — in target and marker modes this threshold is applied to protein counts, not distinct genomes |
+| `-t`, `--Threads` | `0` (= all detected cores) | Number of threads to use. Must not be negative |
+| `-p`, `--Target_Proteins` | — | File containing target proteins for family identification. Mutually exclusive with `-m` |
+| `-m`, `--Marker_Proteins` | — | Predefined PhyEco marker set to use. Mutually exclusive with `-p`. One of: `actinobacteria`, `alphaproteobacteria`, `archaea`, `bacteria_and_archaea`, `bacteria`, `bacteroidetes`, `betaproteobacteria`, `chlamydiae`, `chloroflexi`, `cyanobacteria`, `deinococcus-thermus`, `deltaproteobacteria`, `epsilonproteobacteria`, `firmicutes`, `gammaproteobacteria`, `spirochaetes`, `thermotogae` |
+| `-f`, `--Alignment_Filtering` | `Trim` | How alignments are filtered before concatenation: `Trim` or `Weight` |
+| `--Single_Copy` | off | Use only single-copy homologs (automatic core mode only) |
+| `--PAMatrix` | off | Produce a presence/absence matrix |
+| `--POCP` | off | Produce a percentage of conserved proteins matrix (automatic core mode only) |
+| `--AAI` | off | Produce an average amino acid identity matrix |
+| `--Fast_Cluster` | off | Skip the HMM-based iterative clustering steps after CD-HIT during core genome identification |
+| `--Fast_Phylogeny` | off | Skip the RAxML tree-building step after FastTree |
+| `--No_Tree` | off | Skip all phylogenetic tree building |
+| `--Polymorphic` | off | Trim invariant (non-polymorphic) sites from multiple sequence alignments before phylogeny. Only applied when `--Alignment_Filtering` is `Trim`; it is silently ignored in `Weight` mode |
+| `--cdhit` | `cd-hit` | Path to the CD-HIT executable |
+| `--jackhmmer` | `jackhmmer` | Path to the jackhmmer executable |
+| `--hmmbuild` | `hmmbuild` | Path to the hmmbuild executable |
+| `--hmmsearch` | `hmmsearch` | Path to the hmmsearch executable |
+| `--clustalo` | `clustalo` | Path to the Clustal Omega executable |
+| `--trimal` | `trimal` | Path to the trimAl executable |
+| `--fasttree` | `fasttree` | Path to the FastTree executable |
+| `--raxml` | `raxml` | Path to the RAxML executable |
+
+Notes:
+
+- **Custom tool paths (command line) — read this first:** GLIMPS probes each tool by executing the given path *with no arguments*, and treats a non-zero exit status as "not found", in which case it silently falls back to the bundled copy for your operating system. Most bioinformatics tools exit non-zero when run with no arguments, so a perfectly valid path supplied with e.g. `--cdhit` can be discarded without any warning. Verify which binary actually ran by checking the tool logs in `Logs/`. Paths entered through the GUI's Settings screen are not probed this way; they are passed to the pipeline directly.
+- **How&#32;`-d`&#32;is actually applied:** in automatic core mode, families have already been de-duplicated to at most one protein per genome before the threshold is applied, so `-d` behaves as documented. In target and marker modes, the code compares the *number of proteins* in a family against `number of genomes × d` — a family with several copies in only a few genomes can therefore pass the threshold. Treat `-d` in those modes as a protein-count threshold, not a genome-distribution guarantee.
+- Neither `-p` nor `-m` given means automatic core genome identification.
+- The RAxML optimisation uses the `PROTCATLG` model, seeded from the FastTree tree, followed by an SH-like support calculation. The random seed is chosen at run time and is not recorded, so repeated full runs may not produce byte-identical RAxML trees.
+
+## The three modes of analysis
+
+### 1. Automatic core genome (default)
+
+GLIMPS clusters all proteins from all genomes itself (CD-HIT, then HMM refinement). This is the only mode in which `--Single_Copy`, `--POCP` and `--Fast_Cluster` apply. It is also expected to be the slowest mode, as it does the most work — no benchmarks are included in this repository to confirm relative timings.
+
+### 2. Target proteins (`-p your_targets.fasta`)
+
+You supply a FASTA file of proteins of interest. GLIMPS searches for members of each of those families in the input genomes with jackhmmer, then carries the families it finds through alignment, concatenation and phylogeny as above. A family with fewer than 2 identified copies is reported and dropped.
+
+### 3. PhyEco marker proteins (`-m bacteria`)
+
+GLIMPS searches the input genomes with a predefined set of PhyEco marker HMM profiles for the group you choose. On first use, the marker profiles are extracted from `PhyEco Marker Protein Families/PhyEco Marker Protein Families.tar.bz2` automatically. A family with fewer than 2 identified copies is reported and dropped.
+
+In all three modes, `-d` then decides which of the identified families go forward (subject to the protein-count caveat for target and marker modes in the notes under [Command line reference](#command-line-reference)), and GLIMPS reports how many families met all the selected criteria. If none do, the run stops — lower `-d` and try again.
+
+## Graphical interface
+
+Start it with:
+
+```bash
+python GLIMPS_UI.py
+```
+
+(double-clicking `GLIMPS_UI.py` also works if `.py` files are associated with Python on your system.)
+
+1. **Select Input Directory** — the folder of genome FASTA files.
+2. **Select Output Directory** — see the overwrite warning under [Quick start](#quick-start).
+3. Choose one analysis mode:
+    - **Identify Shared Protein Families in Core Genome** (automatic), or
+    - **Select Target Protein Fasta File**, or
+    - **Select PhyEco Marker Protein Family** from the drop-down list.
+4. **Settings** (optional) lets you change:
+    - Outputs: Presence/Absence Matrix, Percentage of Shared Protein Families Matrix, Average Amino Acid Identity Matrix, Phylogenetic Tree
+    - Pipeline settings: polymorphic positions only, single-copy homologs only, Fast Clustering, Fast Phylogeny, number of threads, and the core protein distribution threshold (entered here as a percentage, 1–100)
+    - Dependencies: the path to each external tool
+5. **Run Pipeline.** Progress and errors are shown in the window's output pane (errors in red). A **Close GLIMPS** button appears while the pipeline is running. On a successful run the GUI shows a completion message and automatically opens the output folder in your file manager.
+
+Two GUI limitations to know about: the GUI always uses `Trim` alignment filtering — the `Weight` method is only available from the command line — and the GUI has no separate settings file, so settings are not saved between sessions. Otherwise the GUI and the command line run the same pipeline.
+
+## Output files
+
+Everything is written inside the output directory you selected:
+
+```
+Output/
+├── GLIMPSe Output/          ← the results you will usually want
+│   ├── Final_Tree.nwk               Final phylogenetic tree (Newick), if a tree was built
+│   ├── Concatenated_Alignment.fasta The supermatrix the tree was built from
+│   ├── PA_Matrix.tsv                If --PAMatrix was requested
+│   ├── PoCP_Matrix.tsv              If --POCP was requested
+│   └── AAI_Matrix.tsv               If --AAI was requested
+├── Data/
+│   ├── Genomes/             Pre-processed genome files, plus the concatenated file and cluster files
+│   ├── Proteins/            One FASTA file per identified protein family
+│   ├── Protein Alignments/  Per-family alignments, plus Trimmed_/Weighted_ versions
+│   ├── Concatenated Alignments/     Concatenated_Alignment.fasta (working copy)
+│   └── Phylogenetic Trees/  FastTree.nwk and RAxML working/output files
+└── Logs/
+    ├── Pipeline Log.txt     Families used, alignment length, and the duration of each stage
+    ├── Genome_ID.tsv        Maps each 4-digit genome ID to the original genome name
+    ├── CDHIT.txt, HMMBuild.txt, HMMSearch.txt, JACKHMMER.txt,
+    │   ClustalOmega.txt, FastTree.txt, RAxML.txt
+    │                        Captured output of each external tool — check these first if a stage fails.
+    │                        (trimAl produces no log file; its errors are reported to the
+    │                        pipeline's own output instead. On a successful run a log contains
+    │                        the tool's output only; the exact command GLIMPS ran is added
+    │                        to the log only when that tool fails.)
+    └── Amino Acid Identities.tsv    Per-family amino acid identities, if --AAI was requested
+```
+
+All matrices are tab-separated. In the **PA matrix** the rows are protein families and the columns are genomes: `1` means the family is present in that genome and `0` means it is absent. Families are ordered by how widely distributed they are, and only families present in **more than one** genome are written to the file — the row count is therefore not the total number of families identified. In the **POCP and AAI matrices** both rows and columns are genomes. Despite their names, POCP and AAI values are stored as **fractions between 0 and 1**, not as percentages or 0–100 scores — multiply by 100 if you need a percentage.
+
+## Examples
+
+**Core genome tree only, as fast as possible:**
+
+```bash
+python GLIMPS_Pipeline.py -i genomes -o results --Fast_Cluster --Fast_Phylogeny
+```
+
+**Bacterial marker-gene phylogeny, with a presence/absence matrix:**
+
+```bash
+python GLIMPS_Pipeline.py -i genomes -o results -m bacteria --PAMatrix
+```
+
+**Families for a specific set of proteins, present in at least half the genomes:**
+
+```bash
+python GLIMPS_Pipeline.py -i genomes -o results -p targets.fasta -d 0.5
+```
+
+**Full comparative output — PA, POCP and AAI matrices, single-copy core only, no tree:**
+
+```bash
+python GLIMPS_Pipeline.py -i genomes -o results \
+  --Single_Copy --PAMatrix --POCP --AAI --No_Tree
+```
+
+**Run on a fixed number of threads:**
+
+```bash
+python GLIMPS_Pipeline.py -i genomes -o results -t 8
+```
+
+To use system-installed tools instead of the bundled copies, enter their paths in the GUI's Settings screen, where they are passed to the pipeline directly. The equivalent command line options exist, but on the command line they are subject to the probing caveat in the notes under [Command line reference](#command-line-reference) and may be silently replaced by the bundled copies — check `Logs/` to confirm which binaries actually ran.
+
+## Troubleshooting
+
+| Symptom | Likely cause and fix |
+| --- | --- |
+| `Required python module, Tkinter, is unavailable` when starting the GUI | Install Tkinter (Linux: `sudo apt-get install python-tk`). The command line pipeline does not need it. |
+| Nothing happens / syntax errors immediately under `python` | Check `python --version`. This branch needs Python **2.7**; most current systems default to Python 3. |
+| `Unable to execute <tool> dependency. Check binaries and permissions.` | The bundled binary for your OS is missing or not executable. Re-extract the release and run `chmod -R +x Dependencies` (Linux/macOS). To substitute a working install, enter its path in the GUI's Settings — a `--<tool>` path given on the command line is subject to the probing caveat under [Command line reference](#command-line-reference). |
+| `Operating system unrecognized.` | GLIMPS could not identify a supported platform (Linux / macOS / Windows) or a usable set of dependencies for it. |
+| `<file> is of an unsupported file type and will not be included` | Rename the file to end in `.fasta`, `.fsa`, `.faa` or `.fas`. |
+| `No identified proteins meet protein distribution threshold` | No family is present in enough genomes at the current `-d`. Lower `-d`, check that the input files really are protein sequences from related genomes, and (in target/marker mode) that the targets match the genomes. |
+| `Less than 2 copies of <family> were identified… will not be included` | In target/marker mode, that family was found in fewer than 2 genomes and cannot be aligned; it is dropped and the run continues. |
+| `Homologs for <genome> were not identified for any protein… will be excluded` | That genome shares no retained family with the others — usually a wrong, corrupt or unrelated input file. It is excluded from the concatenation/tree. |
+| A stage fails and the run stops (e.g. `CD-HIT Error. Check Logs.`) | Open the matching file in `Logs/` — on a failure it contains the tool's own output plus the exact command GLIMPS ran (successful runs log output only, and trimAl has no log file). Re-running that command by hand is the fastest way to see the real error. |
+| A previous run's results have disappeared | Expected: GLIMPS deletes and recreates its output folders at the start of every run (see the warning under [Quick start](#quick-start)). |
+| The marker mode stops with `Cannot locate selected PhyEco marker set HMM profiles` / `Unable to detect or extract all PhyEco Markers` | The `PhyEco Marker Protein Families` archive is missing or the folder is not writable. Restore it from the release and make sure GLIMPS can write next to it. |
+| The tree differs slightly between runs | The RAxML step uses an unrecorded random seed (see [Command line reference](#command-line-reference)). Using the FastTree-only tree (`--Fast_Phylogeny`) avoids that particular source of variation, although this code makes no guarantee about the determinism of the external tools themselves. |
+
+## Performance notes
+
+- The automatic core mode holds the concatenated proteome and cluster lists in memory and makes several passes over them; memory use is the usual limiting factor on large genome sets.
+- `--Fast_Cluster` removes the two HMM refinement rounds and is expected to be a substantial speed-up for the core mode, at the cost of coarser families. No benchmarks are included in this repository, so relative timings are not quantified here.
+- AAI calculation is pairwise across all families and genomes and was parallelised in v0.8, but it is still expensive on large inputs; request `--AAI` only when you need the matrix.
+- There is **no resume or checkpointing**: if a run is interrupted, it must be restarted from the beginning, and its output folders will be recreated. Run long jobs somewhere they will not be interrupted.
+
+## Version history
+
+#### Version 0.8
+
+- Parallelized AAI calculation
+- Numerous bugfixes
+
+#### Version 0.5
+
+- Initial public test release
 
 ## Credits
-Mobolaji Adeolu (Department of Biochemistry and Biomedical Sciences, McMaster University)
 
-## License
-**GNU GENERAL PUBLIC LICENSE v3**
-Copyright (c) 2016 Mobolaji Adeolu
+Mobolaji Adeolu, Department of Biochemistry and Biomedical Sciences, McMaster University — Gupta Lab.
+
+GLIMPS builds on CD-HIT, HMMER, Clustal Omega, FastTree, RAxML and trimAl; please also cite the tools you use when you publish results produced with GLIMPS.
+
+## Citation
+
+If you use GLIMPS in published work, please cite this repository and the thesis:
+
+> Adeolu, M. *GLIMPS: Gupta Lab Integrated Microbial Phylogeny and Supermatrix Pipeline*, version 0.8 (2016). https://github.com/Mobolaji-Adeolu/GLIMPS
+> >
+> Adeolu, M. (2016). *The Application of Molecular Signatures and Phylogenomic Techniques to The Classification and Identification of Prokaryotic Organisms* (Doctoral dissertation). Available at: https://macsphere.mcmaster.ca/items/cf688d71-fb22-48e3-b530-5af116e77880 — see Chapter 6: "GLIMPS: A User-Friendly Pipeline for the production of Core Genome and Concatenated Protein based Phylogenetic Trees and Protein based Comparative Genomic Analyses."
+
+## Licence
+
+**GNU General Public License v3** — Copyright (c) 2016 Mobolaji Adeolu. See the `LICENSE` file in this repository for the full text.
