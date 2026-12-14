@@ -2,7 +2,8 @@
 
 No real binary in Dependencies/ (or anywhere else) is ever executed.
 Assertions encode the legacy behaviour: exact command lists, and the
-legacy error handling (some wrappers sys.exit, others return a string).
+legacy error handling (some wrappers returned an error string; the ones
+that used to sys.exit now raise PipelineError — Phase 2, same messages).
 """
 import os
 import subprocess
@@ -28,18 +29,18 @@ def test_cdhit_success_command_and_log(tmp_path, out):
     assert (tmp_path / "CDHIT.txt").read_text() == "cdhit-ok"
 
 
-def test_cdhit_called_process_error_exits(tmp_path, out):
+def test_cdhit_called_process_error_raises(tmp_path, out):
+    # Phase 2: was sys.exit(); now PipelineError with the same message.
     with mock.patch.object(gp.subprocess, "check_output", side_effect=cpe(["cd-hit"])):
-        with pytest.raises(SystemExit):
+        with pytest.raises(gp.PipelineError, match="CD-HIT Error"):
             gp.CDHIT_Subprocess("cd-hit", str(tmp_path), out, "i", "o", "0.9", "5")
     assert "boom" in (tmp_path / "CDHIT.txt").read_text()
-    assert any("CD-HIT Error" in e for e in out.errors)
 
 
-def test_cdhit_oserror_exits(tmp_path, out):
+def test_cdhit_oserror_raises(tmp_path, out):
     with mock.patch.object(gp.subprocess, "check_output",
                            side_effect=OSError(2, "missing binary")):
-        with pytest.raises(SystemExit):
+        with pytest.raises(gp.PipelineError, match="CD-HIT Error"):
             gp.CDHIT_Subprocess("cd-hit", str(tmp_path), out, "i", "o", "0.9", "5")
 
 
@@ -163,12 +164,12 @@ def test_run_fasttree_success(tmp_path, out):
     assert (log_dir / "FastTree.txt").read_text() == "ft-out"
 
 
-def test_run_fasttree_empty_tree_exits(tmp_path, out):
+def test_run_fasttree_empty_tree_raises(tmp_path, out):
     tree_dir = tmp_path / "tree"; log_dir = tmp_path / "logs"
     tree_dir.mkdir(); log_dir.mkdir()
     (tree_dir / "FastTree.nwk").write_text("")
     with mock.patch.object(gp.subprocess, "Popen", FakePopen):
-        with pytest.raises(SystemExit):
+        with pytest.raises(gp.PipelineError, match="FastTree Error"):
             gp.Run_FastTree(str(tree_dir), str(tmp_path), "fasttree", str(log_dir), out)
 
 
@@ -204,10 +205,42 @@ def test_run_raxml_mocked(tmp_path, out):
     assert cmd[:5] == ["raxml", "-f", "d", "-F", "-T"]
     assert cmd[5] == "2"
     assert cmd[6:9] == ["-m", "PROTCATLG", "-n"]
-    # Seed is legacy random and unrecorded: assert shape only, not a value.
+    # No seed passed: legacy random draws, asserted for shape only; the
+    # values are now returned/logged (Phase 2) instead of being lost.
     assert cmd[cmd.index("-p") + 1].isdigit()
     assert co.call_args[0][0][1:3] == ["-f", "J"]
     log = (log_dir / "RAxML.txt").read_text()
     assert "ft-out" in log and "sh-out" in log
     # No dendropy in the test venv -> SH tree copied as the final tree.
     assert (out_dir / "Final_Tree.nwk").read_text() == "(a,b):0.9;\n"
+
+
+def test_run_raxml_with_seed_is_exact_and_logged(tmp_path, out):
+    # Phase 2: a supplied seed is used verbatim for BOTH RAxML searches,
+    # and the seeds + full command lines are returned and written to the
+    # RAxML log so the run can be reproduced.
+    tree_dir = tmp_path / "tree"; log_dir = tmp_path / "logs"; out_dir = tmp_path / "final"
+    tree_dir.mkdir(); log_dir.mkdir(); out_dir.mkdir()
+    (tree_dir / "RAxML_result.ML").write_text("(a,b);\n")
+    (tree_dir / "RAxML_fastTreeSH_Support.SH").write_text("(a,b):0.9;\n")
+    popen_cmds = []
+
+    class RaxmlPopen(FakePopen):
+        def __init__(self, cmd, **kwargs):
+            super().__init__(cmd, **kwargs)
+            popen_cmds.append(cmd)
+
+    with mock.patch.object(gp.subprocess, "Popen", RaxmlPopen), \
+         mock.patch.object(gp.subprocess, "check_output", return_value="sh-out") as co:
+        info = gp.Run_RAxML(str(tree_dir), str(tmp_path), "raxml", 2,
+                            str(log_dir), str(out_dir), out, Seed=12345)
+    ml_cmd = popen_cmds[0]
+    sh_cmd = co.call_args[0][0]
+    assert ml_cmd[ml_cmd.index("-p") + 1] == "12345"
+    assert sh_cmd[sh_cmd.index("-p") + 1] == "12345"
+    assert info["Seed_ML"] == 12345 and info["Seed_SH"] == 12345
+    assert info["Command_ML"] == " ".join(ml_cmd)
+    assert info["Command_SH"] == " ".join(sh_cmd)
+    log = (log_dir / "RAxML.txt").read_text()
+    assert "RAxML ML command: " + " ".join(ml_cmd) in log
+    assert "RAxML SH command: " + " ".join(sh_cmd) in log

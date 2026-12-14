@@ -19,6 +19,15 @@ Unit tests are run **after every modification batch**, not just at the end
 | 6 | This table updated with Runs 4–5 (documentation only) | final pre-commit run — result stated in the commit report |
 | 7 | Phase 1 validation baseline (branch @ 3fcf035, clean tree, before the end-to-end runs below) | **53 passed, 0 failed**; `py_compile` OK |
 | 8 | Phase 1 validation section added (documentation only) | result stated in the validation commit report |
+| 9 | Python 2 baseline subsection added (documentation only; baseline runs used the unmodified port) | **53 passed, 0 failed**; `py_compile` OK |
+| 10 | Phase 2 item 1 (`--seed`) | **54 passed, 0 failed**; `py_compile` OK |
+| 11 | Phase 2 item 2 (PipelineError) | **57 passed, 0 failed**; `py_compile` OK |
+| 12 | Phase 2 item 3 (tool probing) | **62 passed, 0 failed**; `py_compile` OK |
+| 13 | Phase 2 item 4 (PipelineConfig) | **66 passed, 0 failed**; `py_compile` OK |
+| 14 | Phase 2 item 5 (HMMER fixtures) | **69 passed, 0 failed**; `py_compile` OK |
+| 15 | Phase 2 item 6 (e2e regression test) | **69 passed, 1 skipped** (e2e skips without tools); e2e verified passing with the Bioconda tools on PATH |
+| 16 | Phase 2 item 7 (CI workflow) | **69 passed, 1 skipped**; `py_compile` OK |
+| 17 | Phase 2 item 8 (documentation) | result stated in the Phase 2 docs commit report |
 
 Run the suite yourself with: `.venv/bin/python -m pytest tests/ -q`
 (or any pytest in a Python ≥3.10 environment). No test runs a real
@@ -153,23 +162,46 @@ port; several also block testing, as noted:
 
 1. `Core_Pipeline` takes 33 positional arguments — untestable end-to-end
    without major scaffolding; not covered by tests.
+   **Phase 2:** resolved — `PipelineConfig` dataclass (legacy
+   positional call kept as a tested shim) and a mocked-tools
+   integration test; see PHASE2_NOTES.md item 4.
 2. `sys.exit()` deep inside helpers (`make_dir`, `CDHIT_Subprocess`,
    `Determine_Protein_Distribution`, FastTree/RAxML wrappers, …) —
    tests can only assert `SystemExit`; prevents library/GUI reuse.
+   **Phase 2:** resolved — helpers raise `PipelineError` with the same
+   messages; the CLI prints the message and exits 1 (legacy exited 0
+   on failure); see PHASE2_NOTES.md item 2.
 3. `Prepare_Dependencies` calls `check_arguments()` internally (parses
    `sys.argv` inside a library function) and probes tools by executing
    them — not unit-tested; would run real binaries.
+   **Phase 2:** resolved — parsed args are passed in by the caller,
+   and probing is an existence + executable check that never executes
+   the candidate; unit-tested with fake tools; see PHASE2_NOTES.md
+   items 3–4.
 4. HMMER/CD-HIT output parsing uses fixed column slices
    (`line[60:90]`) and a 10-character ID regex — fragile, unchanged;
    the JACKHMMER/HMMSEARCH *parsing* loops are only covered for empty
    output, because realistic synthetic HMMER text depends on those
    exact column offsets.
+   **Phase 2:** coverage resolved — realistic fixtures in the exact
+   fixed-column layout now cover the JACKHMMER, Marker_HMMSEARCH and
+   HMM_Clustering parsing loops; the parser itself remains unchanged
+   (a field-based rewrite is Phase 3, gated on a baseline diff); see
+   PHASE2_NOTES.md item 5.
 5. RAxML seed is `random.randrange(1, 100000)`, unseeded and unlogged —
    runs are not reproducible. Unchanged.
+   **Phase 2:** resolved — `--seed` option; seeds and full RAxML
+   command lines are logged whether or not a seed is supplied; see
+   PHASE2_NOTES.md item 1.
 6. `multiprocessing.Pool` stages (`HMM_Clustering`,
    `ParallelAlignment`, `Calculate_AAI`) pass queue-based output
    objects to workers — not unit-tested (pool + queue scaffolding);
    listed here as a testability blocker.
+   **Phase 2:** partially resolved — `HMM_Clustering` is unit-tested
+   via a synchronous fake Pool, and `ParallelAlignment` is exercised
+   by the config integration test (real Pool, mocked tools) and by
+   the e2e test when tools are present. `Calculate_AAI`'s pool stage
+   is still covered only by the e2e test.
 7. `GLIMPS_UI` is compile-checked only: importing/instantiating it
    requires a display and constructs multiprocessing managers at
    widget-construction time — not unit-tested.
@@ -177,9 +209,10 @@ port; several also block testing, as noted:
    misnamed `check_negative` (zero is allowed — now test-encoded),
    and the ambiguous-character quirk described above.
 9. ~~Not verified end-to-end~~ — **resolved 2026-12-14** for core-genome
-   mode: see "Phase 1 validation" below. Still unverified: a diff against
-   a Python 2 v0.8 baseline (none was produced), and end-to-end runs of
-   the marker (`-m`), target-protein (`-p`) and `Weight` filtering modes.
+   mode: see "Phase 1 validation" below, including the Python 2 v0.8
+   baseline diff (no real discrepancies). Still unverified: end-to-end
+   runs of the marker (`-m`), target-protein (`-p`) and `Weight`
+   filtering modes.
 
 ## Phase 1 validation (2026-12-14)
 
@@ -249,14 +282,72 @@ multiprocessing AAI stage (blocker 6) ran successfully in this run.
 with `TclError: no display name and no $DISPLAY environment variable`,
 so GUI instantiation remains unvalidated (blocker 7 stands).
 
-**Still unverified.** No Python 2 v0.8 baseline was produced, so no
-Py2-vs-Py3 output diff exists. Marker (`-m`), target-protein (`-p`)
+**Still unverified.** Marker (`-m`), target-protein (`-p`)
 and `Weight` alignment-filtering modes, and the `--Single_Copy`,
 `--Fast_Cluster`, `--Fast_Phylogeny` and `--No_Tree` flags, were not
 exercised end-to-end. The unit suite still mocks all subprocesses.
+(The Python 2 baseline diff that was originally missing here has since
+been produced — see "Python 2 baseline" below.)
 
 **Verdict.** Phase 1 (mechanical Python 3 port) is **validated** for
 core-genome mode: the full pipeline runs end-to-end under Python 3
 with current Bioconda tools and produces correct outputs on the
 synthetic dataset, in addition to the 53 passing characterisation
 tests.
+
+### Python 2 baseline (2026-12-14, added after the validation above)
+
+Produced under BJ's instruction ("do a python 2 baseline to confirm"),
+before any Phase 2 changes. Method:
+
+- **Baseline code.** `master` @ aa7dbb1 **cannot be parsed by
+  Python 2.7 at all**: the merged Trellix CVE-2007-4559 patch defines
+  `safe_extract(..., *, numeric_owner=False)` — Python 3 keyword-only
+  syntax — so the file is a `SyntaxError` under Python 2.7. The
+  baseline therefore used the parent commit **e0615a8** ("Minor
+  Bugfix", 2017 — the last pre-Trellix commit, i.e. v0.8 as released).
+  `git diff e0615a8 aa7dbb1` touches only that 20-line tarfile-helper
+  block inside `Core_Pipeline`'s marker-mode extraction path, which
+  core-genome mode never executes, so the baseline is faithful for
+  this comparison. (Clone kept at `~/workspace/glimps-py2-baseline/`.)
+- **Environment.** micromamba env `glimps-py2`: Python 2.7.15 with
+  DendroPy 4.4.0 (last Python 2 line, so the DendroPy branch of
+  `Run_RAxML` was exercised in both runs; the Py3 run used DendroPy
+  5.1.3). External tools were the *same* Bioconda binaries as the
+  Py3 run (cd-hit 4.8.1, HMMER 3.4, clustalo 1.2.4, trimal 1.5.1,
+  FastTree 2.2.0, RAxML 8.2.13) reached through the same no-arg-probe
+  shim approach; bundled `Dependencies/` binaries were again never
+  executed. Tool invocation counts were identical in both runs
+  (59 total: cd-hit 6, clustalo 8, FastTree 3, hmmbuild 14,
+  hmmsearch 14, jackhmmer 2, RAxML 4, trimal 8).
+- **Dataset.** The Phase 1 generator script was not saved, so it was
+  rebuilt to the documented spec (seed 42; 6 shared families, 150 aa
+  consensus, 8% per-genome mutation, 20 standard amino acids; 2 unique
+  130 aa proteins per genome; 4 genomes) — one rebuild detail was not
+  recorded in Phase 1 and was chosen here: a mutated position is
+  replaced by a *different* amino acid. The identical generated files
+  were fed to both pipelines, so the diff is unaffected.
+  (Rebuild + comparator kept at `~/workspace/glimps-baseline-work/`.)
+- **Runs.** Both completed end-to-end, core-genome mode,
+  `--PAMatrix --POCP --AAI`: Py2 original in 4.94 s, current Py3 port
+  (19bd4ac state) in 4.37 s.
+
+Diff, output by output (semantic comparator: matrices parsed and
+compared by genome/family name, alignments compared per genome,
+tree compared by unrooted bipartitions):
+
+| Output | Result |
+|---|---|
+| Core family membership (`Data/Proteins/Protein_Family_*.fasta`) | **Identical** — same 6 families, same member sequences per genome |
+| Per-family trimmed alignments | **Identical** |
+| PA matrix | **Identical** (byte-for-byte) |
+| POCP matrix | **Identical** (byte-for-byte) |
+| AAI matrix | **Formatting-only** — values equal; Py2 `str(float)` prints 12 significant digits, Py3 prints full repr |
+| Concatenated alignment | **Ordering-only** — identical column multiset and identical per-family blocks, but family blocks are concatenated in a different order (Py3: families 1–6 in order; Py2: 5,4,1,6,3,2 — Python 2 dict hash-order in `Concatenate_Alignments` vs Python 3 insertion order). Column order does not affect the downstream tree inference |
+| Final tree | **Topology identical** (same unrooted bipartitions); leaf branch lengths equal to within 4.4e-12 (float formatting). The unseeded RAxML seed therefore made no material difference on this dataset |
+
+**Baseline verdict.** No real discrepancy in any deterministic
+output. The only differences are Python 2 vs 3 float formatting and
+dict-iteration ordering, both expected platform artefacts. The port
+is confirmed behaviourally equivalent to the Python 2 original for
+core-genome mode on this dataset.

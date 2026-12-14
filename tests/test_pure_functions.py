@@ -134,12 +134,14 @@ def test_check_arguments_defaults(monkeypatch):
     assert args.trimal == "trimal"
     assert args.fasttree == "fasttree"
     assert args.raxml == "raxml"
+    assert args.seed is None  # Phase 2: --seed defaults to legacy random behaviour
 
 
 def test_check_arguments_explicit(monkeypatch):
     monkeypatch.setattr(sys, "argv", [
         "prog", "-i", "in_dir", "-o", "out_dir", "-d", "0.5",
         "-t", "4", "--AAI", "--Single_Copy", "-m", "bacteria",
+        "--seed", "12345",
     ])
     args = gp.check_arguments()
     assert args.Input_Directory == "in_dir"
@@ -149,3 +151,4 @@ def test_check_arguments_explicit(monkeypatch):
     assert args.AAI is True
     assert args.Single_Copy is True
     assert args.Marker_Proteins == "bacteria"
+    assert args.seed == 12345

@@ -7,6 +7,7 @@ McMaster University.
 Copyright 2016."""
 
 import argparse
+import dataclasses
 import multiprocessing
 import os
 import random
@@ -15,7 +16,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import tempfile
 import time
 
 
@@ -36,6 +36,18 @@ class GLIMPS_Writer:
             sys.stderr.write(s)
         else:
             self.stderr_messenger.put(s)
+
+
+class PipelineError(Exception):
+    """Fatal pipeline error (Phase 2).
+
+    Raised by helper functions in place of the legacy sys.exit() calls.
+    The exception carries the exact message legacy code passed to
+    Output.error(); entry points (the CLI main(), the GUI) are
+    responsible for presenting the message. The CLI prints it to stderr
+    and exits with status 1: legacy sys.exit() with no argument exited
+    with status 0, so failed runs looked successful to scripts.
+    """
 
 
 def check_negative(value):
@@ -240,6 +252,16 @@ def check_arguments():
         required=False,
         help="Path to the raxml executable",
     )
+    arguments.add_argument(
+        "--seed",
+        action="store",
+        type=int,
+        default=None,
+        required=False,
+        metavar="Seed",
+        help="Random seed for the RAxML tree searches. If not supplied, a seed is generated "
+             "as in legacy GLIMPS; either way the seed(s) used are recorded in the Pipeline Log",
+    )
     args = arguments.parse_args()
     return args
 
@@ -258,8 +280,7 @@ def make_dir(dir_name, Output):
             try:
                 os.mkdir(dir_name)
             except OSError:
-                Output.error("\nUnable to access directory: " + dir_name)
-                sys.exit()
+                raise PipelineError("\nUnable to access directory: " + dir_name)
 
 
 def Build_Output_Dirs(Output_Directory, stdout_messenger, stderr_messenger):
@@ -287,52 +308,55 @@ def Build_Output_Dirs(Output_Directory, stdout_messenger, stderr_messenger):
     return Genome_Dir, Protein_Dir, Alignment_Dir, Concatenated_Dir, Tree_Dir, Log_Dir, GLIMPSe_Output_Dir, Dependency_Dir, Marker_Dir
 
 
-def Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger):
-    """Checks dependencies and sets dependency variables"""
-    Output = GLIMPS_Writer(stdout_messenger, stderr_messenger)
-    deps = check_arguments()
+def _tool_available(candidate):
+    """Decides whether a tool candidate is usable WITHOUT executing it.
+
+    Phase 2 fix: legacy GLIMPS probed each candidate by running it with
+    no arguments and treated a non-zero exit as "not found". Most real
+    tools exit non-zero with no arguments (measured in Phase 1: cd-hit,
+    jackhmmer, hmmbuild, hmmsearch and clustalo exit 1, raxmlHPC 255),
+    so valid system tools were silently replaced by the bundled 2016
+    binaries. A candidate is now accepted if it exists and is
+    executable: paths (anything containing a path separator) are checked
+    directly; bare names are resolved through PATH with shutil.which.
+    """
+    if not candidate:
+        return False
+    if os.path.sep in candidate or (os.path.altsep and os.path.altsep in candidate):
+        return os.path.isfile(candidate) and os.access(candidate, os.X_OK)
+    return shutil.which(candidate) is not None
+
+
+def default_dependency_args():
+    """Tool-path/threads namespace with the CLI defaults.
+
+    For callers that do not parse a command line (the GUI) to pass to
+    Prepare_Dependencies, which no longer reads sys.argv itself
+    (Phase 2).
+    """
+    return argparse.Namespace(cdhit="cd-hit", jackhmmer="jackhmmer", hmmbuild="hmmbuild",
+                              hmmsearch="hmmsearch", clustalo="clustalo", trimal="trimal",
+                              fasttree="fasttree", raxml="raxml", Threads=0)
+
+
+def Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, deps):
+    """Checks dependencies and sets dependency variables.
+
+    deps is the parsed-arguments namespace (attributes: cdhit,
+    jackhmmer, hmmbuild, hmmsearch, clustalo, trimal, fasttree, raxml,
+    Threads), supplied by the caller — Phase 2 removed the legacy
+    internal check_arguments() call, which parsed sys.argv inside this
+    library function.
+    """
     Threads = deps.Threads
-    with tempfile.TemporaryFile() as dump:
-        try:
-            subprocess.check_call(deps.cdhit, stdout=dump, stderr=dump)
-            CDHIT = deps.cdhit
-        except (subprocess.CalledProcessError, OSError):
-            CDHIT = ""
-        try:
-            subprocess.check_call(deps.jackhmmer, stdout=dump, stderr=dump)
-            JACKHMMER = deps.jackhmmer
-        except (subprocess.CalledProcessError, OSError):
-            JACKHMMER = ""
-        try:
-            subprocess.check_call(deps.hmmbuild, stdout=dump, stderr=dump)
-            HMMBUILD = deps.hmmbuild
-        except (subprocess.CalledProcessError, OSError):
-            HMMBUILD = ""
-        try:
-            subprocess.check_call(deps.hmmsearch, stdout=dump, stderr=dump)
-            HMMSEARCH = deps.hmmsearch
-        except (subprocess.CalledProcessError, OSError):
-            HMMSEARCH = ""
-        try:
-            subprocess.check_call(deps.clustalo, stdout=dump, stderr=dump)
-            ClustalOmega = deps.clustalo
-        except (subprocess.CalledProcessError, OSError):
-            ClustalOmega = ""
-        try:
-            subprocess.check_call(deps.trimal, stdout=dump, stderr=dump)
-            TrimAl = deps.trimal
-        except (subprocess.CalledProcessError, OSError):
-            TrimAl = ""
-        try:
-            subprocess.check_call([deps.fasttree, "-expert"], stdout=dump, stderr=dump)
-            FastTree = deps.fasttree
-        except (subprocess.CalledProcessError, OSError):
-            FastTree = ""
-        try:
-            subprocess.check_call(deps.raxml, stdout=dump, stderr=dump)
-            RAxML = deps.raxml
-        except (subprocess.CalledProcessError, OSError):
-            RAxML = ""
+    CDHIT = deps.cdhit if _tool_available(deps.cdhit) else ""
+    JACKHMMER = deps.jackhmmer if _tool_available(deps.jackhmmer) else ""
+    HMMBUILD = deps.hmmbuild if _tool_available(deps.hmmbuild) else ""
+    HMMSEARCH = deps.hmmsearch if _tool_available(deps.hmmsearch) else ""
+    ClustalOmega = deps.clustalo if _tool_available(deps.clustalo) else ""
+    TrimAl = deps.trimal if _tool_available(deps.trimal) else ""
+    FastTree = deps.fasttree if _tool_available(deps.fasttree) else ""
+    RAxML = deps.raxml if _tool_available(deps.raxml) else ""
     if sys.platform.startswith("linux"):
         OS_Dir = "Linux"
         if CDHIT == "":
@@ -403,65 +427,15 @@ def Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger):
             else:
                 Threads = 1
     if CDHIT == "" or JACKHMMER == "" or HMMBUILD == "" or HMMSEARCH == "" or ClustalOmega == "" or TrimAl == "" or FastTree == "" or RAxML == "":
-        Output.error("\nOperating system unrecognized.\n")
-        sys.exit()
-    with tempfile.TemporaryFile() as dump:
-        try:
-            subprocess.check_call(CDHIT, stdout=dump, stderr=dump)
-        except subprocess.CalledProcessError:
-            pass
-        except OSError:
-            Output.error("\nUnable to execute CD-Hit dependency. Check binaries and permissions.\n")
-            sys.exit()
-        try:
-            subprocess.check_call(JACKHMMER, stdout=dump, stderr=dump)
-        except subprocess.CalledProcessError:
-            pass
-        except OSError:
-            Output.error("\nUnable to execute JackHMMer dependency. Check binaries and permissions.\n")
-            sys.exit()
-        try:
-            subprocess.check_call(HMMBUILD, stdout=dump, stderr=dump)
-        except subprocess.CalledProcessError:
-            pass
-        except OSError:
-            Output.error("\nUnable to execute HMMBuild dependency. Check binaries and permissions.\n")
-            sys.exit()
-        try:
-            subprocess.check_call(HMMSEARCH, stdout=dump, stderr=dump)
-        except subprocess.CalledProcessError:
-            pass
-        except OSError:
-            Output.error("\nUnable to execute HMMSearch dependency. Check binaries and permissions.\n")
-            sys.exit()
-        try:
-            subprocess.check_call(ClustalOmega, stdout=dump, stderr=dump)
-        except subprocess.CalledProcessError:
-            pass
-        except OSError:
-            Output.error("\nUnable to execute Clustal Omega dependency. Check binaries and permissions.\n")
-            sys.exit()
-        try:
-            subprocess.check_call(TrimAl, stdout=dump, stderr=dump)
-        except subprocess.CalledProcessError:
-            pass
-        except OSError:
-            Output.error("\nUnable to execute TrimAl dependency. Check binaries and permissions.\n")
-            sys.exit()
-        try:
-            subprocess.check_call([FastTree, "-expert"], stdout=dump, stderr=dump)
-        except subprocess.CalledProcessError:
-            pass
-        except OSError:
-            Output.error("\nUnable to execute FastTree dependency. Check binaries and permissions.\n")
-            sys.exit()
-        try:
-            subprocess.check_call(RAxML, stdout=dump, stderr=dump)
-        except subprocess.CalledProcessError:
-            pass
-        except OSError:
-            Output.error("\nUnable to execute RAxML dependency. Check binaries and permissions.\n")
-            sys.exit()
+        raise PipelineError("\nOperating system unrecognized.\n")
+    # Phase 2: the resolved paths (user-supplied or bundled fallbacks)
+    # are verified by existence + executable check, not by executing
+    # them as legacy GLIMPS did. Same error messages as legacy.
+    for Tool_Path, Tool_Name in ((CDHIT, "CD-Hit"), (JACKHMMER, "JackHMMer"), (HMMBUILD, "HMMBuild"),
+                                 (HMMSEARCH, "HMMSearch"), (ClustalOmega, "Clustal Omega"), (TrimAl, "TrimAl"),
+                                 (FastTree, "FastTree"), (RAxML, "RAxML")):
+        if not _tool_available(Tool_Path):
+            raise PipelineError("\nUnable to execute " + Tool_Name + " dependency. Check binaries and permissions.\n")
     return CDHIT, JACKHMMER, HMMBUILD, HMMSEARCH, ClustalOmega, TrimAl, FastTree, RAxML, Threads
 
 
@@ -551,14 +525,12 @@ def CDHIT_Subprocess(CDHIT, Log_Dir, Output, Input_File, Output_File, Threshold,
         with open(os.path.join(Log_Dir, "CDHIT.txt"), "a") as CDHIT_Log:
             CDHIT_Log.write(CDHIT_Output)
             CDHIT_Log.write("\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(call_err.output))
-        Output.error("\nCD-HIT Error. Check Logs.\n")
-        sys.exit()
+        raise PipelineError("\nCD-HIT Error. Check Logs.\n")
     except OSError as os_err: # TODO More verbose OS Error
         with open(os.path.join(Log_Dir, "CDHIT.txt"), "a") as CDHIT_Log:
             CDHIT_Log.write(CDHIT_Output)
             CDHIT_Log.write("\n" + str(os_err.strerror))
-        Output.error("\nCD-HIT Error. Check Logs.\n")
-        sys.exit()
+        raise PipelineError("\nCD-HIT Error. Check Logs.\n")
     with open(os.path.join(Log_Dir, "CDHIT.txt"), "a") as CDHIT_Log:
         CDHIT_Log.write(CDHIT_Output)
 
@@ -610,8 +582,7 @@ def Run_CDHIT(Genome_Dir, CDHIT, Log_Dir, ConcatenatedGenomeFile, Output):
         time.sleep(0.1)
         Wait_Count += 1
         if Wait_Count > 30:
-            Output.error("\nGLIMPSe pipeline Error. Check Logs.\n")
-            sys.exit()
+            raise PipelineError("\nGLIMPSe pipeline Error. Check Logs.\n")
     Clusters = Parse_Clusters(Clusters, Output_File)
     Input_File = Output_File
     Output_File = os.path.join(Genome_Dir, "CDHIT_Clusters_0.8")
@@ -623,8 +594,7 @@ def Run_CDHIT(Genome_Dir, CDHIT, Log_Dir, ConcatenatedGenomeFile, Output):
         time.sleep(0.1)
         Wait_Count += 1
         if Wait_Count > 30:
-            Output.error("\nGLIMPSe pipeline Error. Check Logs.\n")
-            sys.exit()
+            raise PipelineError("\nGLIMPSe pipeline Error. Check Logs.\n")
     Clusters = Parse_Clusters(Clusters, Output_File)
     Input_File = Output_File
     Output_File = os.path.join(Genome_Dir, "CDHIT_Clusters_0.7")
@@ -636,8 +606,7 @@ def Run_CDHIT(Genome_Dir, CDHIT, Log_Dir, ConcatenatedGenomeFile, Output):
         time.sleep(0.1)
         Wait_Count += 1
         if Wait_Count > 30:
-            Output.error("\nGLIMPSe pipeline Error. Check Logs.\n")
-            sys.exit()
+            raise PipelineError("\nGLIMPSe pipeline Error. Check Logs.\n")
     Clusters = Parse_Clusters(Clusters, Output_File)
     Input_File = Output_File
     Output_File = os.path.join(Genome_Dir, "CDHIT_Clusters_0.6")
@@ -649,8 +618,7 @@ def Run_CDHIT(Genome_Dir, CDHIT, Log_Dir, ConcatenatedGenomeFile, Output):
         time.sleep(0.1)
         Wait_Count += 1
         if Wait_Count > 30:
-            Output.error("\nGLIMPSe pipeline Error. Check Logs.\n")
-            sys.exit()
+            raise PipelineError("\nGLIMPSe pipeline Error. Check Logs.\n")
     Clusters = Parse_Clusters(Clusters, Output_File)
     return Clusters, Output_File
 
@@ -989,8 +957,7 @@ def Find_Marker_Proteins(Genome_Dir, Protein_Dir, GLIMPSe_Output_Dir, Genome_Dic
     """Protein family identification using PhyEco marker sets"""
     Marker_File = os.path.join(Marker_Dir, Marker_Proteins + ".hmm")
     if not os.path.exists(Marker_File):
-        Output.error("Cannot locate selected PhyEco marker set HMM profiles.\n")
-        sys.exit()
+        raise PipelineError("Cannot locate selected PhyEco marker set HMM profiles.\n")
     ConcatenatedGenomeFile = os.path.join(Genome_Dir, "ConcatenatedGenomeFiles")
     Concat_Gen_Dict = Parse_Fasta(ConcatenatedGenomeFile)
     Marker_Names = Parse_HMM(Marker_File)
@@ -1028,8 +995,7 @@ def Build_PAMatrix(HMM_Clusters, GLIMPSe_Output_Dir, Genome_Dictionary, Output):
     elif isinstance(HMM_Clusters, dict):
         Cluster_Dict = HMM_Clusters.copy()
     else:
-        Output.error("\nGLIMPSe pipeline Error. Check Logs.\n")
-        sys.exit()
+        raise PipelineError("\nGLIMPSe pipeline Error. Check Logs.\n")
     with open(os.path.join(GLIMPSe_Output_Dir, "PA_Matrix.tsv"), "w") as PAMatrix:
         OutHeader = ""
         for ID in IDs:
@@ -1138,15 +1104,13 @@ def Determine_Protein_Distribution(Protein_Distribution, Protein_Clusters, Genom
     elif isinstance(Protein_Clusters, dict):
         Cluster_Dict = Protein_Clusters.copy()
     else:
-        Output.error("\nGLIMPSe pipeline Error. Check Logs.\n")
-        sys.exit()
+        raise PipelineError("\nGLIMPSe pipeline Error. Check Logs.\n")
     Protein_Names = Cluster_Dict.keys()
     for Protein_Name in Protein_Names:
         if len(Cluster_Dict[Protein_Name]) >= Genome_Number * Protein_Distribution:
             Accepted_Proteins.append(str(Protein_Name) + ".fasta")
     if len(Accepted_Proteins) < 1:
-        Output.error("\nNo identified proteins meet protein distribution threshold\n")
-        sys.exit()
+        raise PipelineError("\nNo identified proteins meet protein distribution threshold\n")
     else:
         Prot_Num = len(Accepted_Proteins)
         Output.write("GLIMPS pipeline has identified " + str(Prot_Num) + " protein(s) which meet all selected criteria for core genome.\n")
@@ -1303,13 +1267,9 @@ def Create_Weighted_Alignments(Alignment_Dir, Accepted_Proteins, TrimAl, Output)
                 "-sgc"
             ], text=True)
         except subprocess.CalledProcessError as call_err:
-            Output.error("\nTrimAl Error.\n")
-            Output.error("\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(call_err.output))
-            sys.exit()
+            raise PipelineError("\nTrimAl Error.\n" + "\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(call_err.output))
         except OSError as os_err:
-            Output.error("\nTrimAl Error.\n")
-            Output.error("\nError: " + str(os_err.strerror))
-            sys.exit()
+            raise PipelineError("\nTrimAl Error.\n" + "\nError: " + str(os_err.strerror))
         seq_score = []
         for line in TrimAl_Output.splitlines():
             score_str = re.search("(\t\t).*\t(.*)", line)
@@ -1359,13 +1319,9 @@ def Create_Trimmed_Alignments(Alignment_Dir, Accepted_Proteins, TrimAl, Polymorp
                 "-automated1"
             ])
         except subprocess.CalledProcessError as call_err:
-            Output.error("\nTrimAl Error.\n")
-            Output.error("\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(call_err.output))
-            sys.exit()
+            raise PipelineError("\nTrimAl Error.\n" + "\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(call_err.output))
         except OSError as os_err:
-            Output.error("\nTrimAl Error.\n")
-            Output.error("\nError: " + str(os_err.strerror))
-            sys.exit()
+            raise PipelineError("\nTrimAl Error.\n" + "\nError: " + str(os_err.strerror))
         if Polymorphic == True:
             Align_In = Parse_Fasta(os.path.join(Alignment_Dir, "Trimmed_" + Alignment_File))
             Align_In_Keys = list(Align_In.keys())
@@ -1479,8 +1435,7 @@ def Run_FastTree(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output):
     except (subprocess.CalledProcessError, OSError):
         with open(os.path.join(Log_Dir, "FastTree.txt"), "a") as FastTree_Log:
             FastTree_Log.write(FastTree_Output)
-        Output.error("\nFastTree Error. Check Logs.\n")
-        sys.exit()
+        raise PipelineError("\nFastTree Error. Check Logs.\n")
 
 
 def Run_FastTree_Full(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, GLIMPSe_Output_Dir):
@@ -1509,8 +1464,7 @@ def Run_FastTree_Full(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, GLI
     except (subprocess.CalledProcessError, OSError):
         with open(os.path.join(Log_Dir, "FastTree.txt"), "a") as FastTree_Log:
             FastTree_Log.write(FastTree_Output)
-        Output.error("\nFastTree Error. Check Logs.\n")
-        sys.exit()
+        raise PipelineError("\nFastTree Error. Check Logs.\n")
     try:
         import dendropy
     except ImportError:
@@ -1525,12 +1479,25 @@ def Run_FastTree_Full(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, GLI
             Out_Tree.write(Tree.as_string(schema='newick'))
 
 
-def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Output_Dir, Output):
-    """Optimizes FastTree phylogeny using RAxML"""
+def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=None):
+    """Optimizes FastTree phylogeny using RAxML
+
+    Seed: if given, it is used for both RAxML searches (the ML search and
+    the SH-support search). If None, seeds are drawn at random exactly as
+    legacy GLIMPS did (two independent draws). Either way, the seeds and
+    the full command lines are written to the RAxML log and returned so
+    the caller can record them in the Pipeline Log.
+    """
     Input_Alignment = os.path.join(Concatenated_Dir, "Concatenated_Alignment.fasta")
     Input_FastTree = os.path.join(Tree_Dir, "FastTree.nwk")
     Input_RAxML = os.path.join(Tree_Dir, "RAxML_result.ML")
     RAxML_Output = ""
+    if Seed is not None:
+        Seed_ML = Seed
+        Seed_SH = Seed
+    else:
+        Seed_ML = random.randrange(1, 100000)
+        Seed_SH = random.randrange(1, 100000)
     cmd = [RAxML,
             "-f",
             "d",
@@ -1542,7 +1509,7 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
             "-n",
             "ML",
             "-p",
-            str(random.randrange(1, 100000)),
+            str(Seed_ML),
             "-t",
             Input_FastTree,
             "-s",
@@ -1550,6 +1517,7 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
             "-w",
             Tree_Dir
            ]
+    cmd_ML = cmd
     try:
         RAxML_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True).communicate()[0]
         count = 0
@@ -1561,8 +1529,7 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
     except (subprocess.CalledProcessError, OSError):
         with open(os.path.join(Log_Dir, "RAxML.txt"), "w") as RAxML_Log:
             RAxML_Log.write(RAxML_Output)
-        Output.error("\nRAxML Error. Check Logs.\n")
-        sys.exit()
+        raise PipelineError("\nRAxML Error. Check Logs.\n")
     else:
         cmd = [RAxML,
                "-f",
@@ -1574,7 +1541,7 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
                "-n",
                "SH",
                "-p",
-               str(random.randrange(1, 100000)),
+               str(Seed_SH),
                "-t",
                Input_RAxML,
                "-s",
@@ -1586,6 +1553,10 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
         with open(os.path.join(Log_Dir, "RAxML.txt"), "w") as RAxML_Log:
             RAxML_Log.write(RAxML_Output)
             RAxML_Log.write(SH_Output)
+            RAxML_Log.write("\nRAxML ML command: " + " ".join(cmd_ML) + "\n")
+            RAxML_Log.write("RAxML SH command: " + " ".join(cmd) + "\n")
+    RAxML_Info = {"Seed_ML": Seed_ML, "Seed_SH": Seed_SH,
+                  "Command_ML": " ".join(cmd_ML), "Command_SH": " ".join(cmd)}
     try:
         import dendropy
     except ImportError:
@@ -1598,6 +1569,7 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
         Tree.ladderize(ascending=False)
         with open(os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk"), "w") as Out_Tree:
             Out_Tree.write(Tree.as_string(schema='newick'))
+    return RAxML_Info
 
 
 def GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary):
@@ -1623,8 +1595,13 @@ def GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary):
 
 
 def GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Time, ClustalOmega_Time, FastTree_Time,
-                RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir):
-    """Generates log for pipeline"""
+                RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir, RAxML_Info=None):
+    """Generates log for pipeline
+
+    RAxML_Info (Phase 2): when supplied, the RAxML seeds and full command
+    lines returned by Run_RAxML are recorded at the end of the log so a
+    run can be reproduced.
+    """
     with open(os.path.join(Log_Dir, "Pipeline Log.txt"), "w") as log:
         Accepted_Protein_Number = 0
         if Alignment_Filtering == "Trim":
@@ -1658,14 +1635,104 @@ def GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Tim
         log.write("\nOperational time of FastTree = " + str(round(FastTree_Time, 2)) + " seconds")
         log.write("\nOperational time of RAxML = " + str(round(RAxML_Time, 2)) + " seconds")
         log.write("\nTotal operational time of pipeline = " + str(round(Pipeline_Time, 2)) + " seconds")
+        if RAxML_Info is not None:
+            log.write("\nRAxML seed (ML search) = " + str(RAxML_Info["Seed_ML"]))
+            log.write("\nRAxML seed (SH support search) = " + str(RAxML_Info["Seed_SH"]))
+            log.write("\nRAxML command (ML search) = " + RAxML_Info["Command_ML"])
+            log.write("\nRAxML command (SH support search) = " + RAxML_Info["Command_SH"])
 
 
-def Core_Pipeline(Input_Directory, Target_Proteins, Protein_Distribution, Alignment_Filtering, PAMatrix, POCP, AAI,
-                  Single_Copy, Marker_Proteins, Fast_Cluster, Fast_Phylogeny, No_Tree, Polymorphic, Genome_Dir, Protein_Dir,
-                  Alignment_Dir, Concatenated_Dir, Tree_Dir, Log_Dir, GLIMPSe_Output_Dir, Marker_Dir, CDHIT, JACKHMMER,
-                  HMMBUILD, HMMSEARCH, ClustalOmega, TrimAl, FastTree, RAxML, Threads, stdout_messenger,
-                  stderr_messenger):
-    """Main pipeline"""
+@dataclasses.dataclass
+class PipelineConfig:
+    """All parameters for Core_Pipeline (Phase 2).
+
+    Field order matches the legacy Core_Pipeline positional signature
+    exactly (with Seed, added in Phase 2 item 1, last), so a config can
+    be built positionally from legacy argument tuples. The CLI builds
+    one from the argparse namespace; the GUI may still call
+    Core_Pipeline with the legacy positional arguments (see the shim in
+    Core_Pipeline).
+    """
+    Input_Directory: str = ""
+    Target_Proteins: str = ""
+    Protein_Distribution: float = 0.8
+    Alignment_Filtering: str = "Trim"
+    PAMatrix: bool = False
+    POCP: bool = False
+    AAI: bool = False
+    Single_Copy: bool = False
+    Marker_Proteins: str = ""
+    Fast_Cluster: bool = False
+    Fast_Phylogeny: bool = False
+    No_Tree: bool = False
+    Polymorphic: bool = False
+    Genome_Dir: str = ""
+    Protein_Dir: str = ""
+    Alignment_Dir: str = ""
+    Concatenated_Dir: str = ""
+    Tree_Dir: str = ""
+    Log_Dir: str = ""
+    GLIMPSe_Output_Dir: str = ""
+    Marker_Dir: str = ""
+    CDHIT: str = ""
+    JACKHMMER: str = ""
+    HMMBUILD: str = ""
+    HMMSEARCH: str = ""
+    ClustalOmega: str = ""
+    TrimAl: str = ""
+    FastTree: str = ""
+    RAxML: str = ""
+    Threads: int = 0
+    stdout_messenger: object = None
+    stderr_messenger: object = None
+    Seed: object = None
+
+
+def Core_Pipeline(*args, **kwargs):
+    """Main pipeline.
+
+    Phase 2: takes a single PipelineConfig, or — as a compatibility
+    shim — the legacy positional arguments (or field-name keywords),
+    which are converted to a PipelineConfig. Field order is unchanged,
+    so existing callers (the GUI) keep working.
+    """
+    if len(args) == 1 and isinstance(args[0], PipelineConfig) and not kwargs:
+        config = args[0]
+    else:
+        config = PipelineConfig(*args, **kwargs)
+    Input_Directory = config.Input_Directory
+    Target_Proteins = config.Target_Proteins
+    Protein_Distribution = config.Protein_Distribution
+    Alignment_Filtering = config.Alignment_Filtering
+    PAMatrix = config.PAMatrix
+    POCP = config.POCP
+    AAI = config.AAI
+    Single_Copy = config.Single_Copy
+    Marker_Proteins = config.Marker_Proteins
+    Fast_Cluster = config.Fast_Cluster
+    Fast_Phylogeny = config.Fast_Phylogeny
+    No_Tree = config.No_Tree
+    Polymorphic = config.Polymorphic
+    Genome_Dir = config.Genome_Dir
+    Protein_Dir = config.Protein_Dir
+    Alignment_Dir = config.Alignment_Dir
+    Concatenated_Dir = config.Concatenated_Dir
+    Tree_Dir = config.Tree_Dir
+    Log_Dir = config.Log_Dir
+    GLIMPSe_Output_Dir = config.GLIMPSe_Output_Dir
+    Marker_Dir = config.Marker_Dir
+    CDHIT = config.CDHIT
+    JACKHMMER = config.JACKHMMER
+    HMMBUILD = config.HMMBUILD
+    HMMSEARCH = config.HMMSEARCH
+    ClustalOmega = config.ClustalOmega
+    TrimAl = config.TrimAl
+    FastTree = config.FastTree
+    RAxML = config.RAxML
+    Threads = config.Threads
+    stdout_messenger = config.stdout_messenger
+    stderr_messenger = config.stderr_messenger
+    Seed = config.Seed
     Output = GLIMPS_Writer(stdout_messenger, stderr_messenger)
     Pipeline_Start = time.time()
     Output.write(":::PIPELINE PREPERATION:::\n")
@@ -1689,8 +1756,7 @@ def Core_Pipeline(Input_Directory, Target_Proteins, Protein_Distribution, Alignm
                         PhyEco.extractall(Marker_Dir)
                 Output.write("PhyEco Marker proteins extracted.\n")
             except IOError:
-                Output.error("Unable to detect or extract all PhyEco Markers.\n")
-                sys.exit()
+                raise PipelineError("Unable to detect or extract all PhyEco Markers.\n")
     Output.write("Initial processing of input files...\n")
     Genome_Dictionary = Process_Genome_Files(Input_Directory, Genome_Dir, Log_Dir, Output)
     Output.write("Initial processing of input files complete.\n")
@@ -1735,8 +1801,7 @@ def Core_Pipeline(Input_Directory, Target_Proteins, Protein_Distribution, Alignm
         ClustalOmega_Time = time.time() - ClustalOmega_Start
         Output.write("All ClustalOmega alignments complete.\n")
     else:
-        Output.error("\nGLIMPSe pipeline error. Check Logs.\n")
-        sys.exit()
+        raise PipelineError("\nGLIMPSe pipeline error. Check Logs.\n")
     Alignment_Length = 0
     if Alignment_Filtering == "Trim":
         Output.write("Trimming alignments...\n")
@@ -1752,10 +1817,10 @@ def Core_Pipeline(Input_Directory, Target_Proteins, Protein_Distribution, Alignm
     elif Alignment_Filtering == "Weight":
         Concatenate_Alignments(Accepted_Proteins, Alignment_Dir, Concatenated_Dir, Genome_Dictionary, GLIMPSe_Output_Dir, Output)
     else:
-        Output.error("\nGLIMPSe pipeline error. Check Logs.\n")
-        sys.exit()
+        raise PipelineError("\nGLIMPSe pipeline error. Check Logs.\n")
     Output.write("Alignments concatenated.\n")
 
+    RAxML_Info = None
     if No_Tree:
         FastTree_Time = 0
         RAxML_Time = 0
@@ -1775,14 +1840,14 @@ def Core_Pipeline(Input_Directory, Target_Proteins, Protein_Distribution, Alignm
             FastTree_Time = time.time() - FastTree_Start
             Output.write("Using RaxML to optimize tree...\n")
             RAxML_Start = time.time()
-            Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Output_Dir, Output)
+            RAxML_Info = Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=Seed)
             RAxML_Time = time.time() - RAxML_Start
             Output.write("Final phylogenetic tree completed.\n")
 
     Output.write("\nWriting output files...\n")
     GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary)
     Pipeline_Time = time.time() - Pipeline_Start
-    GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Time, ClustalOmega_Time, FastTree_Time, RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir)
+    GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Time, ClustalOmega_Time, FastTree_Time, RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir, RAxML_Info=RAxML_Info)
     Output.write("\nPipeline complete in %s seconds\nOutput files can be located in %s \n" % (str(round(Pipeline_Time, 2)), GLIMPSe_Output_Dir))
 
 
@@ -1790,14 +1855,31 @@ def main():
     args = check_arguments()
     stdout_messenger = multiprocessing.Manager().Queue()
     stderr_messenger = multiprocessing.Manager().Queue()
-    Genome_Dir, Protein_Dir, Alignment_Dir, Concatenated_Dir, Tree_Dir, Log_Dir, GLIMPSe_Output_Dir, Dependency_Dir, Marker_Dir = Build_Output_Dirs(
-        args.Output_Directory, stdout_messenger, stderr_messenger)
-    CDHIT, JACKHMMER, HMMBUILD, HMMSEARCH, ClustalOmega, TrimAl, FastTree, RAxML, Threads = Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger)
-    Core_Pipeline(args.Input_Directory, args.Target_Proteins, args.Protein_Distribution, args.Alignment_Filtering,
-                  args.PAMatrix, args.POCP, args.AAI, args.Single_Copy, args.Marker_Proteins, args.Fast_Cluster,
-                  args.Fast_Phylogeny, args.No_Tree, args.Polymorphic, Genome_Dir, Protein_Dir, Alignment_Dir, Concatenated_Dir, Tree_Dir,
-                  Log_Dir, GLIMPSe_Output_Dir, Marker_Dir, CDHIT, JACKHMMER, HMMBUILD, HMMSEARCH, ClustalOmega, TrimAl,
-                  FastTree, RAxML, Threads, stdout_messenger, stderr_messenger)
+    Output = GLIMPS_Writer(stdout_messenger, stderr_messenger)
+    try:
+        Genome_Dir, Protein_Dir, Alignment_Dir, Concatenated_Dir, Tree_Dir, Log_Dir, GLIMPSe_Output_Dir, Dependency_Dir, Marker_Dir = Build_Output_Dirs(
+            args.Output_Directory, stdout_messenger, stderr_messenger)
+        CDHIT, JACKHMMER, HMMBUILD, HMMSEARCH, ClustalOmega, TrimAl, FastTree, RAxML, Threads = Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, args)
+        config = PipelineConfig(
+            Input_Directory=args.Input_Directory, Target_Proteins=args.Target_Proteins,
+            Protein_Distribution=args.Protein_Distribution, Alignment_Filtering=args.Alignment_Filtering,
+            PAMatrix=args.PAMatrix, POCP=args.POCP, AAI=args.AAI, Single_Copy=args.Single_Copy,
+            Marker_Proteins=args.Marker_Proteins, Fast_Cluster=args.Fast_Cluster,
+            Fast_Phylogeny=args.Fast_Phylogeny, No_Tree=args.No_Tree, Polymorphic=args.Polymorphic,
+            Genome_Dir=Genome_Dir, Protein_Dir=Protein_Dir, Alignment_Dir=Alignment_Dir,
+            Concatenated_Dir=Concatenated_Dir, Tree_Dir=Tree_Dir, Log_Dir=Log_Dir,
+            GLIMPSe_Output_Dir=GLIMPSe_Output_Dir, Marker_Dir=Marker_Dir,
+            CDHIT=CDHIT, JACKHMMER=JACKHMMER, HMMBUILD=HMMBUILD, HMMSEARCH=HMMSEARCH,
+            ClustalOmega=ClustalOmega, TrimAl=TrimAl, FastTree=FastTree, RAxML=RAxML,
+            Threads=Threads, stdout_messenger=stdout_messenger,
+            stderr_messenger=stderr_messenger, Seed=args.seed)
+        Core_Pipeline(config)
+    except PipelineError as err:
+        # Phase 2: helpers raise PipelineError instead of calling
+        # sys.exit(); present the same message and exit NON-ZERO so a
+        # failed run is visible to scripts (legacy exited 0 on failure).
+        Output.error(str(err))
+        sys.exit(1)
 
 
 if __name__ == '__main__':

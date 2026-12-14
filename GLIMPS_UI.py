@@ -86,7 +86,13 @@ class GUI(ttk.Frame):
 
         # Identify directories for dependencies
         import GLIMPS_Pipeline
-        GLIMPS_CDHIT, GLIMPS_JACKHMMER, GLIMPS_HMMBUILD, GLIMPS_HMMSEARCH, GLIMPS_ClustalOmega, GLIMPS_TrimAl, GLIMPS_FastTree, GLIMPS_RAxML, Threads = GLIMPS_Pipeline.Prepare_Dependencies(os.path.join(os.path.dirname(sys.argv[0]), "Dependencies"), self.stdout_messenger, self.stderr_messenger)
+        try:
+            GLIMPS_CDHIT, GLIMPS_JACKHMMER, GLIMPS_HMMBUILD, GLIMPS_HMMSEARCH, GLIMPS_ClustalOmega, GLIMPS_TrimAl, GLIMPS_FastTree, GLIMPS_RAxML, Threads = GLIMPS_Pipeline.Prepare_Dependencies(os.path.join(os.path.dirname(sys.argv[0]), "Dependencies"), self.stdout_messenger, self.stderr_messenger, GLIMPS_Pipeline.default_dependency_args())
+        except GLIMPS_Pipeline.PipelineError as err:
+            # Phase 2: helpers raise PipelineError instead of sys.exit();
+            # show the same message in the output window, then exit.
+            self.stderr_messenger.put(str(err))
+            sys.exit(1)
 
         # Dependency variables
         self.CDHIT = Tkinter.StringVar()
@@ -524,6 +530,11 @@ class AsyncTask(multiprocessing.Process):
                                           self.ClustalOmega, self.TrimAl, self.FastTree, self.RAxML, self.Threads,
                                           self.stdout_messenger, self.stderr_messenger)
             self.Queue.put("Success")
+        except GLIMPS_Pipeline.PipelineError as err:
+            # Phase 2: show the same error message legacy sys.exit()
+            # paths printed, then report failure as before.
+            self.stderr_messenger.put(str(err))
+            self.Queue.put("Fail")
         except Exception:
             self.Queue.put("Fail")
 

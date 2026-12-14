@@ -63,7 +63,8 @@ def test_distribution_dict_input_threshold(tmp_path, out):
         ["FamA.fasta", "FamB.fasta"]
 
 
-def test_distribution_none_pass_exits_legacy(tmp_path, out):
-    with pytest.raises(SystemExit):
+def test_distribution_none_pass_raises(tmp_path, out):
+    # Phase 2: was sys.exit() (status 0 despite the failed run); now a
+    # PipelineError carrying the same message, so the CLI exits non-zero.
+    with pytest.raises(gp.PipelineError, match="No identified proteins"):
         gp.Determine_Protein_Distribution(1.0, [[">a", ">b"]], GENOMES, out)
-    assert any("No identified proteins" in e for e in out.errors)

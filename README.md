@@ -20,6 +20,7 @@
 - [Examples](#examples)
 - [Troubleshooting](#troubleshooting)
 - [Performance notes](#performance-notes)
+- [Development](#development)
 - [Version history](#version-history)
 - [Credits](#credits)
 - [Citation](#citation)
@@ -72,7 +73,7 @@ Skipping stages: `--Fast_Cluster` skips stage 2a's HMM refinement, `--Fast_Phylo
 - **Python:** 3.10 or newer. The GUI additionally requires Tkinter:
     - Linux: `sudo apt-get install python3-tk`
     - macOS and Windows: Tkinter is included with the standard Python 3 installer from python.org (check your distribution's packaging on Linux)
-- **External tools:** CD-HIT, HMMER, Clustal Omega, FastTree, RAxML and trimAl are **bundled** in the `Dependencies` folder for all three operating systems. The `--cdhit`, `--jackhmmer`, `--hmmbuild`, `--hmmsearch`, `--clustalo`, `--trimal`, `--fasttree` and `--raxml` options are intended to point GLIMPS at your own builds, but see the caveat in [Command line reference](#command-line-reference): on the command line, a custom path can be silently discarded in favour of the bundled copy. Paths entered in the GUI's Settings are passed to the pipeline directly.
+- **External tools:** CD-HIT, HMMER, Clustal Omega, FastTree, RAxML and trimAl are **bundled** in the `Dependencies` folder for all three operating systems. The `--cdhit`, `--jackhmmer`, `--hmmbuild`, `--hmmsearch`, `--clustalo`, `--trimal`, `--fasttree` and `--raxml` options point GLIMPS at your own builds: a path that exists and is executable is honoured (see [Command line reference](#command-line-reference)); if it does not, GLIMPS falls back to the bundled copy for your operating system. The same applies to paths entered in the GUI's Settings.
 - **Optional:** [DendroPy](https://www.dendropy.org/). If it is installed, GLIMPS uses it to ladderize the final tree; if it is not, the tree is copied to the output unchanged.
 - **Hardware:** GLIMPS is multithreaded. By default it uses every CPU core it can detect. Runtime and memory use grow rapidly with the number and size of input genomes — see [Performance notes](#performance-notes).
 
@@ -169,13 +170,15 @@ Run `python3 GLIMPS_Pipeline.py -h` for the authoritative list. Summary:
 | `--trimal` | `trimal` | Path to the trimAl executable |
 | `--fasttree` | `fasttree` | Path to the FastTree executable |
 | `--raxml` | `raxml` | Path to the RAxML executable |
+| `--seed` | random | Integer seed for the RAxML tree searches. The seed(s) used are always recorded in `Logs/Pipeline Log.txt`; supply `--seed` to make the RAxML step reproducible |
 
 Notes:
 
-- **Custom tool paths (command line) — read this first:** GLIMPS probes each tool by executing the given path *with no arguments*, and treats a non-zero exit status as "not found", in which case it silently falls back to the bundled copy for your operating system. Most bioinformatics tools exit non-zero when run with no arguments, so a perfectly valid path supplied with e.g. `--cdhit` can be discarded without any warning. Verify which binary actually ran by checking the tool logs in `Logs/`. Paths entered through the GUI's Settings screen are not probed this way; they are passed to the pipeline directly.
+- **Custom tool paths:** a tool path (from the command line or the GUI's Settings screen) is accepted if it exists and is executable — GLIMPS checks this *without running the tool* (bare names are looked up on your `PATH`). If the path is missing or not executable, GLIMPS falls back to the bundled copy for your operating system; if that is also unusable, the run stops with an `Unable to execute <tool> dependency` error. (Historical note: earlier versions probed tools by executing them with no arguments and treated a non-zero exit as "not found", which silently discarded most valid system tools, since they exit non-zero with no arguments. That behaviour was removed in the Python 3 port's Phase 2 clean-up.)
 - **How&#32;`-d`&#32;is actually applied:** in automatic core mode, families have already been de-duplicated to at most one protein per genome before the threshold is applied, so `-d` behaves as documented. In target and marker modes, the code compares the *number of proteins* in a family against `number of genomes × d` — a family with several copies in only a few genomes can therefore pass the threshold. Treat `-d` in those modes as a protein-count threshold, not a genome-distribution guarantee.
 - Neither `-p` nor `-m` given means automatic core genome identification.
-- The RAxML optimisation uses the `PROTCATLG` model, seeded from the FastTree tree, followed by an SH-like support calculation. The random seed is chosen at run time and is not recorded, so repeated full runs may not produce byte-identical RAxML trees.
+- The RAxML optimisation uses the `PROTCATLG` model, seeded from the FastTree tree, followed by an SH-like support calculation. By default the two RAxML searches use independent random seeds chosen at run time; the seeds and the full RAxML command lines are recorded in `Logs/Pipeline Log.txt` (and `Logs/RAxML.txt`). Pass `--seed N` to use a fixed seed for both searches and make the RAxML step reproducible.
+- **Exit status:** the command-line pipeline exits `0` on success and `1` on failure, printing the same error message as before to stderr — so scripts and CI can rely on the exit code. (Earlier versions exited `0` even when a run failed.)
 
 ## The three modes of analysis
 
@@ -300,7 +303,7 @@ To use system-installed tools instead of the bundled copies, enter their paths i
 | A stage fails and the run stops (e.g. `CD-HIT Error. Check Logs.`) | Open the matching file in `Logs/` — on a failure it contains the tool's own output plus the exact command GLIMPS ran (successful runs log output only, and trimAl has no log file). Re-running that command by hand is the fastest way to see the real error. |
 | A previous run's results have disappeared | Expected: GLIMPS deletes and recreates its output folders at the start of every run (see the warning under [Quick start](#quick-start)). |
 | The marker mode stops with `Cannot locate selected PhyEco marker set HMM profiles` / `Unable to detect or extract all PhyEco Markers` | The `PhyEco Marker Protein Families` archive is missing or the folder is not writable. Restore it from the release and make sure GLIMPS can write next to it. |
-| The tree differs slightly between runs | The RAxML step uses an unrecorded random seed (see [Command line reference](#command-line-reference)). Using the FastTree-only tree (`--Fast_Phylogeny`) avoids that particular source of variation, although this code makes no guarantee about the determinism of the external tools themselves. |
+| The tree differs slightly between runs | The RAxML step uses random seeds by default; the seeds used are recorded in `Logs/Pipeline Log.txt`, and `--seed N` makes the RAxML step reproducible (see [Command line reference](#command-line-reference)). Using the FastTree-only tree (`--Fast_Phylogeny`) avoids that particular source of variation, although this code makes no guarantee about the determinism of the external tools themselves. |
 
 ## Performance notes
 
@@ -308,6 +311,16 @@ To use system-installed tools instead of the bundled copies, enter their paths i
 - `--Fast_Cluster` removes the two HMM refinement rounds and is expected to be a substantial speed-up for the core mode, at the cost of coarser families. No benchmarks are included in this repository, so relative timings are not quantified here.
 - AAI calculation is pairwise across all families and genomes and was parallelised in v0.8, but it is still expensive on large inputs; request `--AAI` only when you need the matrix.
 - There is **no resume or checkpointing**: if a run is interrupted, it must be restarted from the beginning, and its output folders will be recreated. Run long jobs somewhere they will not be interrupted.
+
+## Development
+
+The Python 3 port carries a pytest suite in `tests/` (unit and characterisation tests, plus an end-to-end test that runs the real tools when they are available and skips itself when they are not). Run it with:
+
+```
+python3 -m pytest tests/ -q
+```
+
+GitHub Actions runs the suite on Python 3.10, 3.11 and 3.12 for every push and pull request. Porting history and design notes are in `PORTING_NOTES.md` and `PHASE2_NOTES.md`.
 
 ## Version history
 
