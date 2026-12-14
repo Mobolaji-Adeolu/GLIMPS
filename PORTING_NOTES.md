@@ -188,6 +188,10 @@ port; several also block testing, as noted:
    HMM_Clustering parsing loops; the parser itself remains unchanged
    (a field-based rewrite is Phase 3, gated on a baseline diff); see
    PHASE2_NOTES.md item 5.
+   **Phase 3:** resolved — the field-based parser
+   (`_hmmer_hit_target_id`) replaced the fixed-column slicing after
+   an identical baseline diff on the fixtures and on fresh real
+   HMMER output; see PHASE3_NOTES.md item 2.
 5. RAxML seed is `random.randrange(1, 100000)`, unseeded and unlogged —
    runs are not reproducible. Unchanged.
    **Phase 2:** resolved — `--seed` option; seeds and full RAxML

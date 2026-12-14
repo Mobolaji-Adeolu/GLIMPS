@@ -734,6 +734,37 @@ def Run_HMMSEARCH(Alignment_Dir, Protein_Alignment, index, Genome_Dir, Represent
     return Return_Tuple
 
 
+def _hmmer_hit_target_id(line):
+    """Extracts the target sequence ID from an HMMER3 hit-table row.
+
+    Phase 3: field-based replacement for the legacy fixed-column slice
+    (``line[60:90]``). A hit row is recognised structurally: the first
+    fields are the full-sequence E-value and score and the best-domain
+    E-value (all floats), and the target ID is the first later field
+    that is a GLIMPS protein ID — an all-digit token of at least 10
+    characters (IDs are assigned by Process_Genome_Files as a 4-digit
+    genome number plus a 6-digit protein number, zero-padded, and only
+    grow longer with larger inputs). Header rows, divider lines,
+    domain-annotation rows and pipeline-statistics lines do not match
+    this shape and yield None. Validated against the legacy parser on
+    the committed fixtures and on fresh hmmsearch/jackhmmer output
+    (baseline diff in PHASE3_NOTES.md, Phase 3 item 2).
+    """
+    fields = line.split()
+    if len(fields) < 4:
+        return None
+    try:
+        float(fields[0])
+        float(fields[1])
+        float(fields[3])
+    except ValueError:
+        return None
+    for field in fields[2:]:
+        if len(field) >= 10 and field.isdigit():
+            return field
+    return None
+
+
 def HMM_Clustering(Genome_Dir, Alignment_Dir, HMMBUILD, HMMSEARCH, CDHIT_Clusters, CDHIT_Clusters_Only_Multi, Log_Dir, Representative_File, Threads, Output):
     """Runs HMMBuild and HMMSearch on all proteins in input directory and parses output"""
     Accepted_Filetypes = [".fasta", ".fsa", ".faa", ".fas"]
@@ -786,23 +817,25 @@ def HMM_Clustering(Genome_Dir, Alignment_Dir, HMMBUILD, HMMSEARCH, CDHIT_Cluster
             for line in output[1].splitlines():
                 if Exit_Terms[0] in line or Exit_Terms[1] in line or Exit_Terms[2] in line:
                     break
-                elif line[60:90].strip().isdigit():
-                    Secondary_Cluster = ">" + line[60:90].strip()
-                    if Primary_Cluster != Secondary_Cluster:
-                        try:
-                            Secondary_Index = HMM_Cluster_Reps.index(Secondary_Cluster)
-                            Secondary_Genomes = [ID[:5] for ID in HMM_Clusters[Secondary_Index]]
-                            for ID in Secondary_Genomes:
-                                if Secondary_Genomes.count(ID) > 1:
-                                    Secondary_Genomes.remove(ID)
-                            Secondary_Len = len(Secondary_Genomes)
-                            if Primary_Len + Secondary_Len < Genome_Num:
-                                HMM_Clusters[Primary_Index].extend(HMM_Clusters[Secondary_Index])
-                                del HMM_Clusters[Secondary_Index]
-                                del HMM_Cluster_Reps[Secondary_Index]
-                            break
-                        except (IndexError, ValueError):
-                            continue
+                Hit_ID = _hmmer_hit_target_id(line)
+                if Hit_ID is None:
+                    continue
+                Secondary_Cluster = ">" + Hit_ID
+                if Primary_Cluster != Secondary_Cluster:
+                    try:
+                        Secondary_Index = HMM_Cluster_Reps.index(Secondary_Cluster)
+                        Secondary_Genomes = [ID[:5] for ID in HMM_Clusters[Secondary_Index]]
+                        for ID in Secondary_Genomes:
+                            if Secondary_Genomes.count(ID) > 1:
+                                Secondary_Genomes.remove(ID)
+                        Secondary_Len = len(Secondary_Genomes)
+                        if Primary_Len + Secondary_Len < Genome_Num:
+                            HMM_Clusters[Primary_Index].extend(HMM_Clusters[Secondary_Index])
+                            del HMM_Clusters[Secondary_Index]
+                            del HMM_Cluster_Reps[Secondary_Index]
+                        break
+                    except (IndexError, ValueError):
+                        continue
     return HMM_Clusters
 
 
@@ -894,12 +927,13 @@ def Run_JACKHMMER(Input_Fasta_Dict, Target_Proteins, ConcatenatedGenomeFile, JAC
             Prot_Found = False
         elif "@@ Round:" in line:
             Prot_Found = True
-        elif line[60:90].strip().isdigit() and Prot_Found:
+        elif Prot_Found and _hmmer_hit_target_id(line) is not None:
+            Hit_ID = _hmmer_hit_target_id(line)
             for ID in Protein_Fams[Prot_Name]:
-                if line[60:].startswith(ID[1:5]):
+                if Hit_ID.startswith(ID[1:5]):
                     break
             else:
-                Protein_Fams[Prot_Name].append(">" + line[60:90].strip())
+                Protein_Fams[Prot_Name].append(">" + Hit_ID)
     return Protein_Fams
 
 
@@ -950,12 +984,13 @@ def Marker_HMMSEARCH(Marker_Names, Marker_File, ConcatenatedGenomeFile, HMMSEARC
                     break
         elif Exit_Terms[0] in line or Exit_Terms[1] in line:
             Prot_Found = False
-        elif line[60:90].strip().isdigit() and Prot_Found:
+        elif Prot_Found and _hmmer_hit_target_id(line) is not None:
+            Hit_ID = _hmmer_hit_target_id(line)
             for ID in Protein_Fams[Prot_Name]:
-                if line[60:].startswith(ID[1:5]):
+                if Hit_ID.startswith(ID[1:5]):
                     break
             else:
-                Protein_Fams[Prot_Name].append(">" + line[60:90].strip())
+                Protein_Fams[Prot_Name].append(">" + Hit_ID)
     return Protein_Fams
 
 

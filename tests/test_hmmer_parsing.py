@@ -4,8 +4,13 @@ PORTING_NOTES blocker 4: the JACKHMMER/HMMSEARCH parsing loops were
 only covered for empty output, because the parsers read the hit's
 sequence ID from fixed columns (line[60:90]) of the HMMER3 hit table.
 These fixtures reproduce that layout: the 10-digit GLIMPS protein ID
-starts at column 60, exactly as in real HMMER 3 --noali output. The
-parsers themselves are unchanged.
+starts at column 60, exactly as in real HMMER 3 --noali output.
+
+Phase 3 item 2 replaced the fixed-column slicing with the field-based
+_gp._hmmer_hit_target_id_ parser. These fixtures remain the
+characterisation baseline: the field-based parser must produce
+identical results on them (and did on fresh real HMMER 3.4 output —
+see PHASE3_NOTES.md).
 """
 import os
 from unittest import mock
@@ -28,6 +33,27 @@ HIT_TABLE_HEADER = (
     "   E-value  score  bias    E-value  score  bias    exp  N  Sequence  Description\n"
     "   ------- ------ -----    ------- ------ -----   ---- --  --------  -----------\n"
 )
+
+
+def test_hmmer_hit_target_id_field_based():
+    # Real HMMER 3.4 --noali hit row (compact hit-table layout, as
+    # produced by the environment.yml HMMER on the synthetic dataset).
+    assert gp._hmmer_hit_target_id(
+        "   1.1e-108  350.6   7.5   1.2e-108  350.4   7.5    1.0  1  "
+        "0001000001  -") == "0001000001"
+    # The committed fixture layout (ID space-padded at columns 60:90).
+    assert gp._hmmer_hit_target_id(hit_line("0002000003")) == "0002000003"
+    # Non-hit lines yield None: table header/separator, the inclusion
+    # divider, domain-annotation rows and headers, statistics lines.
+    for line in (
+        "   ------- ------ -----    ------- ------ -----   ---- --  --------  -----------",
+        "   ------ inclusion threshold ------",
+        ">> 0001000001  -",
+        "   1 !  350.4   7.5  1.6e-109  1.2e-108       1     150 []       1     150 []       1     150 [] 1.00",
+        "Total sequences searched: 32",
+        "",
+    ):
+        assert gp._hmmer_hit_target_id(line) is None, line
 
 
 def test_jackhmmer_parsing_fixture(tmp_path, out):
