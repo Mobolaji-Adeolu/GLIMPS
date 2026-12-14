@@ -73,7 +73,7 @@ Skipping stages: `--Fast_Cluster` skips stage 2a's HMM refinement, `--Fast_Phylo
 - **Python:** 3.10 or newer. The GUI additionally requires Tkinter:
     - Linux: `sudo apt-get install python3-tk`
     - macOS and Windows: Tkinter is included with the standard Python 3 installer from python.org (check your distribution's packaging on Linux)
-- **External tools:** CD-HIT, HMMER, MAFFT, FastTree, RAxML and trimAl must be installed separately — they are **not bundled** with this branch (the 2016 bundled binaries were removed in Phase 3; older releases and the `master` branch still carry them). The supported way to install them is the Conda/Bioconda environment in `environment.yml` (see Installation). The `--cdhit`, `--jackhmmer`, `--hmmbuild`, `--hmmsearch`, `--mafft`, `--trimal`, `--fasttree` and `--raxml` (`--clustalo` is accepted as a deprecated alias for `--mafft`) options point GLIMPS at specific builds: a path that exists and is executable is honoured (see [Command line reference](#command-line-reference)); if a tool cannot be found, the run stops with an `Unable to execute <tool> dependency` error. The same applies to paths entered in the GUI's Settings.
+- **External tools:** CD-HIT, HMMER, MAFFT, FastTree, RAxML and trimAl must be installed separately — they are **not bundled** with this branch (the 2016 bundled binaries were removed in Phase 3; older releases and the `master` branch still carry them). The optional Phase 4 modern engine (`--engine modern`) additionally requires MMseqs2 and IQ-TREE 2. The supported way to install them is the Conda/Bioconda environment in `environment.yml` (see Installation). The `--cdhit`, `--jackhmmer`, `--hmmbuild`, `--hmmsearch`, `--mafft`, `--trimal`, `--fasttree` and `--raxml` (`--clustalo` is accepted as a deprecated alias for `--mafft`) options point GLIMPS at specific builds: a path that exists and is executable is honoured (see [Command line reference](#command-line-reference)); if a tool cannot be found, the run stops with an `Unable to execute <tool> dependency` error. The same applies to paths entered in the GUI's Settings.
 - **Optional:** [DendroPy](https://www.dendropy.org/). If it is installed, GLIMPS uses it to ladderize the final tree; if it is not, the tree is copied to the output unchanged.
 - **Hardware:** GLIMPS is multithreaded. By default it uses every CPU core it can detect. Runtime and memory use grow rapidly with the number and size of input genomes — see [Performance notes](#performance-notes).
 
@@ -172,6 +172,10 @@ Run `python3 GLIMPS_Pipeline.py -h` for the authoritative list. Summary:
 | `--fasttree` | `fasttree` | Path to the FastTree executable |
 | `--raxml` | `raxmlHPC-PTHREADS` | Path to the RAxML executable (the Bioconda name; the PTHREADS build is required because GLIMPS passes `-T <threads>`) |
 | `--seed` | random | Integer seed for the RAxML tree searches. The seed(s) used are always recorded in `Logs/Pipeline Log.txt`; supply `--seed` to make the RAxML step reproducible |
+| `--engine` | `legacy` | Core-genome engine (Phase 4): `legacy` is the validated CD-HIT + HMM + RAxML pipeline; `modern` uses MMseqs2 cascaded clustering and iterative-search merging for core-genome identification and IQ-TREE 2 for tree inference (see the note below). Marker and target-protein modes are unaffected |
+| `--mmseqs` | `mmseqs` | Path to the MMseqs2 executable (modern engine only) |
+| `--iqtree` | `iqtree2` | Path to the IQ-TREE 2 executable (modern engine only) |
+| `--gpu` | off | Request GPU (CUDA) acceleration for the modern engine's MMseqs2 steps. Silently falls back to CPU when no CUDA device or no GPU-capable MMseqs build is available; the mode actually used is printed at run time and recorded in the output |
 
 Notes:
 
@@ -179,13 +183,14 @@ Notes:
 - **How&#32;`-d`&#32;is actually applied:** in automatic core mode, families have already been de-duplicated to at most one protein per genome before the threshold is applied, so `-d` behaves as documented. In target and marker modes, the code compares the *number of proteins* in a family against `number of genomes × d` — a family with several copies in only a few genomes can therefore pass the threshold. Treat `-d` in those modes as a protein-count threshold, not a genome-distribution guarantee.
 - Neither `-p` nor `-m` given means automatic core genome identification.
 - The RAxML optimisation uses the `PROTCATLG` model, seeded from the FastTree tree, followed by an SH-like support calculation. By default the two RAxML searches use independent random seeds chosen at run time; the seeds and the full RAxML command lines are recorded in `Logs/Pipeline Log.txt` (and `Logs/RAxML.txt`). Pass `--seed N` to use a fixed seed for both searches and make the RAxML step reproducible.
+- **Modern engine (`--engine modern`, Phase 4):** core-genome identification uses MMseqs2 — a cascaded `easy-cluster` at the legacy 0.9/0.8/0.7/0.6 thresholds followed by two iterative-profile-search merge rounds applying the legacy merge rule — and the tree stage optimises the FastTree tree with IQ-TREE 2 (model `LG+G`; branch supports are SH-aLRT / ultrafast-bootstrap pairs, *not* RAxML SH values, so `Final_Tree.nwk` node labels differ in kind from legacy runs). `--seed` maps to IQ-TREE's `--seed` and is recorded in the Pipeline Log the same way. The legacy engine remains the default; the comparison evidence is in `PHASE4_NOTES.md`.
 - **Exit status:** the command-line pipeline exits `0` on success and `1` on failure, printing the same error message as before to stderr — so scripts and CI can rely on the exit code. (Earlier versions exited `0` even when a run failed.)
 
 ## The three modes of analysis
 
 ### 1. Automatic core genome (default)
 
-GLIMPS clusters all proteins from all genomes itself (CD-HIT, then HMM refinement). This is the only mode in which `--Single_Copy`, `--POCP` and `--Fast_Cluster` apply. It is also expected to be the slowest mode, as it does the most work — no benchmarks are included in this repository to confirm relative timings.
+GLIMPS clusters all proteins from all genomes itself (CD-HIT, then HMM refinement — or, with `--engine modern`, MMseqs2 clustering and iterative-search merging). This is the only mode in which `--Single_Copy`, `--POCP` and `--Fast_Cluster` apply. It is also expected to be the slowest mode, as it does the most work — no benchmarks are included in this repository to confirm relative timings.
 
 ### 2. Target proteins (`-p your_targets.fasta`)
 

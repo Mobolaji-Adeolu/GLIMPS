@@ -280,6 +280,44 @@ def check_arguments():
         help="Random seed for the RAxML tree searches. If not supplied, a seed is generated "
              "as in legacy GLIMPS; either way the seed(s) used are recorded in the Pipeline Log",
     )
+    arguments.add_argument(
+        "--engine",
+        action="store",
+        type=str,
+        default="legacy",
+        required=False,
+        choices=["legacy", "modern"],
+        metavar="Engine",
+        help="Core-genome engine (Phase 4): 'legacy' is the validated CD-HIT cascade + "
+             "HMM refinement + RAxML pipeline (default); 'modern' uses MMseqs2 cascaded "
+             "clustering and iterative-search merging for core-genome identification and "
+             "IQ-TREE 2 for tree inference. Marker and target-protein modes are unaffected",
+    )
+    arguments.add_argument(
+        "--mmseqs",
+        action="store",
+        type=str,
+        default="mmseqs",
+        required=False,
+        help="Path to the mmseqs executable (modern engine only)",
+    )
+    arguments.add_argument(
+        "--iqtree",
+        action="store",
+        type=str,
+        default="iqtree2",
+        required=False,
+        help="Path to the IQ-TREE 2 executable (modern engine only)",
+    )
+    arguments.add_argument(
+        "--gpu",
+        action="store_true",
+        default=False,
+        required=False,
+        help="Request GPU (CUDA) acceleration for the MMseqs2 steps of the modern engine. "
+             "Silently falls back to CPU when no CUDA device or no GPU-capable MMseqs build "
+             "is available; the mode actually used is recorded in the run output",
+    )
     args = arguments.parse_args()
     return args
 
@@ -354,7 +392,8 @@ def default_dependency_args():
     """
     return argparse.Namespace(cdhit="cd-hit", jackhmmer="jackhmmer", hmmbuild="hmmbuild",
                               hmmsearch="hmmsearch", mafft="mafft", trimal="trimal",
-                              fasttree="fasttree", raxml="raxmlHPC-PTHREADS", Threads=0)
+                              fasttree="fasttree", raxml="raxmlHPC-PTHREADS", Threads=0,
+                              engine="legacy", mmseqs="mmseqs", iqtree="iqtree2", gpu=False)
 
 
 def Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, deps):
@@ -843,6 +882,277 @@ def ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, MAFFT, HMMBU
         Remove_Changed_Clusters(Alignment_Dir, HMM_Clusters_Only_Multi_1, HMM_Clusters_Only_Multi_2)
         Create_Prot_Files(Protein_Dir, Concat_Gen_Dict, HMM_Clusters_Only_Multi_2)
         return HMM_Clusters_Only_Multi_2, Concat_Gen_Dict
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 — modern engine (MMseqs2). These functions implement the opt-in
+# `--engine modern` core-genome identification path. The legacy engine
+# above (CD-HIT cascade + HMM refinement rounds) is untouched; the modern
+# engine mirrors its stage structure and cluster semantics so the two can
+# be compared on identical inputs:
+#   * cascaded clustering at the legacy thresholds 0.9/0.8/0.7/0.6 with
+#     representative chaining (the analogue of Run_CDHIT + Parse_Clusters);
+#   * two merge rounds (the analogue of the two HMM_Clustering rounds),
+#     driven by MMseqs2 iterative profile search (reps vs reps,
+#     --num-iterations 2) instead of hmmbuild/hmmsearch, applying the
+#     legacy merge rule verbatim: a primary cluster merges the first
+#     qualifying secondary cluster only when the two clusters' combined
+#     distinct-genome count is strictly less than the genome total.
+# Deliberate mechanism differences (threshold/coverage semantics, the
+# profile content of an iterative search vs a cluster-MSA HMM, and
+# MMseqs e-values vs HMMER e-values) are enumerated in PHASE4_NOTES.md.
+# ---------------------------------------------------------------------------
+
+def _mmseqs_run(MMseqs, Args, Log_Dir):
+    """Runs one mmseqs subcommand, mirroring the CDHIT_Subprocess error
+    pattern: output is appended to Logs/MMseqs.txt; a failed call logs
+    the command and error there and raises PipelineError."""
+    cmd = [MMseqs] + Args
+    try:
+        MMseqs_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True)
+    except subprocess.CalledProcessError as call_err:
+        with open(os.path.join(Log_Dir, "MMseqs.txt"), "a") as MMseqs_Log:
+            MMseqs_Log.write("\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(call_err.output))
+        raise PipelineError("\nMMseqs Error. Check Logs.\n")
+    except OSError as os_err:
+        with open(os.path.join(Log_Dir, "MMseqs.txt"), "a") as MMseqs_Log:
+            MMseqs_Log.write("\n" + str(os_err.strerror))
+        raise PipelineError("\nMMseqs Error. Check Logs.\n")
+    with open(os.path.join(Log_Dir, "MMseqs.txt"), "a") as MMseqs_Log:
+        MMseqs_Log.write(MMseqs_Output)
+    return MMseqs_Output
+
+
+def Parse_MMseqs_Clusters(Cluster_TSV):
+    """Converts an MMseqs easy-cluster <prefix>_cluster.tsv file into a
+    nested list of protein families. Each cluster is a list of protein
+    IDs in GLIMPS form ('>' + 10-digit ID), representative first (the
+    .tsv groups rows by representative, whose own row comes first),
+    members in file order, duplicates removed."""
+    Clusters = []
+    By_Rep = {}
+    with open(Cluster_TSV, "r") as Cluster_File:
+        for line in Cluster_File:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 2:
+                continue
+            Rep = ">" + parts[0]
+            Member = ">" + parts[1]
+            if Rep not in By_Rep:
+                By_Rep[Rep] = [Rep]
+                Clusters.append(By_Rep[Rep])
+            if Member not in By_Rep[Rep]:
+                By_Rep[Rep].append(Member)
+    return Clusters
+
+
+def Run_MMseqs_EasyCluster(MMseqs, Log_Dir, Input_File, Work_Dir, Name, Threshold, Threads, GPU_Mode):
+    """Runs one mmseqs easy-cluster step and returns its clusters.
+
+    Parameters mirror the legacy CD-HIT step as evaluated in Phase 3:
+    -c 0.5 --cov-mode 1 approximates CD-HIT's -s 0.5 length-difference
+    cut-off (Phase 3 found cluster sets identical to CD-HIT's at
+    --min-seq-id 0.9 under these settings)."""
+    Prefix = os.path.join(Work_Dir, Name)
+    cmd = [MMseqs, "easy-cluster", Input_File, Prefix, os.path.join(Work_Dir, Name + "_tmp"),
+           "--min-seq-id", Threshold, "-c", "0.5", "--cov-mode", "1",
+           "--threads", str(Threads)]
+    if GPU_Mode == "gpu":
+        cmd += ["--gpu", "1"]
+    _mmseqs_run(MMseqs, cmd[1:], Log_Dir)
+    return Parse_MMseqs_Clusters(Prefix + "_cluster.tsv")
+
+
+def _Write_Rep_File(File_Path, Clusters, Concat_Gen_Dict):
+    """Writes the representative (first member) sequence of each cluster
+    to a FASTA file — the modern analogue of the representative files
+    the legacy cascade and HMM rounds pass between steps."""
+    with open(File_Path, "w") as Rep_File:
+        for cluster in Clusters:
+            Rep_File.write(cluster[0] + "\n")
+            Rep_File.write(Concat_Gen_Dict[cluster[0]] + "\n")
+
+
+def Run_MMseqs_Cascade(Genome_Dir, MMseqs, Log_Dir, ConcatenatedGenomeFile, Concat_Gen_Dict, Threads, GPU_Mode, Output):
+    """Cascaded MMseqs2 clustering at the legacy CD-HIT thresholds
+    (0.9, 0.8, 0.7, 0.6). Each round clusters the previous round's
+    representative sequences; memberships are then expanded through
+    the representative chaining, exactly as Parse_Clusters merges
+    CD-HIT clusters round over round. Returns all clusters (singletons
+    included), representative first in each cluster."""
+    Work_Dir = os.path.join(Genome_Dir, "MMseqs_Work")
+    if not os.path.exists(Work_Dir):
+        os.mkdir(Work_Dir)
+    Clusters = None
+    Input_File = ConcatenatedGenomeFile
+    Thresholds = ["0.9", "0.8", "0.7", "0.6"]
+    for Step, Threshold in enumerate(Thresholds):
+        New_Clusters = Run_MMseqs_EasyCluster(MMseqs, Log_Dir, Input_File, Work_Dir,
+                                              "MMseqs_Clusters_" + Threshold, Threshold,
+                                              Threads, GPU_Mode)
+        if Clusters is None:
+            Clusters = New_Clusters
+        else:
+            Old_By_Rep = {cluster[0]: cluster for cluster in Clusters}
+            Expanded = []
+            for New_Cluster in New_Clusters:
+                Merged = []
+                for Rep in New_Cluster:
+                    Merged.extend(Old_By_Rep[Rep])
+                Expanded.append(Merged)
+            Clusters = Expanded
+        if Step < len(Thresholds) - 1:
+            Input_File = os.path.join(Work_Dir, "MMseqs_Reps_" + Threshold + ".fasta")
+            _Write_Rep_File(Input_File, Clusters, Concat_Gen_Dict)
+    return Clusters
+
+
+def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, Genome_Num, Threads, GPU_Mode, Output, Round_Num):
+    """One merge round of the modern engine — the analogue of one
+    legacy HMM_Clustering round. An MMseqs2 iterative profile search
+    (--num-iterations 2) of the multi-protein clusters' representatives
+    against all clusters' representatives finds cross-cluster homologs;
+    the legacy merge rule is then applied verbatim (see the section
+    comment above): per primary cluster, the first hit (in search
+    output order) whose cluster is different, not already consumed,
+    and whose combined distinct-genome count with the primary is
+    strictly less than Genome_Num is merged, and the scan stops.
+    Only hits with e-value <= 1e-20 are considered, mirroring the
+    legacy hmmsearch --incE inclusion threshold."""
+    Work_Dir = os.path.join(Genome_Dir, "MMseqs_Work", "Merge_Round_" + str(Round_Num))
+    if not os.path.exists(Work_Dir):
+        os.makedirs(Work_Dir)
+    Multi_Indices = [i for i, cluster in enumerate(Clusters) if len(cluster) > 1]
+    if not Multi_Indices:
+        return [cluster[:] for cluster in Clusters]
+    All_Reps_File = os.path.join(Work_Dir, "All_Reps.fasta")
+    _Write_Rep_File(All_Reps_File, Clusters, Concat_Gen_Dict)
+    Query_File = os.path.join(Work_Dir, "Query_Reps.fasta")
+    _Write_Rep_File(Query_File, [Clusters[i] for i in Multi_Indices], Concat_Gen_Dict)
+    Target_DB = os.path.join(Work_Dir, "TargetDB")
+    Query_DB = os.path.join(Work_Dir, "QueryDB")
+    Result_DB = os.path.join(Work_Dir, "ResultDB")
+    Hits_TSV = os.path.join(Work_Dir, "Hits.tsv")
+    _mmseqs_run(MMseqs, ["createdb", All_Reps_File, Target_DB], Log_Dir)
+    _mmseqs_run(MMseqs, ["createdb", Query_File, Query_DB], Log_Dir)
+    Search_Cmd = ["search", Query_DB, Target_DB, Result_DB, os.path.join(Work_Dir, "Search_Tmp"),
+                  "--num-iterations", "2", "-e", "1e-5", "--threads", str(Threads)]
+    if GPU_Mode == "gpu":
+        Search_Cmd += ["--gpu", "1"]
+    _mmseqs_run(MMseqs, Search_Cmd, Log_Dir)
+    _mmseqs_run(MMseqs, ["convertalis", Query_DB, Target_DB, Result_DB, Hits_TSV,
+                         "--format-output", "query,target,evalue"], Log_Dir)
+    Hits = {}
+    with open(Hits_TSV, "r") as Hits_File:
+        for line in Hits_File:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 3:
+                continue
+            try:
+                EValue = float(parts[2])
+            except ValueError:
+                continue
+            Hits.setdefault(">" + parts[0], []).append((">" + parts[1], EValue))
+    Merged = [cluster[:] for cluster in Clusters]
+    Rep_Index = {cluster[0]: i for i, cluster in enumerate(Clusters)}
+    for Primary_Index in Multi_Indices:
+        Primary = Merged[Primary_Index]
+        if not Primary:
+            continue  # already consumed as a secondary earlier this round
+        Primary_Genomes = set(ID[1:5] for ID in Primary)
+        if len(Primary_Genomes) >= Genome_Num:
+            continue
+        for Target, EValue in Hits.get(Primary[0], []):
+            if EValue > 1e-20:
+                continue
+            Secondary_Index = Rep_Index.get(Target)
+            if Secondary_Index is None or Secondary_Index == Primary_Index:
+                continue
+            Secondary = Merged[Secondary_Index]
+            if not Secondary:
+                continue
+            Secondary_Genomes = set(ID[1:5] for ID in Secondary)
+            if len(Primary_Genomes) + len(Secondary_Genomes) < Genome_Num:
+                Primary.extend(Secondary)
+                Merged[Secondary_Index] = []
+                break
+    return [cluster for cluster in Merged if cluster]
+
+
+def ClusterCoreProts_MMseqs(Genome_Dir, Protein_Dir, MMseqs, Log_Dir, Threads, Output, Fast_Cluster, GPU_Mode="cpu"):
+    """Automated core protein family identification — Phase 4 modern
+    engine (MMseqs2). Drop-in counterpart of ClusterCoreProts: same
+    inputs/outputs (multi-protein clusters and the concatenated-genome
+    dictionary), same Protein_Family_N.fasta bookkeeping, so every
+    downstream stage (filtering, matrices, alignment, trimming,
+    concatenation, tree) is shared with the legacy engine unchanged."""
+    ConcatenatedGenomeFile = os.path.join(Genome_Dir, "ConcatenatedGenomeFiles")
+    Concat_Gen_Dict = Parse_Fasta(ConcatenatedGenomeFile)
+    Genome_Num = len(set(ID[1:5] for ID in Concat_Gen_Dict))
+    Output.write("Clustering proteins with MMseqs2 (cascaded easy-cluster)...\n")
+    Clusters = Run_MMseqs_Cascade(Genome_Dir, MMseqs, Log_Dir, ConcatenatedGenomeFile,
+                                   Concat_Gen_Dict, Threads, GPU_Mode, Output)
+    Output.write("MMseqs2 clustering step complete.\n")
+    Clusters_Only_Multi = Remove_Singletons(Clusters)
+    Create_Prot_Files(Protein_Dir, Concat_Gen_Dict, Clusters_Only_Multi)
+    if Fast_Cluster:
+        return Clusters_Only_Multi, Concat_Gen_Dict
+    for Round_Num in (1, 2):
+        Output.write("Performing MMseqs2 iterative profile search merge round " + str(Round_Num) + "...\n")
+        Merged = MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict,
+                                    Genome_Num, Threads, GPU_Mode, Output, Round_Num)
+        Merged_Only_Multi = Remove_Singletons(Merged)
+        Remove_Changed_Clusters(Protein_Dir, Clusters_Only_Multi, Merged_Only_Multi)
+        Create_Prot_Files(Protein_Dir, Concat_Gen_Dict, Merged_Only_Multi)
+        Clusters, Clusters_Only_Multi = Merged, Merged_Only_Multi
+    return Clusters_Only_Multi, Concat_Gen_Dict
+
+
+def _cuda_available():
+    """True if an NVIDIA GPU is visible through nvidia-smi. Never raises:
+    any failure simply means 'no usable CUDA device'."""
+    if shutil.which("nvidia-smi") is None:
+        return False
+    try:
+        subprocess.check_call(["nvidia-smi", "-L"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (subprocess.CalledProcessError, OSError):
+        return False
+    return True
+
+
+def _mmseqs_gpu_capable(MMseqs):
+    """True if the mmseqs binary advertises a --gpu option (MMseqs2-GPU
+    builds list it in the easy-cluster help; builds without the option
+    do not). Any failure to even produce help means 'not capable'.
+    Note this is a heuristic capability check: whether the GPU path
+    actually executes on a given machine is what the hardware
+    validation script in scripts/validate_gpu.sh establishes."""
+    try:
+        Help_Out = subprocess.check_output([MMseqs, "easy-cluster", "--help"],
+                                           stderr=subprocess.STDOUT, text=True)
+    except (subprocess.CalledProcessError, OSError):
+        return False
+    return "--gpu" in Help_Out
+
+
+def resolve_gpu_mode(GPU_Requested, MMseqs, Output):
+    """Decides the compute mode for the modern engine's MMseqs2 calls:
+    'gpu' only when GPU was requested AND a CUDA device is visible AND
+    the mmseqs binary advertises GPU support. Every other case falls
+    back to 'cpu' — silently apart from the log line written here, so
+    the mode actually used is always recorded in the run output
+    (Phase 4 item 2)."""
+    if not GPU_Requested:
+        Output.write("MMseqs compute mode: CPU (GPU not requested).\n")
+        return "cpu"
+    if not _cuda_available():
+        Output.write("MMseqs compute mode: CPU (GPU requested, but no CUDA device detected; falling back to CPU).\n")
+        return "cpu"
+    if not _mmseqs_gpu_capable(MMseqs):
+        Output.write("MMseqs compute mode: CPU (GPU requested, but this MMseqs build does not advertise GPU support; falling back to CPU).\n")
+        return "cpu"
+    Output.write("MMseqs compute mode: GPU (CUDA device detected; MMseqs advertises GPU support).\n")
+    return "gpu"
 
 
 def Run_JACKHMMER(Input_Fasta_Dict, Target_Proteins, ConcatenatedGenomeFile, JACKHMMER, Log_Dir, Output):
@@ -1587,6 +1897,66 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
     return RAxML_Info
 
 
+def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=None):
+    """Optimizes FastTree phylogeny using IQ-TREE 2 (Phase 4 modern engine).
+
+    Deliberate counterparts of the legacy Run_RAxML choices, documented
+    in PHASE4_NOTES.md: the model is LG+G (the legacy PROTCATLG does
+    not exist in IQ-TREE — as Phase 3 found for RAxML-NG), and branch
+    supports are SH-aLRT / ultrafast-bootstrap pairs (--alrt 1000,
+    -B 1000) in place of RAxML's -f J SH-like values — related in
+    purpose, not the same statistic, and Final_Tree.nwk internal-node
+    labels therefore carry "SH-aLRT/UFBoot" pairs in modern runs.
+    Seed maps directly to IQ-TREE's --seed; if None, a seed is drawn
+    at random and logged, mirroring the Run_RAxML contract. Returns an
+    info dict for the Pipeline Log."""
+    Input_Alignment = os.path.join(Concatenated_Dir, "Concatenated_Alignment.fasta")
+    Input_FastTree = os.path.join(Tree_Dir, "FastTree.nwk")
+    Prefix = os.path.join(Tree_Dir, "IQTree")
+    Output_Tree = Prefix + ".treefile"
+    IQTree_Output = ""
+    if Seed is not None:
+        Seed_IQ = Seed
+    else:
+        Seed_IQ = random.randrange(1, 100000)
+    cmd = [IQTree,
+           "-s", Input_Alignment,
+           "-m", "LG+G",
+           "-t", Input_FastTree,
+           "-B", "1000",
+           "--alrt", "1000",
+           "--seed", str(Seed_IQ),
+           "-T", str(Threads),
+           "--prefix", Prefix,
+           "-redo"
+           ]
+    try:
+        IQTree_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True).communicate()[0]
+        if not os.path.exists(Output_Tree) or os.path.getsize(Output_Tree) == 0:
+            raise subprocess.CalledProcessError(1, str(cmd), str(IQTree_Output))
+        with open(os.path.join(Log_Dir, "IQTree.txt"), "w") as IQTree_Log:
+            IQTree_Log.write(IQTree_Output)
+            IQTree_Log.write("\nIQ-TREE command: " + " ".join(cmd) + "\n")
+    except (subprocess.CalledProcessError, OSError):
+        with open(os.path.join(Log_Dir, "IQTree.txt"), "w") as IQTree_Log:
+            IQTree_Log.write(IQTree_Output)
+        raise PipelineError("\nIQ-TREE Error. Check Logs.\n")
+    IQTree_Info = {"Tool": "IQ-TREE", "Seed": Seed_IQ, "Command": " ".join(cmd)}
+    try:
+        import dendropy
+    except ImportError:
+        dendropy = None
+        shutil.copy(Output_Tree,
+                    os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk"))
+    if dendropy:
+        with open(Output_Tree, "r") as In_Tree:
+            Tree = dendropy.Tree.get_from_string(In_Tree.readline(), "newick")
+        Tree.ladderize(ascending=False)
+        with open(os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk"), "w") as Out_Tree:
+            Out_Tree.write(Tree.as_string(schema='newick'))
+    return IQTree_Info
+
+
 def GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary):
     """Renames Sequences in Alignment Files"""
     for Protein_File in os.listdir(Protein_Dir):
@@ -1610,12 +1980,18 @@ def GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary):
 
 
 def GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Time, MAFFT_Time, FastTree_Time,
-                RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir, RAxML_Info=None):
+                RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir, RAxML_Info=None, Tree_Info=None):
     """Generates log for pipeline
 
     RAxML_Info (Phase 2): when supplied, the RAxML seeds and full command
     lines returned by Run_RAxML are recorded at the end of the log so a
     run can be reproduced.
+
+    Tree_Info (Phase 4): when supplied (modern engine), it is a dict
+    {"Tool", "Seed", "Command"} from Run_IQTree; the tree-optimizer
+    duration line is labelled with the tool name instead of RAxML and
+    the seed/command are recorded the same way. Legacy runs pass no
+    Tree_Info and their log output is byte-identical to before.
     """
     with open(os.path.join(Log_Dir, "Pipeline Log.txt"), "w") as log:
         Accepted_Protein_Number = 0
@@ -1648,8 +2024,11 @@ def GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Tim
         log.write("\nProtein Family Identification Duration = " + str(round(HMMer_Time, 2)) + " seconds")
         log.write("\nDuration of Final MAFFT Alignments = " + str(round(MAFFT_Time, 2)) + " seconds")
         log.write("\nOperational time of FastTree = " + str(round(FastTree_Time, 2)) + " seconds")
-        log.write("\nOperational time of RAxML = " + str(round(RAxML_Time, 2)) + " seconds")
+        log.write("\nOperational time of " + (Tree_Info["Tool"] if Tree_Info is not None else "RAxML") + " = " + str(round(RAxML_Time, 2)) + " seconds")
         log.write("\nTotal operational time of pipeline = " + str(round(Pipeline_Time, 2)) + " seconds")
+        if Tree_Info is not None:
+            log.write("\n" + Tree_Info["Tool"] + " seed = " + str(Tree_Info["Seed"]))
+            log.write("\n" + Tree_Info["Tool"] + " command = " + Tree_Info["Command"])
         if RAxML_Info is not None:
             log.write("\nRAxML seed (ML search) = " + str(RAxML_Info["Seed_ML"]))
             log.write("\nRAxML seed (SH support search) = " + str(RAxML_Info["Seed_SH"]))
@@ -1701,6 +2080,12 @@ class PipelineConfig:
     stdout_messenger: object = None
     stderr_messenger: object = None
     Seed: object = None
+    # Phase 4 fields, appended after Seed so the legacy positional
+    # order (and every existing positional construction) is unchanged.
+    Engine: str = "legacy"
+    MMseqs: str = ""
+    IQTree: str = ""
+    GPU: bool = False
 
 
 def Core_Pipeline(*args, **kwargs):
@@ -1748,6 +2133,10 @@ def Core_Pipeline(*args, **kwargs):
     stdout_messenger = config.stdout_messenger
     stderr_messenger = config.stderr_messenger
     Seed = config.Seed
+    Engine = config.Engine
+    MMseqs = config.MMseqs
+    IQTree = config.IQTree
+    GPU = config.GPU
     Output = GLIMPS_Writer(stdout_messenger, stderr_messenger)
     Pipeline_Start = time.time()
     Output.write(":::PIPELINE PREPERATION:::\n")
@@ -1794,7 +2183,11 @@ def Core_Pipeline(*args, **kwargs):
     else:
         Output.write("Identifying core protein families...\n")
         HMMer_Start = time.time()
-        HMM_Clusters, Concat_Gen_Dict = ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, MAFFT, HMMBUILD, HMMSEARCH, Log_Dir, Threads, Output, Fast_Cluster)
+        if Engine == "modern":
+            GPU_Mode = resolve_gpu_mode(GPU, MMseqs, Output)
+            HMM_Clusters, Concat_Gen_Dict = ClusterCoreProts_MMseqs(Genome_Dir, Protein_Dir, MMseqs, Log_Dir, Threads, Output, Fast_Cluster, GPU_Mode=GPU_Mode)
+        else:
+            HMM_Clusters, Concat_Gen_Dict = ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, MAFFT, HMMBUILD, HMMSEARCH, Log_Dir, Threads, Output, Fast_Cluster)
         HMMer_Time = time.time() - HMMer_Start
         Filtered_Clusters = Protein_Family_Filter(Protein_Dir, Alignment_Dir, Concat_Gen_Dict, HMM_Clusters, GLIMPSe_Output_Dir, Genome_Dictionary, PAMatrix, POCP, Single_Copy, Output)
         Accepted_Proteins = Determine_Protein_Distribution(Protein_Distribution, Filtered_Clusters, Genome_Dictionary, Output)
@@ -1836,6 +2229,7 @@ def Core_Pipeline(*args, **kwargs):
     Output.write("Alignments concatenated.\n")
 
     RAxML_Info = None
+    Tree_Info = None
     if No_Tree:
         FastTree_Time = 0
         RAxML_Time = 0
@@ -1848,6 +2242,16 @@ def Core_Pipeline(*args, **kwargs):
             FastTree_Time = time.time() - FastTree_Start
             RAxML_Time = 0
             Output.write("Phylogenetic tree completed.\n")
+        elif Engine == "modern":
+            Output.write("Building initial tree using FastTree...\n")
+            FastTree_Start = time.time()
+            Run_FastTree(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output)
+            FastTree_Time = time.time() - FastTree_Start
+            Output.write("Using IQ-TREE to optimize tree...\n")
+            IQTree_Start = time.time()
+            Tree_Info = Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=Seed)
+            RAxML_Time = time.time() - IQTree_Start
+            Output.write("Final phylogenetic tree completed.\n")
         else:
             Output.write("Building initial tree using FastTree...\n")
             FastTree_Start = time.time()
@@ -1862,7 +2266,7 @@ def Core_Pipeline(*args, **kwargs):
     Output.write("\nWriting output files...\n")
     GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary)
     Pipeline_Time = time.time() - Pipeline_Start
-    GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Time, MAFFT_Time, FastTree_Time, RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir, RAxML_Info=RAxML_Info)
+    GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Time, MAFFT_Time, FastTree_Time, RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir, RAxML_Info=RAxML_Info, Tree_Info=Tree_Info)
     Output.write("\nPipeline complete in %s seconds\nOutput files can be located in %s \n" % (str(round(Pipeline_Time, 2)), GLIMPSe_Output_Dir))
 
 
@@ -1877,6 +2281,21 @@ def main():
         Genome_Dir, Protein_Dir, Alignment_Dir, Concatenated_Dir, Tree_Dir, Log_Dir, GLIMPSe_Output_Dir, Dependency_Dir, Marker_Dir = Build_Output_Dirs(
             args.Output_Directory, stdout_messenger, stderr_messenger)
         CDHIT, JACKHMMER, HMMBUILD, HMMSEARCH, MAFFT, TrimAl, FastTree, RAxML, Threads = Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, args)
+        # Phase 4: the modern engine's extra tools are resolved here
+        # (Prepare_Dependencies and its 9-value return are shared with
+        # the GUI and unchanged). A missing modern tool raises the same
+        # style of PipelineError as a missing legacy tool. IQ-TREE is
+        # only required when the modern tree stage will actually run.
+        MMseqs = ""
+        IQTree = ""
+        if args.engine == "modern":
+            if not _tool_available(args.mmseqs):
+                raise PipelineError("\nUnable to execute MMseqs dependency. Check binaries and permissions.\n")
+            MMseqs = args.mmseqs
+            if not args.No_Tree and not args.Fast_Phylogeny:
+                if not _tool_available(args.iqtree):
+                    raise PipelineError("\nUnable to execute IQ-TREE dependency. Check binaries and permissions.\n")
+                IQTree = args.iqtree
         config = PipelineConfig(
             Input_Directory=args.Input_Directory, Target_Proteins=args.Target_Proteins,
             Protein_Distribution=args.Protein_Distribution, Alignment_Filtering=args.Alignment_Filtering,
@@ -1889,7 +2308,8 @@ def main():
             CDHIT=CDHIT, JACKHMMER=JACKHMMER, HMMBUILD=HMMBUILD, HMMSEARCH=HMMSEARCH,
             MAFFT=MAFFT, TrimAl=TrimAl, FastTree=FastTree, RAxML=RAxML,
             Threads=Threads, stdout_messenger=stdout_messenger,
-            stderr_messenger=stderr_messenger, Seed=args.seed)
+            stderr_messenger=stderr_messenger, Seed=args.seed,
+            Engine=args.engine, MMseqs=MMseqs, IQTree=IQTree, GPU=args.gpu)
         Core_Pipeline(config)
     except PipelineError as err:
         # Phase 2: helpers raise PipelineError instead of calling

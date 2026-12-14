@@ -1,0 +1,299 @@
+"""Phase 4: modern engine (MMseqs2 clustering/search + IQ-TREE 2).
+
+Unit tests only — every external tool call is mocked, following the
+suite's standing pattern. The real-tools end-to-end coverage for the
+modern engine lives in tests/test_e2e_modern.py (skipped unless the
+tools are on PATH).
+
+Covered here:
+- CLI/config plumbing for --engine/--mmseqs/--iqtree/--gpu;
+- MMseqs cluster.tsv parsing;
+- the easy-cluster command line (Phase 3 parameters, GPU flag);
+- the cascade's representative-chaining expansion (the analogue of
+  Parse_Clusters merging);
+- the merge round's legacy merge rule (first qualifying hit, combined
+  distinct-genome count strictly less than the genome total, the
+  1e-20 inclusion-threshold analogue);
+- GPU mode resolution (all four branches, mocked detection);
+- Run_IQTree command construction and Final_Tree production.
+"""
+import os
+import sys
+from unittest import mock
+
+import GLIMPS_Pipeline as gp
+
+
+# --- CLI / config plumbing ---------------------------------------------------
+def test_check_arguments_engine_defaults(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["prog", "-i", "in_dir", "-o", "out_dir"])
+    args = gp.check_arguments()
+    assert args.engine == "legacy"
+    assert args.mmseqs == "mmseqs"
+    assert args.iqtree == "iqtree2"
+    assert args.gpu is False
+
+
+def test_check_arguments_engine_modern(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["prog", "-i", "in_dir", "-o", "out_dir",
+                                      "--engine", "modern", "--gpu",
+                                      "--mmseqs", "/opt/mmseqs", "--iqtree", "/opt/iqtree2"])
+    args = gp.check_arguments()
+    assert args.engine == "modern"
+    assert args.mmseqs == "/opt/mmseqs"
+    assert args.iqtree == "/opt/iqtree2"
+    assert args.gpu is True
+
+
+def test_config_phase4_defaults():
+    cfg = gp.PipelineConfig()
+    assert cfg.Engine == "legacy"
+    assert cfg.MMseqs == "" and cfg.IQTree == "" and cfg.GPU is False
+
+
+def test_default_dependency_args_engine():
+    deps = gp.default_dependency_args()
+    assert deps.engine == "legacy" and deps.gpu is False
+    assert deps.mmseqs == "mmseqs" and deps.iqtree == "iqtree2"
+
+
+# --- Cluster parsing ----------------------------------------------------------
+def test_parse_mmseqs_clusters(tmp_path):
+    tsv = tmp_path / "cluster.tsv"
+    tsv.write_text(
+        "0001000001\t0001000001\n"
+        "0001000001\t0002000001\n"
+        "0001000001\t0002000001\n"  # duplicate row is collapsed
+        "0001000002\t0001000002\n"
+        "\n"
+        "garbage-line\n")
+    clusters = gp.Parse_MMseqs_Clusters(str(tsv))
+    assert clusters == [[">0001000001", ">0002000001"], [">0001000002"]]
+
+
+# --- easy-cluster wrapper ------------------------------------------------------
+def _fake_check_output_factory(captured):
+    def fake_check_output(cmd, **kwargs):
+        captured.append(cmd)
+        prefix = cmd[3]
+        with open(prefix + "_cluster.tsv", "w") as fh:
+            fh.write("0001000001\t0001000001\n0001000001\t0002000001\n")
+        return "mmseqs-ok"
+    return fake_check_output
+
+
+def test_easy_cluster_command_cpu(tmp_path):
+    captured = []
+    with mock.patch.object(gp.subprocess, "check_output",
+                           side_effect=_fake_check_output_factory(captured)):
+        clusters = gp.Run_MMseqs_EasyCluster(
+            "mmseqs", str(tmp_path), "in.fasta", str(tmp_path), "Step_0.9",
+            "0.9", 3, "cpu")
+    cmd = captured[0]
+    assert cmd[0] == "mmseqs" and cmd[1] == "easy-cluster"
+    assert cmd[cmd.index("--min-seq-id") + 1] == "0.9"
+    assert cmd[cmd.index("-c") + 1] == "0.5"
+    assert cmd[cmd.index("--cov-mode") + 1] == "1"
+    assert cmd[cmd.index("--threads") + 1] == "3"
+    assert "--gpu" not in cmd
+    assert clusters == [[">0001000001", ">0002000001"]]
+    assert (tmp_path / "MMseqs.txt").exists()
+
+
+def test_easy_cluster_command_gpu(tmp_path):
+    captured = []
+    with mock.patch.object(gp.subprocess, "check_output",
+                           side_effect=_fake_check_output_factory(captured)):
+        gp.Run_MMseqs_EasyCluster(
+            "mmseqs", str(tmp_path), "in.fasta", str(tmp_path), "Step_0.9",
+            "0.9", 3, "gpu")
+    cmd = captured[0]
+    assert cmd[cmd.index("--gpu") + 1] == "1"
+
+
+def test_mmseqs_failure_raises_pipeline_error(tmp_path):
+    import subprocess as sp
+    with mock.patch.object(gp.subprocess, "check_output",
+                           side_effect=sp.CalledProcessError(1, "mmseqs", "boom")):
+        try:
+            gp.Run_MMseqs_EasyCluster("mmseqs", str(tmp_path), "in.fasta",
+                                      str(tmp_path), "Step", "0.9", 1, "cpu")
+        except gp.PipelineError as err:
+            assert "MMseqs Error" in str(err)
+        else:
+            raise AssertionError("expected PipelineError")
+
+
+# --- Cascade expansion ---------------------------------------------------------
+def test_cascade_representative_chaining(tmp_path):
+    seqs = {">0001000001": "AAAA", ">0002000001": "AAAT",
+            ">0001000002": "CCCC", ">0002000002": "GGGG"}
+    rounds = {
+        "0.9": [[">0001000001", ">0002000001"], [">0001000002"], [">0002000002"]],
+        # round 2 groups the reps of clusters 1 and 2 together
+        "0.8": [[">0001000001", ">0001000002"], [">0002000002"]],
+        "0.7": [[">0001000001"], [">0002000002"]],
+        "0.6": [[">0001000001"], [">0002000002"]],
+    }
+
+    def fake_easy_cluster(MMseqs, Log_Dir, Input_File, Work_Dir, Name,
+                          Threshold, Threads, GPU_Mode):
+        return [list(c) for c in rounds[Threshold]]
+
+    genome_dir = str(tmp_path)
+    with open(os.path.join(genome_dir, "ConcatenatedGenomeFiles"), "w") as fh:
+        for pid, seq in seqs.items():
+            fh.write(pid + "\n" + seq + "\n")
+    with mock.patch.object(gp, "Run_MMseqs_EasyCluster",
+                           side_effect=fake_easy_cluster):
+        clusters = gp.Run_MMseqs_Cascade(genome_dir, "mmseqs", str(tmp_path),
+                                         os.path.join(genome_dir, "ConcatenatedGenomeFiles"),
+                                         seqs, 2, "cpu", mock.Mock())
+    assert clusters == [[">0001000001", ">0002000001", ">0001000002"],
+                        [">0002000002"]]
+    # representative files for the intermediate rounds were written
+    assert os.path.exists(os.path.join(genome_dir, "MMseqs_Work", "MMseqs_Reps_0.9.fasta"))
+
+
+# --- Merge round ----------------------------------------------------------------
+def _merge_side_effect(hits_text):
+    def fake_run(MMseqs, Args, Log_Dir):
+        if Args[0] == "convertalis":
+            with open(Args[4], "w") as fh:
+                fh.write(hits_text)
+        return ""
+    return fake_run
+
+
+def test_merge_round_legacy_rule(tmp_path):
+    seqs = {">0001000001": "AAAA", ">0002000001": "AAAT", ">0001000002": "CCCC",
+            ">0003000001": "CCCT", ">0002000002": "GGGG"}
+    clusters = [[">0001000001", ">0002000001"],
+                [">0001000002", ">0003000001"],
+                [">0002000002"]]
+    # Genome_Num = 4. Cluster 0 covers genomes {1,2}; its hits:
+    #   cluster 1 (genomes {1,3}): 2+2 = 4 is NOT < 4 -> skipped;
+    #   cluster 2 (genome {2}):    2+1 = 3 < 4     -> merged.
+    # Cluster 1's only cross hit is above the 1e-20 cut-off -> ignored.
+    hits = ("0001000001\t0001000001\t1e-50\n"
+            "0001000001\t0001000002\t1e-30\n"
+            "0001000001\t0002000002\t1e-25\n"
+            "0001000002\t0002000002\t1e-10\n")
+    with mock.patch.object(gp, "_mmseqs_run", side_effect=_merge_side_effect(hits)):
+        merged = gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
+                                       clusters, seqs, 4, 2, "cpu", mock.Mock(), 1)
+    assert merged == [[">0001000001", ">0002000001", ">0002000002"],
+                      [">0001000002", ">0003000001"]]
+
+
+def test_merge_round_no_multi_clusters(tmp_path):
+    clusters = [[">0001000001"], [">0002000001"]]
+    with mock.patch.object(gp, "_mmseqs_run",
+                           side_effect=AssertionError("must not run tools")):
+        merged = gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
+                                       clusters, {}, 2, 1, "cpu", mock.Mock(), 1)
+    assert merged == clusters
+
+
+# --- GPU mode resolution ----------------------------------------------------------
+def test_gpu_mode_not_requested(out):
+    with mock.patch.object(gp, "_cuda_available",
+                           side_effect=AssertionError("must not probe")):
+        assert gp.resolve_gpu_mode(False, "mmseqs", out) == "cpu"
+    assert any("GPU not requested" in s for s in out.written)
+
+
+def test_gpu_mode_no_cuda(out):
+    with mock.patch.object(gp, "_cuda_available", return_value=False):
+        assert gp.resolve_gpu_mode(True, "mmseqs", out) == "cpu"
+    assert any("no CUDA device" in s for s in out.written)
+
+
+def test_gpu_mode_not_capable(out):
+    with mock.patch.object(gp, "_cuda_available", return_value=True), \
+         mock.patch.object(gp, "_mmseqs_gpu_capable", return_value=False):
+        assert gp.resolve_gpu_mode(True, "mmseqs", out) == "cpu"
+    assert any("does not advertise GPU" in s for s in out.written)
+
+
+def test_gpu_mode_gpu(out):
+    with mock.patch.object(gp, "_cuda_available", return_value=True), \
+         mock.patch.object(gp, "_mmseqs_gpu_capable", return_value=True):
+        assert gp.resolve_gpu_mode(True, "mmseqs", out) == "gpu"
+    assert any("compute mode: GPU" in s for s in out.written)
+
+
+def test_mmseqs_gpu_capable_detection():
+    with mock.patch.object(gp.subprocess, "check_output",
+                           return_value="options: --gpu INT  Use GPU [0]"):
+        assert gp._mmseqs_gpu_capable("mmseqs") is True
+    with mock.patch.object(gp.subprocess, "check_output",
+                           return_value="options: --threads INT"):
+        assert gp._mmseqs_gpu_capable("mmseqs") is False
+    import subprocess as sp
+    with mock.patch.object(gp.subprocess, "check_output",
+                           side_effect=sp.CalledProcessError(1, "mmseqs")):
+        assert gp._mmseqs_gpu_capable("mmseqs") is False
+
+
+def test_cuda_available():
+    with mock.patch.object(gp.shutil, "which", return_value=None):
+        assert gp._cuda_available() is False
+    with mock.patch.object(gp.shutil, "which", return_value="/usr/bin/nvidia-smi"), \
+         mock.patch.object(gp.subprocess, "check_call", return_value=0):
+        assert gp._cuda_available() is True
+    import subprocess as sp
+    with mock.patch.object(gp.shutil, "which", return_value="/usr/bin/nvidia-smi"), \
+         mock.patch.object(gp.subprocess, "check_call",
+                           side_effect=sp.CalledProcessError(1, "nvidia-smi")):
+        assert gp._cuda_available() is False
+
+
+# --- IQ-TREE ---------------------------------------------------------------------
+class _FakeIQTreePopen:
+    def __init__(self, cmd, **kwargs):
+        self.cmd = cmd
+
+    def communicate(self):
+        prefix = self.cmd[self.cmd.index("--prefix") + 1]
+        with open(prefix + ".treefile", "w") as fh:
+            fh.write("((0001:0.1,0002:0.2)98/100:0.3,(0003:0.1,0004:0.2)95/99:0.3);\n")
+        return ("iqtree-out", None)
+
+
+def test_run_iqtree_command_and_output(tmp_path, out):
+    tree_dir = str(tmp_path / "tree")
+    concat_dir = str(tmp_path / "concat")
+    out_dir = str(tmp_path / "out")
+    for d in (tree_dir, concat_dir, out_dir):
+        os.makedirs(d)
+    with mock.patch.object(gp.subprocess, "Popen", _FakeIQTreePopen):
+        info = gp.Run_IQTree(tree_dir, concat_dir, "iqtree2", 2, str(tmp_path),
+                             out_dir, out, Seed=42)
+    assert info["Tool"] == "IQ-TREE" and info["Seed"] == 42
+    cmd = info["Command"].split()
+    assert cmd[cmd.index("-m") + 1] == "LG+G"
+    assert cmd[cmd.index("--seed") + 1] == "42"
+    assert cmd[cmd.index("-B") + 1] == "1000"
+    assert cmd[cmd.index("--alrt") + 1] == "1000"
+    final = (tmp_path / "out" / "Final_Tree.nwk").read_text()
+    assert "0001" in final and "0004" in final
+    assert (tmp_path / "IQTree.txt").exists()
+
+
+def test_run_iqtree_failure_raises(tmp_path, out):
+    class _FailingPopen:
+        def __init__(self, cmd, **kwargs):
+            self.cmd = cmd
+
+        def communicate(self):
+            return ("", None)  # no treefile produced
+
+    with mock.patch.object(gp.subprocess, "Popen", _FailingPopen):
+        try:
+            gp.Run_IQTree(str(tmp_path), str(tmp_path), "iqtree2", 1,
+                          str(tmp_path), str(tmp_path), out, Seed=1)
+        except gp.PipelineError as err:
+            assert "IQ-TREE Error" in str(err)
+        else:
+            raise AssertionError("expected PipelineError")
