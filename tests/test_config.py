@@ -4,6 +4,17 @@ The integration test drives Core_Pipeline end-to-end (core-genome mode,
 Fast_Cluster + Fast_Phylogeny) with every external tool's subprocess
 call mocked with side effects that fabricate plausible tool outputs.
 No real binary is executed.
+
+Platform note (found by BJ running the suite on Windows, 2026-12-14):
+the pipeline's ParallelAlignment dispatches Align_Proteins through a
+multiprocessing Pool. On Linux (fork) pool workers inherit the mocked
+subprocess module; on Windows (spawn) they re-import the pipeline
+unmocked, run the real (absent) tools, and produce no alignments — the
+test then failed downstream in the trim step. The test therefore
+substitutes a serial in-process stand-in for ParallelAlignment (same
+logic, same log file), so the mocked tools apply on every platform.
+Align_Proteins itself remains covered directly by
+tests/test_subprocess_wrappers.py.
 """
 import multiprocessing
 import os
@@ -136,6 +147,32 @@ def _call_router(cmd, **kwargs):
     return 0
 
 
+def _serial_parallel_alignment(Protein_Dir, Alignment_Dir, ClustalOmega,
+                               Log_Dir, Threads, First_Run,
+                               Accepted_Proteins, Output):
+    """Serial stand-in for gp.ParallelAlignment (see module docstring):
+    identical file selection and ClustalOmega.txt logging, but calls
+    Align_Proteins in-process so the subprocess mocks apply."""
+    outputs = []
+    if len(Accepted_Proteins) > 0:
+        for count, protein in enumerate(Accepted_Proteins, 1):
+            outputs.append(gp.Align_Proteins(
+                Protein_Dir, protein, Alignment_Dir, ClustalOmega,
+                count, First_Run, Output))
+    else:
+        accepted_filetypes = [".fasta", ".fsa", ".faa", ".fas"]
+        protein_files = [
+            f for f in os.listdir(Protein_Dir)
+            if os.path.splitext(f)[1].lower() in accepted_filetypes
+            and not os.path.exists(os.path.join(Alignment_Dir, f))]
+        for count, protein_file in enumerate(protein_files, 1):
+            outputs.append(gp.Align_Proteins(
+                Protein_Dir, protein_file, Alignment_Dir, ClustalOmega,
+                count, First_Run, Output))
+    with open(os.path.join(Log_Dir, "ClustalOmega.txt"), "a") as log:
+        log.writelines(outputs)
+
+
 class _FakePopen:
     def __init__(self, cmd, **kwargs):
         self.cmd = cmd
@@ -171,7 +208,9 @@ def test_core_pipeline_via_config_mocked_tools(tmp_path):
     with mock.patch.object(gp.subprocess, "check_output",
                            side_effect=_check_output_router), \
          mock.patch.object(gp.subprocess, "call", side_effect=_call_router), \
-         mock.patch.object(gp.subprocess, "Popen", _FakePopen):
+         mock.patch.object(gp.subprocess, "Popen", _FakePopen), \
+         mock.patch.object(gp, "ParallelAlignment",
+                           _serial_parallel_alignment):
         gp.Core_Pipeline(config)
     pa = (tmp_path / "output" / "GLIMPSe Output" / "PA_Matrix.tsv").read_text()
     assert pa.count("Protein_Family_") == 6
