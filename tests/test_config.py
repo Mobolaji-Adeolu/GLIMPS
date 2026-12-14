@@ -32,7 +32,7 @@ LEGACY_POSITIONAL = (
     "bacteria", True, False, True, True,
     "genome_dir", "protein_dir", "alignment_dir", "concat_dir", "tree_dir",
     "log_dir", "out_dir", "marker_dir",
-    "cd-hit", "jackhmmer", "hmmbuild", "hmmsearch", "clustalo", "trimal",
+    "cd-hit", "jackhmmer", "hmmbuild", "hmmsearch", "mafft", "trimal",
     "fasttree", "raxml", 4, "stdout_q", "stderr_q",
 )
 
@@ -134,9 +134,11 @@ def _check_output_router(cmd, **kwargs):
     tool = os.path.basename(cmd[0])
     if tool == "cd-hit":
         return _cdhit_side_effect(cmd)
-    if tool == "clustalo":
-        shutil.copyfile(cmd[cmd.index("-i") + 1], cmd[cmd.index("-o") + 1])
-        return "clustal-ok"
+    if tool == "mafft":
+        # MAFFT writes the alignment to stdout; the identity
+        # "alignment" is the input file's own contents.
+        with open(cmd[-1]) as fh:
+            return fh.read()
     raise AssertionError("unexpected check_output tool: %r" % (cmd,))
 
 
@@ -147,17 +149,17 @@ def _call_router(cmd, **kwargs):
     return 0
 
 
-def _serial_parallel_alignment(Protein_Dir, Alignment_Dir, ClustalOmega,
+def _serial_parallel_alignment(Protein_Dir, Alignment_Dir, MAFFT,
                                Log_Dir, Threads, First_Run,
                                Accepted_Proteins, Output):
     """Serial stand-in for gp.ParallelAlignment (see module docstring):
-    identical file selection and ClustalOmega.txt logging, but calls
+    identical file selection and MAFFT.txt logging, but calls
     Align_Proteins in-process so the subprocess mocks apply."""
     outputs = []
     if len(Accepted_Proteins) > 0:
         for count, protein in enumerate(Accepted_Proteins, 1):
             outputs.append(gp.Align_Proteins(
-                Protein_Dir, protein, Alignment_Dir, ClustalOmega,
+                Protein_Dir, protein, Alignment_Dir, MAFFT,
                 count, First_Run, Output))
     else:
         accepted_filetypes = [".fasta", ".fsa", ".faa", ".fas"]
@@ -167,9 +169,9 @@ def _serial_parallel_alignment(Protein_Dir, Alignment_Dir, ClustalOmega,
             and not os.path.exists(os.path.join(Alignment_Dir, f))]
         for count, protein_file in enumerate(protein_files, 1):
             outputs.append(gp.Align_Proteins(
-                Protein_Dir, protein_file, Alignment_Dir, ClustalOmega,
+                Protein_Dir, protein_file, Alignment_Dir, MAFFT,
                 count, First_Run, Output))
-    with open(os.path.join(Log_Dir, "ClustalOmega.txt"), "a") as log:
+    with open(os.path.join(Log_Dir, "MAFFT.txt"), "a") as log:
         log.writelines(outputs)
 
 
@@ -202,7 +204,7 @@ def test_core_pipeline_via_config_mocked_tools(tmp_path):
         Tree_Dir=Tree_Dir, Log_Dir=Log_Dir,
         GLIMPSe_Output_Dir=GLIMPSe_Output_Dir, Marker_Dir=str(tmp_path),
         CDHIT="cd-hit", JACKHMMER="jackhmmer", HMMBUILD="hmmbuild",
-        HMMSEARCH="hmmsearch", ClustalOmega="clustalo", TrimAl="trimal",
+        HMMSEARCH="hmmsearch", MAFFT="mafft", TrimAl="trimal",
         FastTree="fasttree", RAxML="raxml", Threads=2,
         stdout_messenger=stdout_q, stderr_messenger=stderr_q, Seed=42)
     with mock.patch.object(gp.subprocess, "check_output",

@@ -238,12 +238,13 @@ def check_arguments():
         help="Path to the hmmsearch executable",
     )
     arguments.add_argument(
+        "--mafft",
         "--clustalo",
         action="store",
         type=str,
-        default="clustalo",
+        default="mafft",
         required=False,
-        help="Path to the clustalo executable",
+        help="Path to the MAFFT executable (--clustalo is accepted as a deprecated alias from before the Phase 3 aligner switch)",
     )
     arguments.add_argument(
         "--trimal",
@@ -352,7 +353,7 @@ def default_dependency_args():
     (Phase 2).
     """
     return argparse.Namespace(cdhit="cd-hit", jackhmmer="jackhmmer", hmmbuild="hmmbuild",
-                              hmmsearch="hmmsearch", clustalo="clustalo", trimal="trimal",
+                              hmmsearch="hmmsearch", mafft="mafft", trimal="trimal",
                               fasttree="fasttree", raxml="raxmlHPC-PTHREADS", Threads=0)
 
 
@@ -360,7 +361,7 @@ def Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, dep
     """Checks dependencies and sets dependency variables.
 
     deps is the parsed-arguments namespace (attributes: cdhit,
-    jackhmmer, hmmbuild, hmmsearch, clustalo, trimal, fasttree, raxml,
+    jackhmmer, hmmbuild, hmmsearch, mafft, trimal, fasttree, raxml,
     Threads), supplied by the caller — Phase 2 removed the legacy
     internal check_arguments() call, which parsed sys.argv inside this
     library function.
@@ -378,7 +379,7 @@ def Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, dep
     JACKHMMER = deps.jackhmmer if _tool_available(deps.jackhmmer) else ""
     HMMBUILD = deps.hmmbuild if _tool_available(deps.hmmbuild) else ""
     HMMSEARCH = deps.hmmsearch if _tool_available(deps.hmmsearch) else ""
-    ClustalOmega = deps.clustalo if _tool_available(deps.clustalo) else ""
+    MAFFT = deps.mafft if _tool_available(deps.mafft) else ""
     TrimAl = deps.trimal if _tool_available(deps.trimal) else ""
     FastTree = deps.fasttree if _tool_available(deps.fasttree) else ""
     RAxML = deps.raxml if _tool_available(deps.raxml) else ""
@@ -393,11 +394,11 @@ def Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, dep
     # fatal here — the first missing tool raises with the same legacy
     # "Unable to execute X dependency" message.
     for Tool_Path, Tool_Name in ((CDHIT, "CD-Hit"), (JACKHMMER, "JackHMMer"), (HMMBUILD, "HMMBuild"),
-                                 (HMMSEARCH, "HMMSearch"), (ClustalOmega, "Clustal Omega"), (TrimAl, "TrimAl"),
+                                 (HMMSEARCH, "HMMSearch"), (MAFFT, "MAFFT"), (TrimAl, "TrimAl"),
                                  (FastTree, "FastTree"), (RAxML, "RAxML")):
         if not _tool_available(Tool_Path):
             raise PipelineError("\nUnable to execute " + Tool_Name + " dependency. Check binaries and permissions.\n")
-    return CDHIT, JACKHMMER, HMMBUILD, HMMSEARCH, ClustalOmega, TrimAl, FastTree, RAxML, Threads
+    return CDHIT, JACKHMMER, HMMBUILD, HMMSEARCH, MAFFT, TrimAl, FastTree, RAxML, Threads
 
 
 # Initial processing of genome files are handled by the following functions
@@ -808,7 +809,7 @@ def HMM_Representative_File(Genome_Dir, Concat_Gen_Dict, HMM_Clusters):
             Rep_File.write(Concat_Gen_Dict[cluster[0]] + "\n")
 
 
-def ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, ClustalOmega, HMMBUILD, HMMSEARCH, Log_Dir, Threads, Output, Fast_Cluster):
+def ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, MAFFT, HMMBUILD, HMMSEARCH, Log_Dir, Threads, Output, Fast_Cluster):
     """Automated core protein family identification"""
     ConcatenatedGenomeFile = os.path.join(Genome_Dir, "ConcatenatedGenomeFiles")
     Output.write("Iteratively clustering proteins...\n")
@@ -821,7 +822,7 @@ def ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, ClustalOmega
         return CDHIT_Clusters_Only_Multi, Concat_Gen_Dict
     else:
         Output.write("Aligning " + str(len(os.listdir(Protein_Dir))) + " putative protein families...\n")
-        ParallelAlignment(Protein_Dir, Alignment_Dir, ClustalOmega, Log_Dir, Threads, True, [], Output)
+        ParallelAlignment(Protein_Dir, Alignment_Dir, MAFFT, Log_Dir, Threads, True, [], Output)
         Output.write("Protein family alignment step complete.\n")
         Output.write("Building HMM profiles for protein families...\n")
         HMM_Clusters_1 = HMM_Clustering(Genome_Dir, Alignment_Dir, HMMBUILD, HMMSEARCH, CDHIT_Clusters,
@@ -832,7 +833,7 @@ def ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, ClustalOmega
         Remove_Changed_Clusters(Alignment_Dir, CDHIT_Clusters_Only_Multi, HMM_Clusters_Only_Multi_1)
         Create_Prot_Files(Protein_Dir, Concat_Gen_Dict, HMM_Clusters_Only_Multi_1)
         Output.write("Aligning modified protein families...\n")
-        ParallelAlignment(Protein_Dir, Alignment_Dir, ClustalOmega, Log_Dir, Threads, True, [], Output)
+        ParallelAlignment(Protein_Dir, Alignment_Dir, MAFFT, Log_Dir, Threads, True, [], Output)
         HMM_Representative_File(Genome_Dir, Concat_Gen_Dict, HMM_Clusters_1)
         Output.write("Building HMM profiles for modified protein families...\n")
         HMM_Clusters_2 = HMM_Clustering(Genome_Dir, Alignment_Dir, HMMBUILD, HMMSEARCH, HMM_Clusters_1,
@@ -1206,40 +1207,52 @@ def Calculate_AAI(Alignment_Dir, Genome_Dictionary, Log_Dir, GLIMPSe_Output_Dir,
         Out.writelines(AAI_Matrix)
 
 
-def Align_Proteins(Protein_Dir, Protein_File, Alignment_Dir, ClustalOmega, Count, First_Run, Output):
-    """Runs ClustalOmega"""
-    ClustalOmega_Output = ""
+def Align_Proteins(Protein_Dir, Protein_File, Alignment_Dir, MAFFT, Count, First_Run, Output):
+    """Runs MAFFT
+
+    Phase 3 item 5b: MAFFT replaced Clustal Omega as the aligner
+    (baseline diff in PHASE3_NOTES.md). MAFFT writes the alignment to
+    stdout, so it is captured and written to the alignment file here;
+    MAFFT's stderr progress output is discarded on success (the
+    legacy Clustal Omega wrapper returned the tool's verbose output
+    as the log string, so Logs/MAFFT.txt now only accumulates error
+    returns). --thread 1 because GLIMPS parallelises across families
+    with its own pool, exactly as the legacy --threads=1 did.
+    """
+    MAFFT_Output = ""
     Accepted_Filetypes = [".fasta", ".fsa", ".faa", ".fas"]
     if os.path.splitext(Protein_File)[1].lower() in Accepted_Filetypes:
-        cmd = [ClustalOmega, "-v", "--force", "--threads=1", "-i", os.path.join(Protein_Dir, Protein_File), "-o",
-               os.path.join(Alignment_Dir, Protein_File)]
+        cmd = [MAFFT, "--auto", "--thread", "1", os.path.join(Protein_Dir, Protein_File)]
         try:
-            ClustalOmega_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True)
+            Alignment = subprocess.check_output(cmd, stderr=subprocess.PIPE, text=True)
+            with open(os.path.join(Alignment_Dir, Protein_File), "w") as Alignment_Out:
+                Alignment_Out.write(Alignment)
         except subprocess.CalledProcessError as call_err:
-            ClustalOmega_Output += "\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(call_err.output)
-            Output.error("\nClustal Omega Error. Check Logs.\n")
-            return ClustalOmega_Output
+            MAFFT_Output += "\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(
+                call_err.output if call_err.output else call_err.stderr)
+            Output.error("\nMAFFT Error. Check Logs.\n")
+            return MAFFT_Output
         except OSError as os_err:
-            ClustalOmega_Output += "\n" + str(os_err.strerror)
-            Output.error("\nClustal Omega Error. Check Logs.\n")
-            return ClustalOmega_Output
+            MAFFT_Output += "\n" + str(os_err.strerror)
+            Output.error("\nMAFFT Error. Check Logs.\n")
+            return MAFFT_Output
     if not First_Run:
         if Count % 25 == 0:
             Output.write("Alignment of %d Protein families complete...\n" % Count)
-    return ClustalOmega_Output
+    return MAFFT_Output
 
 
-def ParallelAlignment(Protein_Dir, Alignment_Dir, ClustalOmega, Log_Dir, Threads, First_Run, Accepted_Proteins, Output):
-    """Manages parallel instances of ClustalOmega"""
+def ParallelAlignment(Protein_Dir, Alignment_Dir, MAFFT, Log_Dir, Threads, First_Run, Accepted_Proteins, Output):
+    """Manages parallel instances of MAFFT"""
     AlignPool = multiprocessing.Pool(Threads)
     ClustalQueue = []
     if len(Accepted_Proteins) > 0:
         for Count, Accepted_Protein in enumerate(Accepted_Proteins, 1):
-            ClustalQueue.append(AlignPool.apply_async(func=Align_Proteins, args=(Protein_Dir, Accepted_Protein, Alignment_Dir, ClustalOmega, Count, First_Run, Output)))
+            ClustalQueue.append(AlignPool.apply_async(func=Align_Proteins, args=(Protein_Dir, Accepted_Protein, Alignment_Dir, MAFFT, Count, First_Run, Output)))
         ClustalOut = [result.get() for result in ClustalQueue]
         AlignPool.close()
         AlignPool.join()
-        with open(os.path.join(Log_Dir, "ClustalOmega.txt"), "a") as Clustal_Log:
+        with open(os.path.join(Log_Dir, "MAFFT.txt"), "a") as Clustal_Log:
             Clustal_Log.writelines(ClustalOut)
     else:
         Accepted_Filetypes = [".fasta", ".fsa", ".faa", ".fas"]
@@ -1248,11 +1261,11 @@ def ParallelAlignment(Protein_Dir, Alignment_Dir, ClustalOmega, Log_Dir, Threads
             if os.path.splitext(Protein_File)[1].lower() in Accepted_Filetypes and not os.path.exists(os.path.join(Alignment_Dir, Protein_File)):
                 Accepted_Proteins_Files.append(Protein_File)
         for Count, Accepted_Proteins_File in enumerate(Accepted_Proteins_Files, 1):
-            ClustalQueue.append(AlignPool.apply_async(func=Align_Proteins, args=(Protein_Dir, Accepted_Proteins_File, Alignment_Dir, ClustalOmega, Count, First_Run, Output)))
+            ClustalQueue.append(AlignPool.apply_async(func=Align_Proteins, args=(Protein_Dir, Accepted_Proteins_File, Alignment_Dir, MAFFT, Count, First_Run, Output)))
         ClustalOut = [result.get() for result in ClustalQueue]
         AlignPool.close()
         AlignPool.join()
-        with open(os.path.join(Log_Dir, "ClustalOmega.txt"), "a") as Clustal_Log:
+        with open(os.path.join(Log_Dir, "MAFFT.txt"), "a") as Clustal_Log:
             Clustal_Log.writelines(ClustalOut)
 
 
@@ -1596,7 +1609,7 @@ def GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary):
             AlignOut.writelines(Align_Temp)
 
 
-def GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Time, ClustalOmega_Time, FastTree_Time,
+def GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Time, MAFFT_Time, FastTree_Time,
                 RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir, RAxML_Info=None):
     """Generates log for pipeline
 
@@ -1633,7 +1646,7 @@ def GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Tim
                 if alignment.startswith("Weighted_"):
                     log.write("\n" + os.path.splitext(alignment)[0][9:])
         log.write("\nProtein Family Identification Duration = " + str(round(HMMer_Time, 2)) + " seconds")
-        log.write("\nDuration of Final ClustalOmega Alignments = " + str(round(ClustalOmega_Time, 2)) + " seconds")
+        log.write("\nDuration of Final MAFFT Alignments = " + str(round(MAFFT_Time, 2)) + " seconds")
         log.write("\nOperational time of FastTree = " + str(round(FastTree_Time, 2)) + " seconds")
         log.write("\nOperational time of RAxML = " + str(round(RAxML_Time, 2)) + " seconds")
         log.write("\nTotal operational time of pipeline = " + str(round(Pipeline_Time, 2)) + " seconds")
@@ -1680,7 +1693,7 @@ class PipelineConfig:
     JACKHMMER: str = ""
     HMMBUILD: str = ""
     HMMSEARCH: str = ""
-    ClustalOmega: str = ""
+    MAFFT: str = ""
     TrimAl: str = ""
     FastTree: str = ""
     RAxML: str = ""
@@ -1727,7 +1740,7 @@ def Core_Pipeline(*args, **kwargs):
     JACKHMMER = config.JACKHMMER
     HMMBUILD = config.HMMBUILD
     HMMSEARCH = config.HMMSEARCH
-    ClustalOmega = config.ClustalOmega
+    MAFFT = config.MAFFT
     TrimAl = config.TrimAl
     FastTree = config.FastTree
     RAxML = config.RAxML
@@ -1781,27 +1794,27 @@ def Core_Pipeline(*args, **kwargs):
     else:
         Output.write("Identifying core protein families...\n")
         HMMer_Start = time.time()
-        HMM_Clusters, Concat_Gen_Dict = ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, ClustalOmega, HMMBUILD, HMMSEARCH, Log_Dir, Threads, Output, Fast_Cluster)
+        HMM_Clusters, Concat_Gen_Dict = ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, MAFFT, HMMBUILD, HMMSEARCH, Log_Dir, Threads, Output, Fast_Cluster)
         HMMer_Time = time.time() - HMMer_Start
         Filtered_Clusters = Protein_Family_Filter(Protein_Dir, Alignment_Dir, Concat_Gen_Dict, HMM_Clusters, GLIMPSe_Output_Dir, Genome_Dictionary, PAMatrix, POCP, Single_Copy, Output)
         Accepted_Proteins = Determine_Protein_Distribution(Protein_Distribution, Filtered_Clusters, Genome_Dictionary, Output)
         Output.write("All protein families identiefied.\n")
 
     Output.write("\n:::PROTEIN FAMILY ALIGNMENT AND TRIMMING:::\n")
-    ClustalOmega_Start = time.time()
+    MAFFT_Start = time.time()
     if AAI:
-        Output.write("Performing ClustalOmega alignments on all putative protein families...\n")
-        ParallelAlignment(Protein_Dir, Alignment_Dir, ClustalOmega, Log_Dir, Threads, False, [], Output)
-        ClustalOmega_Time = time.time() - ClustalOmega_Start
-        Output.write("All ClustalOmega alignments complete.\n")
+        Output.write("Performing MAFFT alignments on all putative protein families...\n")
+        ParallelAlignment(Protein_Dir, Alignment_Dir, MAFFT, Log_Dir, Threads, False, [], Output)
+        MAFFT_Time = time.time() - MAFFT_Start
+        Output.write("All MAFFT alignments complete.\n")
         Output.write("Producing Average Amino Acid Identity Matrix...\n")
         Calculate_AAI(Alignment_Dir, Genome_Dictionary, Log_Dir, GLIMPSe_Output_Dir, Threads)
         Output.write("Average Amino Acid Identity Matrix Produced.\n")
     elif not AAI:
-        Output.write("Performing ClustalOmega alignments on protein families which meet selected criteria for core genome...\n")
-        ParallelAlignment(Protein_Dir, Alignment_Dir, ClustalOmega, Log_Dir, Threads, False, Accepted_Proteins, Output)
-        ClustalOmega_Time = time.time() - ClustalOmega_Start
-        Output.write("All ClustalOmega alignments complete.\n")
+        Output.write("Performing MAFFT alignments on protein families which meet selected criteria for core genome...\n")
+        ParallelAlignment(Protein_Dir, Alignment_Dir, MAFFT, Log_Dir, Threads, False, Accepted_Proteins, Output)
+        MAFFT_Time = time.time() - MAFFT_Start
+        Output.write("All MAFFT alignments complete.\n")
     else:
         raise PipelineError("\nGLIMPSe pipeline error. Check Logs.\n")
     Alignment_Length = 0
@@ -1849,7 +1862,7 @@ def Core_Pipeline(*args, **kwargs):
     Output.write("\nWriting output files...\n")
     GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary)
     Pipeline_Time = time.time() - Pipeline_Start
-    GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Time, ClustalOmega_Time, FastTree_Time, RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir, RAxML_Info=RAxML_Info)
+    GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Time, MAFFT_Time, FastTree_Time, RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir, RAxML_Info=RAxML_Info)
     Output.write("\nPipeline complete in %s seconds\nOutput files can be located in %s \n" % (str(round(Pipeline_Time, 2)), GLIMPSe_Output_Dir))
 
 
@@ -1863,7 +1876,7 @@ def main():
     try:
         Genome_Dir, Protein_Dir, Alignment_Dir, Concatenated_Dir, Tree_Dir, Log_Dir, GLIMPSe_Output_Dir, Dependency_Dir, Marker_Dir = Build_Output_Dirs(
             args.Output_Directory, stdout_messenger, stderr_messenger)
-        CDHIT, JACKHMMER, HMMBUILD, HMMSEARCH, ClustalOmega, TrimAl, FastTree, RAxML, Threads = Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, args)
+        CDHIT, JACKHMMER, HMMBUILD, HMMSEARCH, MAFFT, TrimAl, FastTree, RAxML, Threads = Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, args)
         config = PipelineConfig(
             Input_Directory=args.Input_Directory, Target_Proteins=args.Target_Proteins,
             Protein_Distribution=args.Protein_Distribution, Alignment_Filtering=args.Alignment_Filtering,
@@ -1874,7 +1887,7 @@ def main():
             Concatenated_Dir=Concatenated_Dir, Tree_Dir=Tree_Dir, Log_Dir=Log_Dir,
             GLIMPSe_Output_Dir=GLIMPSe_Output_Dir, Marker_Dir=Marker_Dir,
             CDHIT=CDHIT, JACKHMMER=JACKHMMER, HMMBUILD=HMMBUILD, HMMSEARCH=HMMSEARCH,
-            ClustalOmega=ClustalOmega, TrimAl=TrimAl, FastTree=FastTree, RAxML=RAxML,
+            MAFFT=MAFFT, TrimAl=TrimAl, FastTree=FastTree, RAxML=RAxML,
             Threads=Threads, stdout_messenger=stdout_messenger,
             stderr_messenger=stderr_messenger, Seed=args.seed)
         Core_Pipeline(config)

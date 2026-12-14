@@ -101,7 +101,7 @@ class GUI(ttk.Frame):
         # Identify directories for dependencies
         import glimps.pipeline as GLIMPS_Pipeline
         try:
-            GLIMPS_CDHIT, GLIMPS_JACKHMMER, GLIMPS_HMMBUILD, GLIMPS_HMMSEARCH, GLIMPS_ClustalOmega, GLIMPS_TrimAl, GLIMPS_FastTree, GLIMPS_RAxML, Threads = GLIMPS_Pipeline.Prepare_Dependencies(os.path.join(os.path.dirname(sys.argv[0]), "Dependencies"), self.stdout_messenger, self.stderr_messenger, GLIMPS_Pipeline.default_dependency_args())
+            GLIMPS_CDHIT, GLIMPS_JACKHMMER, GLIMPS_HMMBUILD, GLIMPS_HMMSEARCH, GLIMPS_MAFFT, GLIMPS_TrimAl, GLIMPS_FastTree, GLIMPS_RAxML, Threads = GLIMPS_Pipeline.Prepare_Dependencies(os.path.join(os.path.dirname(sys.argv[0]), "Dependencies"), self.stdout_messenger, self.stderr_messenger, GLIMPS_Pipeline.default_dependency_args())
         except GLIMPS_Pipeline.PipelineError as err:
             # Phase 2: helpers raise PipelineError instead of sys.exit();
             # show the same message in the output window, then exit.
@@ -117,8 +117,8 @@ class GUI(ttk.Frame):
         self.HMMBUILD.set(GLIMPS_HMMBUILD)
         self.HMMSEARCH = Tkinter.StringVar()
         self.HMMSEARCH.set(GLIMPS_HMMSEARCH)
-        self.ClustalOmega = Tkinter.StringVar()
-        self.ClustalOmega.set(GLIMPS_ClustalOmega)
+        self.MAFFT = Tkinter.StringVar()
+        self.MAFFT.set(GLIMPS_MAFFT)
         self.TrimAl = Tkinter.StringVar()
         self.TrimAl.set(GLIMPS_TrimAl)
         self.FastTree = Tkinter.StringVar()
@@ -278,12 +278,12 @@ class GUI(ttk.Frame):
         HMMsearchentry.grid(row=3, column=1, sticky='NSWE', padx=5)
         HMMsearchSelect = ttk.Button(Dependencies, text='Browse...', command=self.getHMMSEARCHFile)
         HMMsearchSelect.grid(row=3, column=2, sticky='NSWE', padx=5)
-        ClustalOname = ttk.Label(Dependencies, text='Clustal Omega')
-        ClustalOname.grid(row=4, column=0, sticky='E', padx=5)
-        ClustalOentry = ttk.Entry(Dependencies, textvariable=self.ClustalOmega, width=30)
-        ClustalOentry.grid(row=4, column=1, sticky='NSWE', padx=5)
-        ClustalOSelect = ttk.Button(Dependencies, text='Browse...', command=self.getClustalOmegaFile)
-        ClustalOSelect.grid(row=4, column=2, sticky='NSWE', padx=5)
+        MAFFTname = ttk.Label(Dependencies, text='MAFFT')
+        MAFFTname.grid(row=4, column=0, sticky='E', padx=5)
+        MAFFTentry = ttk.Entry(Dependencies, textvariable=self.MAFFT, width=30)
+        MAFFTentry.grid(row=4, column=1, sticky='NSWE', padx=5)
+        MAFFTSelect = ttk.Button(Dependencies, text='Browse...', command=self.getMAFFTFile)
+        MAFFTSelect.grid(row=4, column=2, sticky='NSWE', padx=5)
         TrimAlname = ttk.Label(Dependencies, text='TrimAl')
         TrimAlname.grid(row=5, column=0, sticky='E', padx=5)
         TrimAlentry = ttk.Entry(Dependencies, textvariable=self.TrimAl, width=30)
@@ -406,7 +406,7 @@ class GUI(ttk.Frame):
                   self.Threads.get(), self.Protein_Distribution.get(), self.PAMatrix.get(), self.POCP.get(),
                   self.AAI.get(), self.Phylogeny.get(), self.Polymorphic.get(),
                   self.Single_Copy.get(), self.Fast_Clust.get(), self.Fast_Phylo.get(), self.CDHIT.get(),
-                  self.JACKHMMER.get(), self.HMMBUILD.get(), self.HMMSEARCH.get(), self.ClustalOmega.get(),
+                  self.JACKHMMER.get(), self.HMMBUILD.get(), self.HMMSEARCH.get(), self.MAFFT.get(),
                   self.TrimAl.get(), self.FastTree.get(), self.RAxML.get(), self.stdout_messenger,
                   self.stderr_messenger).start()
         self.progressBar_Start()
@@ -451,10 +451,10 @@ class GUI(ttk.Frame):
         if fname:
             self.HMMSEARCH.set(os.path.normpath(fname))
 
-    def getClustalOmegaFile(self):
+    def getMAFFTFile(self):
         fname = tkFileDialog.askopenfilename(title='Select Dependency File', parent=self)
         if fname:
-            self.ClustalOmega.set(os.path.normpath(fname))
+            self.MAFFT.set(os.path.normpath(fname))
 
     def getTrimAlFile(self):
         fname = tkFileDialog.askopenfilename(title='Select Dependency File', parent=self)
@@ -477,7 +477,7 @@ class AsyncTask(multiprocessing.Process):
 
     def __init__(self, Queue, Input_Directory, Output_Directory, Target_Proteins, MarkerSet, Threads,
                  Protein_Distribution, PAMatrix, POCP, AAI, Phylogeny, Polymorphic, Single_Copy, Fast_Clust, Fast_Phylo, CDHIT,
-                 JACKHMMER, HMMBUILD, HMMSEARCH, ClustalOmega, TrimAl, FastTree, RAxML, stdout_messenger,
+                 JACKHMMER, HMMBUILD, HMMSEARCH, MAFFT, TrimAl, FastTree, RAxML, stdout_messenger,
                  stderr_messenger):
         multiprocessing.Process.__init__(self)
         self.Queue = Queue
@@ -524,7 +524,7 @@ class AsyncTask(multiprocessing.Process):
         self.JACKHMMER = JACKHMMER
         self.HMMBUILD = HMMBUILD
         self.HMMSEARCH = HMMSEARCH
-        self.ClustalOmega = ClustalOmega
+        self.MAFFT = MAFFT
         self.TrimAl = TrimAl
         self.FastTree = FastTree
         self.RAxML = RAxML
@@ -542,7 +542,7 @@ class AsyncTask(multiprocessing.Process):
                                           Genome_Dir, Protein_Dir, Alignment_Dir, Concatenated_Dir, Tree_Dir, Log_Dir,
                                           GLIMPSe_Output_Dir, Marker_Dir, self.CDHIT, self.JACKHMMER, self.HMMBUILD,
                                           self.HMMSEARCH,
-                                          self.ClustalOmega, self.TrimAl, self.FastTree, self.RAxML, self.Threads,
+                                          self.MAFFT, self.TrimAl, self.FastTree, self.RAxML, self.Threads,
                                           self.stdout_messenger, self.stderr_messenger)
             self.Queue.put("Success")
         except GLIMPS_Pipeline.PipelineError as err:

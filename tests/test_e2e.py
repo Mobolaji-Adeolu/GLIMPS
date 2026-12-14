@@ -18,7 +18,7 @@ import pytest
 import GLIMPS_Pipeline as gp
 
 REQUIRED_TOOLS = ["cd-hit", "jackhmmer", "hmmbuild", "hmmsearch",
-                  "clustalo", "trimal", "fasttree", "raxmlHPC-PTHREADS"]
+                  "mafft", "trimal", "fasttree", "raxmlHPC-PTHREADS"]
 
 pytestmark = pytest.mark.skipif(
     any(shutil.which(tool) is None for tool in REQUIRED_TOOLS),

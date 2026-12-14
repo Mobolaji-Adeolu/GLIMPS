@@ -90,29 +90,31 @@ def test_marker_hmmsearch_command_and_empty_output(tmp_path, out):
                                   "--noali", "markers.hmm", "all.fa"]
 
 
-# --- Clustal Omega ---------------------------------------------------------
+# --- MAFFT (Phase 3 item 5b; formerly Clustal Omega) -----------------------
 def test_align_proteins_success_command(tmp_path, out):
-    with mock.patch.object(gp.subprocess, "check_output", return_value="clustal-ok") as m:
+    with mock.patch.object(gp.subprocess, "check_output", return_value=">a\nACDE\n") as m:
         result = gp.Align_Proteins(str(tmp_path), "Fam.fasta", str(tmp_path),
-                                   "clustalo", 1, True, out)
-    assert result == "clustal-ok"
-    assert m.call_args[0][0] == ["clustalo", "-v", "--force", "--threads=1",
-                                 "-i", os.path.join(str(tmp_path), "Fam.fasta"),
-                                 "-o", os.path.join(str(tmp_path), "Fam.fasta")]
+                                   "mafft", 1, True, out)
+    # MAFFT's stdout is the alignment: Align_Proteins writes it to the
+    # alignment file and returns an empty log string on success.
+    assert result == ""
+    assert m.call_args[0][0] == ["mafft", "--auto", "--thread", "1",
+                                 os.path.join(str(tmp_path), "Fam.fasta")]
+    assert (tmp_path / "Fam.fasta").read_text() == ">a\nACDE\n"
 
 
 def test_align_proteins_skips_unsupported_extension(tmp_path, out):
     with mock.patch.object(gp.subprocess, "check_output") as m:
         result = gp.Align_Proteins(str(tmp_path), "Fam.txt", str(tmp_path),
-                                   "clustalo", 1, True, out)
+                                   "mafft", 1, True, out)
     m.assert_not_called()
     assert result == ""
 
 
 def test_align_proteins_error_returns_string(tmp_path, out):
-    with mock.patch.object(gp.subprocess, "check_output", side_effect=cpe(["clustalo"])):
+    with mock.patch.object(gp.subprocess, "check_output", side_effect=cpe(["mafft"])):
         result = gp.Align_Proteins(str(tmp_path), "Fam.fasta", str(tmp_path),
-                                   "clustalo", 1, True, out)
+                                   "mafft", 1, True, out)
     assert "boom" in result
 
 

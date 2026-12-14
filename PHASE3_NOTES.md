@@ -180,6 +180,92 @@ repository's clone size does **not** shrink. Removing them from
 history would require a history rewrite (e.g. git filter-repo),
 which is explicitly out of scope.
 
+## Item 5 — Tool upgrades (each gated on its own baseline diff)
+
+Evaluation environment: RAxML-NG 2.0.4, MAFFT 7.525 and MMseqs2
+20.ae60e were installed into the `glimps` Bioconda env for the
+evaluation (only adopted tools were added to `environment.yml`).
+The baseline for every diff is the validated Clustal Omega /
+RAxML 8 pipeline run on the synthetic dataset (`--seed 42 -t 2
+--PAMatrix --POCP --AAI`).
+
+### 5a. RAxML-NG — DEFERRED to Phase 4 (not adopted)
+
+- RAxML-NG 2.0.4 **rejects GLIMPS's model outright**:
+  `ERROR model initialization |PROTCATLG| (CORAX-5002): Invalid
+  rates symmetry definition: CATLG`. `PROTCATLG` (the model GLIMPS
+  hard-codes for RAxML 8) does not exist in RAxML-NG; the nearest
+  equivalent is LG+G, which is a different inference model.
+- An LG+G search (seed 42, FastTree starting tree) produced the
+  **same topology** as RAxML 8 on the synthetic alignment — but
+  RAxML-NG's `--sh` support mode is not equivalent to RAxML 8's
+  `-f J` SH-like supports computed on the fixed ML tree, so
+  `Final_Tree.nwk` semantics would change along with the model.
+- Decision: keep RAxML 8 in Phase 3. BJ's roadmap assigns tree
+  inference to IQ-TREE 2 in Phase 4, where the model change can be
+  evaluated as a deliberate engine change rather than smuggled in
+  as a version bump.
+
+### 5b. MAFFT — ADOPTED (replaces Clustal Omega)
+
+Baseline diff, run two ways (a shim translating the legacy
+clustalo command line to `mafft --auto`, then the adopted
+implementation re-run end-to-end):
+
+- Core family membership identical (6 families, same members and
+  sequences); PA and PoCP matrices **byte-identical**; AAI max
+  abs diff 1.1e-16 (float noise); concatenated alignment length
+  900 in both, ungapped sequences identical; with the adopted
+  implementation the final tree is **byte-identical** to the
+  Clustal Omega baseline.
+
+Deliberate changes (all consequences of the aligner swap):
+
+- `Align_Proteins` now runs `mafft --auto --thread 1 <input>` and
+  writes MAFFT's stdout to the alignment file (`--thread 1`
+  because GLIMPS parallelises across families itself, as the
+  legacy `--threads=1` did). MAFFT's stderr progress is discarded
+  on success, so the per-run aligner log (`Logs/MAFFT.txt`,
+  renamed from `ClustalOmega.txt`) now only accumulates error
+  returns; the legacy wrapper returned Clustal Omega's verbose
+  output as the log string.
+- The tool plumbing is renamed `ClustalOmega` → `MAFFT`
+  throughout (PipelineConfig field in the same positional slot,
+  GUI Settings label and variable, progress messages, the
+  "Duration of Final MAFFT Alignments" log line).
+- CLI: `--mafft` is the option (default `mafft`); `--clustalo`
+  remains accepted as a deprecated alias so existing command
+  lines keep working, but it now expects a MAFFT executable.
+- `environment.yml`: `clustalo` replaced by `mafft`.
+- No speed claim: on the synthetic set the MAFFT run took ~5.4 s
+  vs ~4.4 s for Clustal Omega (both dominated by other stages);
+  the adoption rationale is maintenance (Clustal Omega is
+  effectively unmaintained upstream) at zero output cost.
+
+### 5c. MMseqs2 — EVALUATED, adoption deferred to Phase 4
+
+`mmseqs easy-cluster` (20.ae60e) on the baseline run's
+concatenated proteome (32 proteins), `-c 0.5 --cov-mode 1`
+approximating CD-HIT's `-s 0.5`:
+
+- At `--min-seq-id 0.9` (the cascade's first round, same input):
+  cluster sets **exactly identical** to CD-HIT's (31 clusters,
+  same membership).
+- At `--min-seq-id 0.6` on the full input, MMseqs2 groups all
+  six shared families across all four genomes in a single step —
+  exactly the core families GLIMPS ultimately reports. (The
+  cascade's own 0.6 `.clstr` is not comparable directly: later
+  cascade rounds cluster only the previous round's
+  representatives.)
+- Why not adopted here: GLIMPS's clustering is a four-threshold
+  representative-chaining cascade whose intermediate files,
+  `.clstr` parsing (`Parse_CDHit`) and per-threshold bookkeeping
+  are CD-HIT-shaped; MMseqs2 has no drop-in equivalent for the
+  cascade semantics. BJ's roadmap assigns the MMseqs2 engine
+  redesign (clustering/search replacement, gated on baseline
+  diffs) to Phase 4. The exact agreement at 0.9 and the one-step
+  family recovery are encouraging signals for that work.
+
 ## Scope change (BJ, 2026-12-14) — Item 6 deferred, roadmap adopted
 
 BJ's revised roadmap (recorded in `ROADMAP.md`) **removes the

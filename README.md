@@ -59,7 +59,7 @@ Early versions of the pipeline were already used to produce phylogenomic trees i
 | 2b. Target mode | Your target proteins are searched against all input proteins iteratively | HMMER (`jackhmmer`) |
 | 2c. Marker mode | Predefined PhyEco marker HMM profiles are searched against all input proteins | HMMER (`hmmsearch`) |
 | 3. Filtering | Families are filtered by distribution across genomes, and optionally to single-copy homologs only; paralogous copies beyond the first per genome are removed | GLIMPS |
-| 4. Alignment | Each retained family is aligned | Clustal Omega |
+| 4. Alignment | Each retained family is aligned | MAFFT |
 | 5. Alignment filtering | Alignments are trimmed, or weighted, optionally keeping only polymorphic (variable) amino acid positions | trimAl |
 | 6. Concatenation | Trimmed/weighted alignments are concatenated; genomes missing from a family are padded with gaps (`-`) | GLIMPS |
 | 7. Phylogeny | An initial maximum-likelihood tree is built, then optionally optimised | FastTree, then RAxML |
@@ -73,7 +73,7 @@ Skipping stages: `--Fast_Cluster` skips stage 2a's HMM refinement, `--Fast_Phylo
 - **Python:** 3.10 or newer. The GUI additionally requires Tkinter:
     - Linux: `sudo apt-get install python3-tk`
     - macOS and Windows: Tkinter is included with the standard Python 3 installer from python.org (check your distribution's packaging on Linux)
-- **External tools:** CD-HIT, HMMER, Clustal Omega, FastTree, RAxML and trimAl must be installed separately — they are **not bundled** with this branch (the 2016 bundled binaries were removed in Phase 3; older releases and the `master` branch still carry them). The supported way to install them is the Conda/Bioconda environment in `environment.yml` (see Installation). The `--cdhit`, `--jackhmmer`, `--hmmbuild`, `--hmmsearch`, `--clustalo`, `--trimal`, `--fasttree` and `--raxml` options point GLIMPS at specific builds: a path that exists and is executable is honoured (see [Command line reference](#command-line-reference)); if a tool cannot be found, the run stops with an `Unable to execute <tool> dependency` error. The same applies to paths entered in the GUI's Settings.
+- **External tools:** CD-HIT, HMMER, MAFFT, FastTree, RAxML and trimAl must be installed separately — they are **not bundled** with this branch (the 2016 bundled binaries were removed in Phase 3; older releases and the `master` branch still carry them). The supported way to install them is the Conda/Bioconda environment in `environment.yml` (see Installation). The `--cdhit`, `--jackhmmer`, `--hmmbuild`, `--hmmsearch`, `--mafft`, `--trimal`, `--fasttree` and `--raxml` (`--clustalo` is accepted as a deprecated alias for `--mafft`) options point GLIMPS at specific builds: a path that exists and is executable is honoured (see [Command line reference](#command-line-reference)); if a tool cannot be found, the run stops with an `Unable to execute <tool> dependency` error. The same applies to paths entered in the GUI's Settings.
 - **Optional:** [DendroPy](https://www.dendropy.org/). If it is installed, GLIMPS uses it to ladderize the final tree; if it is not, the tree is copied to the output unchanged.
 - **Hardware:** GLIMPS is multithreaded. By default it uses every CPU core it can detect. Runtime and memory use grow rapidly with the number and size of input genomes — see [Performance notes](#performance-notes).
 
@@ -85,7 +85,7 @@ Skipping stages: `--Fast_Cluster` skips stage 2a's HMM refinement, `--Fast_Phylo
    git clone https://github.com/Mobolaji-Adeolu/GLIMPS.git
 ```
 
-2. Install the external tools (CD-HIT, HMMER, Clustal Omega, FastTree, RAxML, trimAl) and a Python ≥3.10 with DendroPy using the included Bioconda environment:
+2. Install the external tools (CD-HIT, HMMER, MAFFT, FastTree, RAxML, trimAl) and a Python ≥3.10 with DendroPy using the included Bioconda environment:
 
 ```bash
    micromamba env create -f environment.yml
@@ -167,7 +167,7 @@ Run `python3 GLIMPS_Pipeline.py -h` for the authoritative list. Summary:
 | `--jackhmmer` | `jackhmmer` | Path to the jackhmmer executable |
 | `--hmmbuild` | `hmmbuild` | Path to the hmmbuild executable |
 | `--hmmsearch` | `hmmsearch` | Path to the hmmsearch executable |
-| `--clustalo` | `clustalo` | Path to the Clustal Omega executable |
+| `--mafft` | `mafft` | Path to the MAFFT executable (`--clustalo` accepted as a deprecated alias) |
 | `--trimal` | `trimal` | Path to the trimAl executable |
 | `--fasttree` | `fasttree` | Path to the FastTree executable |
 | `--raxml` | `raxmlHPC-PTHREADS` | Path to the RAxML executable (the Bioconda name; the PTHREADS build is required because GLIMPS passes `-T <threads>`) |
@@ -243,7 +243,7 @@ Output/
     ├── Pipeline Log.txt     Families used, alignment length, and the duration of each stage
     ├── Genome_ID.tsv        Maps each 4-digit genome ID to the original genome name
     ├── CDHIT.txt, HMMBuild.txt, HMMSearch.txt, JACKHMMER.txt,
-    │   ClustalOmega.txt, FastTree.txt, RAxML.txt
+    │   MAFFT.txt, FastTree.txt, RAxML.txt
     │                        Captured output of each external tool — check these first if a stage fails.
     │                        (trimAl produces no log file; its errors are reported to the
     │                        pipeline's own output instead. On a successful run a log contains
@@ -339,7 +339,7 @@ Code layout (Phase 3): the implementation lives in the `glimps` package — `gli
 
 Mobolaji Adeolu, Department of Biochemistry and Biomedical Sciences, McMaster University — Gupta Lab.
 
-GLIMPS builds on CD-HIT, HMMER, Clustal Omega, FastTree, RAxML and trimAl; please also cite the tools you use when you publish results produced with GLIMPS.
+GLIMPS builds on CD-HIT, HMMER, MAFFT, FastTree, RAxML and trimAl; please also cite the tools you use when you publish results produced with GLIMPS.
 
 ## Citation
 

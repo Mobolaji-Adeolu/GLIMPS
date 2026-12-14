@@ -42,7 +42,7 @@ def _make_task(**overrides):
         Protein_Distribution=80, PAMatrix=1, POCP=0, AAI=1, Phylogeny=1,
         Polymorphic=0, Single_Copy=1, Fast_Clust=0, Fast_Phylo=1,
         CDHIT="cd-hit", JACKHMMER="jackhmmer", HMMBUILD="hmmbuild",
-        HMMSEARCH="hmmsearch", ClustalOmega="clustalo", TrimAl="trimal",
+        HMMSEARCH="hmmsearch", MAFFT="mafft", TrimAl="trimal",
         FastTree="fasttree", RAxML="raxmlHPC-PTHREADS",
         stdout_messenger=queue.Queue(), stderr_messenger=queue.Queue())
     args.update(overrides)
@@ -110,7 +110,7 @@ def test_gui_construction_headless(monkeypatch):
     root.withdraw()
     saved_stdout, saved_stderr = sys.stdout, sys.stderr
     fake_deps = ("cd-hit", "jackhmmer", "hmmbuild", "hmmsearch",
-                 "clustalo", "trimal", "fasttree", "raxmlHPC-PTHREADS", 4)
+                 "mafft", "trimal", "fasttree", "raxmlHPC-PTHREADS", 4)
     monkeypatch.setattr(gp, "Prepare_Dependencies",
                         lambda *a, **k: fake_deps)
     try:

@@ -21,9 +21,9 @@ import pytest
 import GLIMPS_Pipeline as gp
 
 TOOL_ATTRS = ["cdhit", "jackhmmer", "hmmbuild", "hmmsearch",
-              "clustalo", "trimal", "fasttree", "raxml"]
+              "mafft", "trimal", "fasttree", "raxml"]
 BARE_NAMES = {"cdhit": "cd-hit", "jackhmmer": "jackhmmer", "hmmbuild": "hmmbuild",
-              "hmmsearch": "hmmsearch", "clustalo": "clustalo", "trimal": "trimal",
+              "hmmsearch": "hmmsearch", "mafft": "mafft", "trimal": "trimal",
               "fasttree": "fasttree", "raxml": "raxml"}
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"),
