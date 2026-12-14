@@ -6,6 +6,11 @@ with no arguments, so valid tools were silently replaced by bundled
 binaries. Phase 2 checks existence + executability instead and never
 executes the candidate. The fake tools below exit 3 and drop a marker
 file if they are ever run, proving probing does not execute them.
+
+Phase 3 item 4: the bundled binaries are gone, so the bundled-fallback
+test was replaced by missing-tool tests: an unresolved tool now
+raises PipelineError with the legacy "Unable to execute X
+dependency" message naming the first missing tool.
 """
 import os
 import sys
@@ -20,13 +25,9 @@ TOOL_ATTRS = ["cdhit", "jackhmmer", "hmmbuild", "hmmsearch",
 BARE_NAMES = {"cdhit": "cd-hit", "jackhmmer": "jackhmmer", "hmmbuild": "hmmbuild",
               "hmmsearch": "hmmsearch", "clustalo": "clustalo", "trimal": "trimal",
               "fasttree": "fasttree", "raxml": "raxml"}
-BUNDLED_LAYOUT = {"cdhit": ("CD-HIT", "cd-hit"), "jackhmmer": ("HMMer", "jackhmmer"),
-                  "hmmbuild": ("HMMer", "hmmbuild"), "hmmsearch": ("HMMer", "hmmsearch"),
-                  "clustalo": ("Clustal Omega", "clustalo"), "trimal": ("TrimAl", "trimal"),
-                  "fasttree": ("FastTree", "fasttree"), "raxml": ("RAxML", "raxml")}
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"),
-                                reason="bundled-layout paths in these tests are the Linux ones")
+                                reason="fake tools in these tests are POSIX shell scripts")
 
 
 def make_tool(path, marker):
@@ -66,15 +67,16 @@ def test_custom_paths_honoured_without_execution(tmp_path, monkeypatch):
     assert not marker.exists()  # no candidate was executed during probing
 
 
-def test_missing_custom_paths_fall_back_to_bundled(tmp_path, monkeypatch):
+def test_missing_tool_raises_pipeline_error(tmp_path, monkeypatch):
+    # Phase 3: no bundled fallback remains. With every tool resolvable
+    # except RAxML, the error names RAxML (the first missing tool in
+    # resolution order).
     marker = tmp_path / "marker.txt"
-    dep_dir = tmp_path / "deps"
-    bundled = {}
-    for attr, (subdir, name) in BUNDLED_LAYOUT.items():
-        bundled[attr] = make_tool(dep_dir / "Linux" / subdir / name, marker)
-    missing = {attr: str(tmp_path / "nope" / attr) for attr in TOOL_ATTRS}
-    result = prepare(monkeypatch, dep_dir, fake_args(**missing))
-    assert list(result[:8]) == [bundled[attr] for attr in TOOL_ATTRS]
+    paths = {attr: make_tool(tmp_path / "tools" / BARE_NAMES[attr], marker)
+             for attr in TOOL_ATTRS if attr != "raxml"}
+    paths["raxml"] = str(tmp_path / "nope" / "raxml")
+    with pytest.raises(gp.PipelineError, match="Unable to execute RAxML dependency"):
+        prepare(monkeypatch, tmp_path / "deps", fake_args(**paths))
     assert not marker.exists()
 
 
@@ -90,8 +92,8 @@ def test_bare_names_resolved_via_path(tmp_path, monkeypatch):
 
 
 def test_unusable_tool_raises_pipeline_error(tmp_path, monkeypatch):
-    # Custom path does not exist and no bundled fallback exists either:
-    # the same legacy "Unable to execute" message, as a PipelineError.
+    # No tool resolvable at all: the first missing tool (CD-Hit)
+    # raises the legacy "Unable to execute" message as a PipelineError.
     missing = {attr: str(tmp_path / "nope" / attr) for attr in TOOL_ATTRS}
     with pytest.raises(gp.PipelineError, match="Unable to execute CD-Hit dependency"):
         prepare(monkeypatch, tmp_path / "deps", fake_args(**missing))

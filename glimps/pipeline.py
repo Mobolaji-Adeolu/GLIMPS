@@ -364,6 +364,14 @@ def Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, dep
     Threads), supplied by the caller — Phase 2 removed the legacy
     internal check_arguments() call, which parsed sys.argv inside this
     library function.
+
+    Phase 3: the bundled Dependencies/ binaries were removed from
+    this branch, so there is no bundled fallback anymore — every tool
+    must resolve (on PATH, or via an explicit path) or the run stops
+    with the legacy "Unable to execute X dependency" message for the
+    first missing tool. Dependency_Dir is retained as a parameter for
+    signature compatibility with existing callers; it is no longer
+    used to locate tools.
     """
     Threads = deps.Threads
     CDHIT = deps.cdhit if _tool_available(deps.cdhit) else ""
@@ -374,80 +382,16 @@ def Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, dep
     TrimAl = deps.trimal if _tool_available(deps.trimal) else ""
     FastTree = deps.fasttree if _tool_available(deps.fasttree) else ""
     RAxML = deps.raxml if _tool_available(deps.raxml) else ""
-    if sys.platform.startswith("linux"):
-        OS_Dir = "Linux"
-        if CDHIT == "":
-            CDHIT = os.path.join(Dependency_Dir, OS_Dir, "CD-HIT", "cd-hit")
-        if JACKHMMER == "":
-            JACKHMMER = os.path.join(Dependency_Dir, OS_Dir, "HMMer", "jackhmmer")
-        if HMMBUILD == "":
-            HMMBUILD = os.path.join(Dependency_Dir, OS_Dir, "HMMer", "hmmbuild")
-        if HMMSEARCH == "":
-            HMMSEARCH = os.path.join(Dependency_Dir, OS_Dir, "HMMer", "hmmsearch")
-        if ClustalOmega == "":
-            ClustalOmega = os.path.join(Dependency_Dir, OS_Dir, "Clustal Omega", "clustalo")
-        if TrimAl == "":
-            TrimAl = os.path.join(Dependency_Dir, OS_Dir, "TrimAl", "trimal")
-        if FastTree == "":
-            FastTree = os.path.join(Dependency_Dir, OS_Dir, "FastTree", "fasttree")
-        if RAxML == "":
-            RAxML = os.path.join(Dependency_Dir, OS_Dir, "RAxML", "raxml")
-        if Threads == 0:
-            if isinstance(multiprocessing.cpu_count(), int):
-                Threads = multiprocessing.cpu_count()
-            else:
-                Threads = 1
-    elif sys.platform.startswith("darwin"):
-        OS_Dir = "OSX"
-        if CDHIT == "":
-            CDHIT = os.path.join(Dependency_Dir, OS_Dir, "CD-HIT", "cd-hit")
-        if JACKHMMER == "":
-            JACKHMMER = os.path.join(Dependency_Dir, OS_Dir, "HMMer", "jackhmmer")
-        if HMMBUILD == "":
-            HMMBUILD = os.path.join(Dependency_Dir, OS_Dir, "HMMer", "hmmbuild")
-        if HMMSEARCH == "":
-            HMMSEARCH = os.path.join(Dependency_Dir, OS_Dir, "HMMer", "hmmsearch")
-        if ClustalOmega == "":
-            ClustalOmega = os.path.join(Dependency_Dir, OS_Dir, "Clustal Omega", "clustalo")
-        if TrimAl == "":
-            TrimAl = os.path.join(Dependency_Dir, OS_Dir, "TrimAl", "trimal")
-        if FastTree == "":
-            FastTree = os.path.join(Dependency_Dir, OS_Dir, "FastTree", "fasttree")
-        if RAxML == "":
-            RAxML = os.path.join(Dependency_Dir, OS_Dir, "RAxML", "raxml")
-        if Threads == 0:
-            if isinstance(multiprocessing.cpu_count(), int):
-                Threads = multiprocessing.cpu_count()
-            else:
-                Threads = 1
-    elif sys.platform.startswith("win32"):
-        OS_Dir = "Windows"
-        if CDHIT == "":
-            CDHIT = os.path.join(Dependency_Dir, OS_Dir, "CD-HIT", "cd-hit.exe")
-        if JACKHMMER == "":
-            JACKHMMER = os.path.join(Dependency_Dir, OS_Dir, "HMMer", "jackhmmer.exe")
-        if HMMBUILD == "":
-            HMMBUILD = os.path.join(Dependency_Dir, OS_Dir, "HMMer", "hmmbuild.exe")
-        if HMMSEARCH == "":
-            HMMSEARCH = os.path.join(Dependency_Dir, OS_Dir, "HMMer", "hmmsearch.exe")
-        if ClustalOmega == "":
-            ClustalOmega = os.path.join(Dependency_Dir, OS_Dir, "Clustal Omega", "clustalo.exe")
-        if TrimAl == "":
-            TrimAl = os.path.join(Dependency_Dir, OS_Dir, "TrimAl", "trimal.exe")
-        if FastTree == "":
-            FastTree = os.path.join(Dependency_Dir, OS_Dir, "FastTree", "fasttree.exe")
-        if RAxML == "":
-            RAxML = os.path.join(Dependency_Dir, OS_Dir, "RAxML", "raxml.exe")
-        if Threads == 0:
-            if isinstance(multiprocessing.cpu_count(), int):
-                Threads = multiprocessing.cpu_count()
-            else:
-                Threads = 1
-    if CDHIT == "" or JACKHMMER == "" or HMMBUILD == "" or HMMSEARCH == "" or ClustalOmega == "" or TrimAl == "" or FastTree == "" or RAxML == "":
-        raise PipelineError("\nOperating system unrecognized.\n")
-    # Phase 2: the resolved paths (user-supplied or bundled fallbacks)
-    # are verified by existence + executable check, not by executing
-    # them as legacy GLIMPS did. Same error messages as legacy.
+    if Threads == 0:
+        if isinstance(multiprocessing.cpu_count(), int):
+            Threads = multiprocessing.cpu_count()
+        else:
+            Threads = 1
+    # Phase 2: the resolved paths are verified by existence +
+    # executable check, not by executing them as legacy GLIMPS did.
+    # Phase 3: with the bundled copies gone, an unresolved tool is
+    # fatal here — the first missing tool raises with the same legacy
+    # "Unable to execute X dependency" message.
     for Tool_Path, Tool_Name in ((CDHIT, "CD-Hit"), (JACKHMMER, "JackHMMer"), (HMMBUILD, "HMMBuild"),
                                  (HMMSEARCH, "HMMSearch"), (ClustalOmega, "Clustal Omega"), (TrimAl, "TrimAl"),
                                  (FastTree, "FastTree"), (RAxML, "RAxML")):

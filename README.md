@@ -69,11 +69,11 @@ Skipping stages: `--Fast_Cluster` skips stage 2a's HMM refinement, `--Fast_Phylo
 
 ## System requirements
 
-- **Operating system:** Linux, macOS (listed as "OSX" in the `Dependencies` folder), or Windows
+- **Operating system:** Linux, macOS, or Windows
 - **Python:** 3.10 or newer. The GUI additionally requires Tkinter:
     - Linux: `sudo apt-get install python3-tk`
     - macOS and Windows: Tkinter is included with the standard Python 3 installer from python.org (check your distribution's packaging on Linux)
-- **External tools:** CD-HIT, HMMER, Clustal Omega, FastTree, RAxML and trimAl are **bundled** in the `Dependencies` folder for all three operating systems. The `--cdhit`, `--jackhmmer`, `--hmmbuild`, `--hmmsearch`, `--clustalo`, `--trimal`, `--fasttree` and `--raxml` options point GLIMPS at your own builds: a path that exists and is executable is honoured (see [Command line reference](#command-line-reference)); if it does not, GLIMPS falls back to the bundled copy for your operating system. The same applies to paths entered in the GUI's Settings.
+- **External tools:** CD-HIT, HMMER, Clustal Omega, FastTree, RAxML and trimAl must be installed separately — they are **not bundled** with this branch (the 2016 bundled binaries were removed in Phase 3; older releases and the `master` branch still carry them). The supported way to install them is the Conda/Bioconda environment in `environment.yml` (see Installation). The `--cdhit`, `--jackhmmer`, `--hmmbuild`, `--hmmsearch`, `--clustalo`, `--trimal`, `--fasttree` and `--raxml` options point GLIMPS at specific builds: a path that exists and is executable is honoured (see [Command line reference](#command-line-reference)); if a tool cannot be found, the run stops with an `Unable to execute <tool> dependency` error. The same applies to paths entered in the GUI's Settings.
 - **Optional:** [DendroPy](https://www.dendropy.org/). If it is installed, GLIMPS uses it to ladderize the final tree; if it is not, the tree is copied to the output unchanged.
 - **Hardware:** GLIMPS is multithreaded. By default it uses every CPU core it can detect. Runtime and memory use grow rapidly with the number and size of input genomes — see [Performance notes](#performance-notes).
 
@@ -85,13 +85,14 @@ Skipping stages: `--Fast_Cluster` skips stage 2a's HMM refinement, `--Fast_Phylo
    git clone https://github.com/Mobolaji-Adeolu/GLIMPS.git
 ```
 
-2. On Linux and macOS, make the bundled dependencies executable:
+2. Install the external tools (CD-HIT, HMMER, Clustal Omega, FastTree, RAxML, trimAl) and a Python ≥3.10 with DendroPy using the included Bioconda environment:
 
 ```bash
-   chmod -R +x Dependencies
+   micromamba env create -f environment.yml
+   micromamba activate glimps
 ```
 
-   (On Windows the bundled executables should already be executable.)
+   (`conda`/`mamba` work in place of `micromamba`.) Installing the same tools system-wide instead also works, as long as they are on your `PATH` or you pass their locations with the `--cdhit`/`--hmmsearch`/... options.
 
 3. Check that the pipeline starts:
 
@@ -101,7 +102,7 @@ Skipping stages: `--Fast_Cluster` skips stage 2a's HMM refinement, `--Fast_Phylo
 
    This should print the full list of command line options.
 
-This branch includes a `pyproject.toml` (the pipeline can be installed with `pip install .`, which provides a `glimps` command) and an `environment.yml` for installing the external tools with Conda/Bioconda. GLIMPS can also still be run directly from the source folder, and in that case it locates its bundled dependencies and PhyEco marker files relative to that folder. Do not move `GLIMPS_Pipeline.py` away from the `Dependencies` and `PhyEco Marker Protein Families` folders.
+This branch includes a `pyproject.toml` (the pipeline can be installed with `pip install .`, which provides a `glimps` command) and an `environment.yml` for installing the external tools with Conda/Bioconda. GLIMPS can also still be run directly from the source folder; in that case it locates its PhyEco marker files relative to that folder, so keep the source layout intact (the `glimps` package and the `PhyEco Marker Protein Families` folder side by side).
 
 ## Input files
 
@@ -169,12 +170,12 @@ Run `python3 GLIMPS_Pipeline.py -h` for the authoritative list. Summary:
 | `--clustalo` | `clustalo` | Path to the Clustal Omega executable |
 | `--trimal` | `trimal` | Path to the trimAl executable |
 | `--fasttree` | `fasttree` | Path to the FastTree executable |
-| `--raxml` | `raxmlHPC-PTHREADS` | Path to the RAxML executable (the Bioconda name; if it is not found, GLIMPS falls back to the bundled `raxml`) |
+| `--raxml` | `raxmlHPC-PTHREADS` | Path to the RAxML executable (the Bioconda name; the PTHREADS build is required because GLIMPS passes `-T <threads>`) |
 | `--seed` | random | Integer seed for the RAxML tree searches. The seed(s) used are always recorded in `Logs/Pipeline Log.txt`; supply `--seed` to make the RAxML step reproducible |
 
 Notes:
 
-- **Custom tool paths:** a tool path (from the command line or the GUI's Settings screen) is accepted if it exists and is executable — GLIMPS checks this *without running the tool* (bare names are looked up on your `PATH`). If the path is missing or not executable, GLIMPS falls back to the bundled copy for your operating system; if that is also unusable, the run stops with an `Unable to execute <tool> dependency` error. (Historical note: earlier versions probed tools by executing them with no arguments and treated a non-zero exit as "not found", which silently discarded most valid system tools, since they exit non-zero with no arguments. That behaviour was removed in the Python 3 port's Phase 2 clean-up.)
+- **Custom tool paths:** a tool path (from the command line or the GUI's Settings screen) is accepted if it exists and is executable — GLIMPS checks this *without running the tool* (bare names are looked up on your `PATH`). If the path is missing or not executable, the run stops with an `Unable to execute <tool> dependency` error — there is no bundled fallback on this branch. (Historical notes: earlier versions probed tools by executing them with no arguments and treated a non-zero exit as "not found", which silently discarded most valid system tools, since they exit non-zero with no arguments; that behaviour was removed in Phase 2. Releases up to v0.8 also bundled per-OS binaries and fell back to them; the bundled copies were removed in Phase 3.)
 - **How&#32;`-d`&#32;is actually applied:** in automatic core mode, families have already been de-duplicated to at most one protein per genome before the threshold is applied, so `-d` behaves as documented. In target and marker modes, the code compares the *number of proteins* in a family against `number of genomes × d` — a family with several copies in only a few genomes can therefore pass the threshold. Treat `-d` in those modes as a protein-count threshold, not a genome-distribution guarantee.
 - Neither `-p` nor `-m` given means automatic core genome identification.
 - The RAxML optimisation uses the `PROTCATLG` model, seeded from the FastTree tree, followed by an SH-like support calculation. By default the two RAxML searches use independent random seeds chosen at run time; the seeds and the full RAxML command lines are recorded in `Logs/Pipeline Log.txt` (and `Logs/RAxML.txt`). Pass `--seed N` to use a fixed seed for both searches and make the RAxML step reproducible.
@@ -286,7 +287,7 @@ python3 GLIMPS_Pipeline.py -i genomes -o results \
 python3 GLIMPS_Pipeline.py -i genomes -o results -t 8
 ```
 
-To use system-installed tools instead of the bundled copies, enter their paths in the GUI's Settings screen, where they are passed to the pipeline directly. The equivalent command line options exist, but on the command line they are subject to the probing caveat in the notes under [Command line reference](#command-line-reference) and may be silently replaced by the bundled copies — check `Logs/` to confirm which binaries actually ran.
+The external tools must be installed before running (the `environment.yml` Bioconda environment is the supported route). To point GLIMPS at specific builds, enter their paths in the GUI's Settings screen or use the equivalent command line options — both are checked the same way (existence + executable, without running the tool; see [Command line reference](#command-line-reference)).
 
 ## Troubleshooting
 
@@ -294,8 +295,7 @@ To use system-installed tools instead of the bundled copies, enter their paths i
 | --- | --- |
 | `Required python module, Tkinter, is unavailable` when starting the GUI | Install Tkinter (Linux: `sudo apt-get install python3-tk`). The command line pipeline does not need it. |
 | Nothing happens / syntax errors immediately under `python3` | Check `python3 --version`. This branch needs Python **3.10 or newer**. |
-| `Unable to execute <tool> dependency. Check binaries and permissions.` | The bundled binary for your OS is missing or not executable. Re-extract the release and run `chmod -R +x Dependencies` (Linux/macOS). To substitute a working install, enter its path in the GUI's Settings — a `--<tool>` path given on the command line is subject to the probing caveat under [Command line reference](#command-line-reference). |
-| `Operating system unrecognized.` | GLIMPS could not identify a supported platform (Linux / macOS / Windows) or a usable set of dependencies for it. |
+| `Unable to execute <tool> dependency. Check binaries and permissions.` | That tool was not found on your `PATH` (or the path given for it does not exist or is not executable). Install the tools with the `environment.yml` Bioconda environment and activate it, or pass the tool's location with the matching `--<tool>` option / GUI Settings field. |
 | `<file> is of an unsupported file type and will not be included` | Rename the file to end in `.fasta`, `.fsa`, `.faa` or `.fas`. |
 | `No identified proteins meet protein distribution threshold` | No family is present in enough genomes at the current `-d`. Lower `-d`, check that the input files really are protein sequences from related genomes, and (in target/marker mode) that the targets match the genomes. |
 | `Less than 2 copies of <family> were identified… will not be included` | In target/marker mode, that family was found in fewer than 2 genomes and cannot be aligned; it is dropped and the run continues. |

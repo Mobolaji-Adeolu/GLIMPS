@@ -1,9 +1,9 @@
 # GLIMPS runtime environment (Bioconda).
 #
-# The binaries bundled under Dependencies/ are the legacy 2016 builds and
-# are kept in this branch for reference only. Prefer the tools below,
-# which the pipeline finds on PATH (or via its --cdhit/--hmmsearch/...
-# command-line options).
+# This environment is the supported way to install the external tools:
+# since Phase 3 the branch no longer bundles the legacy 2016 binaries,
+# so the tools below (found on PATH, or via the pipeline's
+# --cdhit/--hmmsearch/... command-line options) are required to run.
 name: glimps
 channels:
   - bioconda

@@ -134,6 +134,52 @@ messages on the terminal and all five outputs produced (4.4 s),
 proving the writer-routing flag and the `sys.argv[0]`-relative
 directory logic through the shim.
 
+## Item 4 — Bundled Dependencies/ binaries removed
+
+**Change:** the 42 bundled 2016 binaries under `Dependencies/`
+(Linux/OSX/Windows builds of CD-HIT, HMMer, Clustal Omega, trimAl,
+FastTree, RAxML and their Windows DLLs, ~33 MB) are deleted from the
+`python3-port` branch tree. The `environment.yml` Bioconda
+environment is now the only supported tool source.
+
+**Deliberate behaviour change:** `Prepare_Dependencies` no longer
+falls back to a bundled copy when a tool cannot be resolved. The
+per-platform fallback blocks are gone; thread-count defaulting
+(cpu count when `-t 0`) is now platform-independent; and the first
+unresolvable tool raises the existing `PipelineError` with the
+legacy message (`Unable to execute <tool> dependency. Check
+binaries and permissions.`), so the CLI exits 1 and the GUI shows
+the message in its output window, exactly as a failed resolution
+behaved before when the bundled copy was also unusable. The old
+`Operating system unrecognized.` error path is gone with the
+platform blocks. `Prepare_Dependencies` keeps its `Dependency_Dir`
+parameter (now unused for resolution) so existing callers — the CLI
+and the GUI — are untouched. The `--raxml` wording in the README no
+longer mentions a bundled fallback. Verified live: with no tools on
+PATH the CLI prints the CD-Hit message and exits 1; with the
+Bioconda env active the full suite and a real e2e run pass with no
+`Dependencies/` directory present at all.
+
+**Tests:** `tests/test_dependencies.py` — the bundled-fallback test
+was replaced by a missing-tool test (all tools resolvable except
+RAxML → the error names RAxML); the all-missing test still pins the
+CD-Hit message; custom-path and PATH-resolution tests unchanged.
+Suite after this item: **75 passed, 2 skipped** (venv); **76
+passed, 1 skipped** with tools on PATH.
+
+**Docs:** README system requirements, installation (the
+`chmod -R +x Dependencies` step replaced by the `environment.yml`
+setup), command-line notes, GUI notes and troubleshooting were
+rewritten to remove bundled-binary claims; the historical notes
+(Phase 2 probing fix, v0.8 bundled fallback) are kept and labelled
+as history. `environment.yml`'s header comment updated to match.
+
+**Repository size caveat:** the binaries remain in git history
+(they were committed in 2016 and in every snapshot since), so the
+repository's clone size does **not** shrink. Removing them from
+history would require a history rewrite (e.g. git filter-repo),
+which is explicitly out of scope.
+
 ## Scope change (BJ, 2026-12-14) — Item 6 deferred, roadmap adopted
 
 BJ's revised roadmap (recorded in `ROADMAP.md`) **removes the
