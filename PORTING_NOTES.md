@@ -17,6 +17,8 @@ Unit tests are run **after every modification batch**, not just at the end
 | 4 | This file added | **53 passed, 0 failed**; `py_compile` OK |
 | 5 | `GLIMPS_UI.py` line endings restored to the original CRLF (an edit had converted the whole file to LF, inflating its diff to 561 lines; after restoration the UI diff is 7 lines) | **53 passed, 0 failed**; `py_compile` OK |
 | 6 | This table updated with Runs 4–5 (documentation only) | final pre-commit run — result stated in the commit report |
+| 7 | Phase 1 validation baseline (branch @ 3fcf035, clean tree, before the end-to-end runs below) | **53 passed, 0 failed**; `py_compile` OK |
+| 8 | Phase 1 validation section added (documentation only) | result stated in the validation commit report |
 
 Run the suite yourself with: `.venv/bin/python -m pytest tests/ -q`
 (or any pytest in a Python ≥3.10 environment). No test runs a real
@@ -174,7 +176,87 @@ port; several also block testing, as noted:
 8. Float `choices=[x * 0.01 ...]` for `--Protein_Distribution`,
    misnamed `check_negative` (zero is allowed — now test-encoded),
    and the ambiguous-character quirk described above.
-9. Not verified end-to-end: no full pipeline run was attempted (no
-   external tools were executed). First end-to-end run should use the
-   `environment.yml` tools on a small known dataset and diff outputs
-   against a Python 2 v0.8 baseline if one can still be produced.
+9. ~~Not verified end-to-end~~ — **resolved 2026-12-14** for core-genome
+   mode: see "Phase 1 validation" below. Still unverified: a diff against
+   a Python 2 v0.8 baseline (none was produced), and end-to-end runs of
+   the marker (`-m`), target-protein (`-p`) and `Weight` filtering modes.
+
+## Phase 1 validation (2026-12-14)
+
+Performed after the port was complete, under BJ's explicit go-ahead.
+Phase 2 changes were held throughout; no pipeline code was modified.
+(The "no push" note above dates from the port itself; the branch has
+since been pushed to GitHub as `Mobolaji-Adeolu/GLIMPS` `python3-port`.)
+
+**Baseline.** Branch `python3-port` @ 3fcf035, clean working tree.
+`pytest tests/ -q`: **53 passed**; `py_compile` OK on both files
+(Python 3.12.3, `.venv`).
+
+**Environment.** micromamba 2.10.0 (installed under
+`~/workspace/tools/micromamba`); the `glimps` environment was created
+from `environment.yml` **unmodified**: Python 3.15.3, cd-hit 4.8.1,
+HMMER 3.4, clustalo 1.2.4, trimal 1.5.1, FastTree 2.2.0, RAxML 8.2.13,
+DendroPy 5.1.3. The bundled `Dependencies/` binaries were **never
+executed**.
+
+**Tool-probe finding (validation-relevant).** `Prepare_Dependencies`
+probes each tool by executing it with no arguments and treats a
+non-zero exit as "not found", silently falling back to the bundled
+binary (this behaviour is also documented in the README). Measured
+no-argument exit codes for the Bioconda tools: cd-hit 1, jackhmmer 1,
+hmmbuild 1, hmmsearch 1, clustalo 1, raxmlHPC 255, trimal 0,
+`FastTree -expert` 0. So with PATH alone, 6 of the 8 tools would have
+been silently replaced by the bundled 2016 binaries. The end-to-end
+runs therefore passed thin shim wrappers (kept in `/tmp`, not in this
+repo) via the `--cdhit/--jackhmmer/...` options: a shim exits 0 on a
+no-argument probe call and otherwise `exec`s the Bioconda binary
+(`raxml` → `raxmlHPC-PTHREADS`, required for `-T`). The shims logged
+every invocation; that log is the evidence that all external calls in
+both runs went to the system tools.
+
+**Dataset.** Synthetic, deterministically generated (seed 42; generator
+was a `/tmp` scratch script, parameters recorded here for
+reproducibility): protein FASTA genomes, each with 6 shared families
+(150 aa consensus, per-genome copies mutated at 8% using only the 20
+standard amino acids) plus 2 unique 130 aa proteins per genome.
+
+**Run 1 — 3 genomes, `--PAMatrix --POCP`.** Every stage through
+FastTree completed: iterative CD-HIT clustering, both HMM refinement
+rounds, exactly **6 core families** identified (as designed),
+PA_Matrix.tsv and PoCP_Matrix.tsv written, concatenated alignment
+(3 taxa × 900 sites) and FastTree.nwk produced. The run then **failed
+at the RAxML stage**: RAxML 8 reports `TOO FEW SPECIES` — it requires
+at least 4 taxa. This is a dataset/RAxML constraint, not a port bug,
+and no code was changed for it. Noted legacy behaviour: the failure
+path ends in `sys.exit()` with no argument, so the process exit code
+was **0 despite the failure** (see blocker 2).
+
+**Run 2 — 4 genomes, `--PAMatrix --POCP --AAI`.** **Completed
+end-to-end** ("Pipeline complete in 3.91 seconds"). Verified outputs
+in `GLIMPSe Output/`: `Final_Tree.nwk` (valid 4-taxon Newick, genome
+names restored; the DendroPy branch of `Run_RAxML` was exercised),
+`Concatenated_Alignment.fasta` (4 × 900 sites), `PA_Matrix.tsv`
+(6 families × 4 genomes, all present), `PoCP_Matrix.tsv`,
+`AAI_Matrix.tsv` (symmetric, diagonal 1, off-diagonal ≈ 0.85, as
+expected for 8%-mutated families), and a complete
+`Logs/Pipeline Log.txt`. 59 external tool invocations were logged, all
+via the system tools (cd-hit 6, clustalo 8, FastTree 3, hmmbuild 14,
+hmmsearch 14, jackhmmer 2 probes, RAxML 4, trimal 8). The
+multiprocessing AAI stage (blocker 6) ran successfully in this run.
+
+**GUI.** `py_compile` OK. Headless: `tkinter` (Tk 8.6) and the
+`GLIMPS_UI` module both import cleanly, but creating a Tk root fails
+with `TclError: no display name and no $DISPLAY environment variable`,
+so GUI instantiation remains unvalidated (blocker 7 stands).
+
+**Still unverified.** No Python 2 v0.8 baseline was produced, so no
+Py2-vs-Py3 output diff exists. Marker (`-m`), target-protein (`-p`)
+and `Weight` alignment-filtering modes, and the `--Single_Copy`,
+`--Fast_Cluster`, `--Fast_Phylogeny` and `--No_Tree` flags, were not
+exercised end-to-end. The unit suite still mocks all subprocesses.
+
+**Verdict.** Phase 1 (mechanical Python 3 port) is **validated** for
+core-genome mode: the full pipeline runs end-to-end under Python 3
+with current Bioconda tools and produces correct outputs on the
+synthetic dataset, in addition to the 53 passing characterisation
+tests.
