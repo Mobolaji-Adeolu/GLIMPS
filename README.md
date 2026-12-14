@@ -320,7 +320,9 @@ The Python 3 port carries a pytest suite in `tests/` (unit and characterisation 
 python3 -m pytest tests/ -q
 ```
 
-GitHub Actions runs the suite on Python 3.10, 3.11 and 3.12 for every push and pull request. Porting history and design notes are in `PORTING_NOTES.md` and `PHASE2_NOTES.md`.
+GitHub Actions runs the suite on Python 3.10, 3.11 and 3.12 for every push and pull request. Porting history and design notes are in `PORTING_NOTES.md`, `PHASE2_NOTES.md` and `PHASE3_NOTES.md`; the forward roadmap is in `ROADMAP.md`.
+
+Code layout (Phase 3): the implementation lives in the `glimps` package — `glimps/pipeline.py` (the pipeline) and `glimps/ui.py` (the GUI). The top-level `GLIMPS_Pipeline.py` and `GLIMPS_UI.py` files are thin compatibility shims, so every command shown in this README works exactly as before.
 
 ## Version history
 

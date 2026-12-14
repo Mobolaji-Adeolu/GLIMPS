@@ -20,12 +20,15 @@ dependencies = []
 dendropy = ["dendropy"]
 test = ["pytest"]
 
-# No restructuring in this port: the two top-level modules stay as-is.
+# Phase 3: the implementation lives in the glimps package
+# (glimps.pipeline / glimps.ui); the two top-level modules are
+# compatibility shims that alias their names to the package modules.
 [project.scripts]
-glimps = "GLIMPS_Pipeline:main"
+glimps = "glimps.pipeline:main"
 
 [tool.setuptools]
 py-modules = ["GLIMPS_Pipeline", "GLIMPS_UI"]
+packages = ["glimps"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

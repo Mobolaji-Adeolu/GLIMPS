@@ -209,6 +209,9 @@ port; several also block testing, as noted:
 7. `GLIMPS_UI` is compile-checked only: importing/instantiating it
    requires a display and constructs multiprocessing managers at
    widget-construction time — not unit-tested.
+   **Phase 3:** resolved — injectable queue factory / mainloop guard
+   plus GUI tests (construction under a display, clean skip without
+   one); see PHASE3_NOTES.md item 1.
 8. Float `choices=[x * 0.01 ...]` for `--Protein_Distribution`,
    misnamed `check_negative` (zero is allowed — now test-encoded),
    and the ambiguous-character quirk described above.

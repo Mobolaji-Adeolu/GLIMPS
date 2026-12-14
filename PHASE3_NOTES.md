@@ -86,6 +86,54 @@ item: **75 passed, 2 skipped** (venv); **76 passed, 1 skipped** with
 the Bioconda tools on PATH (the e2e test passes for real under the
 new parser).
 
+## Item 3 — Package/module split
+
+**Change:** the two top-level scripts became a package:
+
+- `glimps/pipeline.py` — the pipeline implementation (the former
+  `GLIMPS_Pipeline.py`, moved wholesale).
+- `glimps/ui.py` — the GUI implementation (the former
+  `GLIMPS_UI.py`, moved wholesale, CRLF endings preserved); its two
+  internal `import GLIMPS_Pipeline` statements now read
+  `import glimps.pipeline as GLIMPS_Pipeline`.
+- `glimps/__init__.py` — deliberately light (docstring + version; no
+  submodule imports, so `import glimps` never pulls in tkinter).
+- `GLIMPS_Pipeline.py` / `GLIMPS_UI.py` are now thin shims that alias
+  their module names to the package modules in `sys.modules`
+  (`sys.modules[__name__] = _pipeline`), so `python
+  GLIMPS_Pipeline.py ...`, `python GLIMPS_UI.py`, `import
+  GLIMPS_Pipeline` and `import GLIMPS_UI` all behave exactly as
+  before — importers get the one real module object, which also
+  keeps the test suite's monkeypatch points (`gp.ParallelAlignment`,
+  `gp.Build_Output_Dirs`, `gp.Prepare_Dependencies`, subprocess
+  wrappers) working unchanged. `pyproject.toml` now packages
+  `glimps` alongside the shim modules, and the `glimps` console
+  script points at `glimps.pipeline:main`.
+
+**One internal adjustment:** `GLIMPS_Writer` decided between
+terminal output and the GUI messenger queues by testing
+`__name__ == '__main__'`, which can never be true inside a package.
+It now tests a module-level `_RUNNING_AS_CLI` flag that `main()`
+sets on entry. Routing on every entry path (CLI script, console
+script, GUI, tests) is identical to the legacy routing; this is an
+internal change only, with no observable behaviour difference.
+
+**Deliberately not split further:** a finer decomposition (per-stage
+modules) was evaluated and deferred. The pipeline's functions are
+patched by name in the test suite and passed to `multiprocessing`
+pools (spawn re-imports them by qualified name); a per-stage split
+would have to re-plumb every cross-reference through a facade to
+keep those semantics, for no behavioural gain. The pipeline/UI
+boundary is the split that is clean today.
+
+**Verification:** unit suite unchanged (75 passed, 2 skipped);
+tools-env suite 76 passed, 1 skipped (real e2e through the package);
+GUI tests 5/5 under xvfb; and a direct `python GLIMPS_Pipeline.py`
+CLI run on the synthetic dataset completed end-to-end with stage
+messages on the terminal and all five outputs produced (4.4 s),
+proving the writer-routing flag and the `sys.argv[0]`-relative
+directory logic through the shim.
+
 ## Scope change (BJ, 2026-12-14) — Item 6 deferred, roadmap adopted
 
 BJ's revised roadmap (recorded in `ROADMAP.md`) **removes the
