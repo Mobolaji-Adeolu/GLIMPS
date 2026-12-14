@@ -169,7 +169,7 @@ Run `python3 GLIMPS_Pipeline.py -h` for the authoritative list. Summary:
 | `--clustalo` | `clustalo` | Path to the Clustal Omega executable |
 | `--trimal` | `trimal` | Path to the trimAl executable |
 | `--fasttree` | `fasttree` | Path to the FastTree executable |
-| `--raxml` | `raxml` | Path to the RAxML executable |
+| `--raxml` | `raxmlHPC-PTHREADS` | Path to the RAxML executable (the Bioconda name; if it is not found, GLIMPS falls back to the bundled `raxml`) |
 | `--seed` | random | Integer seed for the RAxML tree searches. The seed(s) used are always recorded in `Logs/Pipeline Log.txt`; supply `--seed` to make the RAxML step reproducible |
 
 Notes:

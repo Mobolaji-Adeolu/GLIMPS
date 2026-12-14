@@ -248,7 +248,7 @@ def check_arguments():
         "--raxml",
         action="store",
         type=str,
-        default="raxml",
+        default="raxmlHPC-PTHREADS",
         required=False,
         help="Path to the raxml executable",
     )
@@ -336,7 +336,7 @@ def default_dependency_args():
     """
     return argparse.Namespace(cdhit="cd-hit", jackhmmer="jackhmmer", hmmbuild="hmmbuild",
                               hmmsearch="hmmsearch", clustalo="clustalo", trimal="trimal",
-                              fasttree="fasttree", raxml="raxml", Threads=0)
+                              fasttree="fasttree", raxml="raxmlHPC-PTHREADS", Threads=0)
 
 
 def Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, deps):

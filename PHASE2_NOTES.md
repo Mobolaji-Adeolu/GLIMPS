@@ -165,6 +165,22 @@ deliberate changes listed explicitly below. The bundled
 - No legacy status note was re-added to the README (BJ removed it
   deliberately during the port).
 
+## Post-Phase 2 fix (2026-12-14): `--raxml` default
+
+Caught while preparing a real-genome run in the Bioconda env: the
+`--raxml` default was the bare name `raxml`, but the Bioconda raxml
+8.2.13 package installs only `raxmlHPC` / `raxmlHPC-PTHREADS` — there
+is no `raxml` executable in the env. With the Phase 2 probing fix the
+default therefore fell back to the bundled 2016 binary, which is not
+a PTHREADS build (the pipeline passes `-T <threads>`). The default
+(in `check_arguments` and in `default_dependency_args`, which the GUI
+uses) is now `raxmlHPC-PTHREADS`; the bundled `Dependencies/.../RAxML/raxml`
+remains the fallback when that name is absent. Phase 1 validation had
+in fact used `raxmlHPC-PTHREADS` explicitly (via shims), and the e2e
+test passes `--raxml raxmlHPC-PTHREADS` explicitly, so validated
+behaviour is unchanged — this only fixes the default. All other tool
+defaults already match their Bioconda executable names.
+
 ## Phase 3 backlog (not started)
 
 - Split the two top-level scripts into a package/module structure.

@@ -133,7 +133,7 @@ def test_check_arguments_defaults(monkeypatch):
     assert args.clustalo == "clustalo"
     assert args.trimal == "trimal"
     assert args.fasttree == "fasttree"
-    assert args.raxml == "raxml"
+    assert args.raxml == "raxmlHPC-PTHREADS"  # Bioconda name; bundled "raxml" is the fallback
     assert args.seed is None  # Phase 2: --seed defaults to legacy random behaviour
 
 
