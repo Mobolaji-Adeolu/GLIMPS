@@ -689,7 +689,13 @@ def Remove_Changed_Clusters(Directory, Old_Clusters, New_Clusters):
                     Rename_Dict[Old_Clusters.index(ProtFam)] = (os.path.basename(Path) + ".fasta", "Protein_Family_" + str(New_Clusters.index(ProtFam) + 1) + ".fasta")
                 if os.path.exists(Path):
                     Rename_Dict[str(Old_Clusters.index(ProtFam))] = (os.path.basename(Path), "Protein_Family_" + str(New_Clusters.index(ProtFam) + 1))
-    for key in sorted(Rename_Dict.keys()):
+    # Rename_Dict mixes int keys (the .fasta entry) and str keys (the
+    # extensionless HMM-profile entry) for the same family index.
+    # Python 2 sorted those mixed keys (ints first, then strings);
+    # Python 3 raises TypeError. The key function below reproduces the
+    # Python 2 ordering exactly: int keys ascending, then str keys
+    # lexicographically.
+    for key in sorted(Rename_Dict.keys(), key=lambda k: (isinstance(k, str), k)):
         if os.path.exists(os.path.join(Directory, Rename_Dict[key][1])):
             os.remove(os.path.join(Directory, Rename_Dict[key][1]))
         shutil.move(os.path.join(Directory, Rename_Dict[key][0]), os.path.join(Directory, Rename_Dict[key][1]))

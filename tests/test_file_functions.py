@@ -24,6 +24,34 @@ def test_create_prot_files_does_not_overwrite_existing_legacy(tmp_path):
     assert existing.read_text() == "KEEP\n"
 
 
+# --- Remove_Changed_Clusters ---------------------------------------------
+def test_remove_changed_clusters_mixed_key_renames(tmp_path):
+    """Regression test (found by BJ's real-genome run, 2026-12-14):
+    when families change index between clustering rounds, Rename_Dict
+    holds int keys (.fasta entries) and str keys (extensionless HMM
+    profile entries) for the same indices. Python 2 sorted the mixed
+    keys; Python 3 raised TypeError: '<' not supported between
+    instances of 'str' and 'int', killing the run after the HMMSEARCH
+    stage. Scenario: family A is dropped, B/C/D each shift down one
+    index, and every family has both file types present."""
+    fams = {"A": [">a1", ">a2"], "B": [">b1", ">b2"],
+            "C": [">c1", ">c2"], "D": [">d1", ">d2"]}
+    old = [fams["A"], fams["B"], fams["C"], fams["D"]]
+    new = [fams["B"], fams["C"], fams["D"]]
+    for i, tag in enumerate(["A", "B", "C", "D"], 1):
+        (tmp_path / ("Protein_Family_%d.fasta" % i)).write_text(tag + "-fasta")
+        (tmp_path / ("Protein_Family_%d" % i)).write_text(tag + "-profile")
+    gp.Remove_Changed_Clusters(str(tmp_path), old, new)
+    assert (tmp_path / "Protein_Family_1.fasta").read_text() == "B-fasta"
+    assert (tmp_path / "Protein_Family_1").read_text() == "B-profile"
+    assert (tmp_path / "Protein_Family_2.fasta").read_text() == "C-fasta"
+    assert (tmp_path / "Protein_Family_2").read_text() == "C-profile"
+    assert (tmp_path / "Protein_Family_3.fasta").read_text() == "D-fasta"
+    assert (tmp_path / "Protein_Family_3").read_text() == "D-profile"
+    assert not (tmp_path / "Protein_Family_4.fasta").exists()
+    assert not (tmp_path / "Protein_Family_4").exists()
+
+
 # --- Process_Genome_Files ------------------------------------------------
 def test_process_genome_files_ids_wrapping_and_ambiguous_chars(tmp_path, out):
     in_dir = tmp_path / "in"; genome_dir = tmp_path / "genomes"; log_dir = tmp_path / "logs"
