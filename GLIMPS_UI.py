@@ -23,10 +23,18 @@ import multiprocessing
 
 class GUI(ttk.Frame):
     """Controls the main UI, subclasses Themed Tk Frame"""
-    def __init__(self, parent):
+    def __init__(self, parent, queue_factory=None, run_mainloop=True):
+        # Phase 3 (GUI testability): queue_factory and run_mainloop are
+        # injectable so tests can construct the GUI headlessly (plain
+        # queue.Queue objects instead of multiprocessing managers, and
+        # no blocking mainloop). The defaults reproduce the legacy
+        # behaviour exactly: one multiprocessing.Manager().Queue() per
+        # queue, and mainloop() entered at the end of construction.
         ttk.Frame.__init__(self, parent)
         self.parent = parent
-        self.Queue = multiprocessing.Manager().Queue()
+        if queue_factory is None:
+            queue_factory = lambda: multiprocessing.Manager().Queue()
+        self.Queue = queue_factory()
         self.title = 'Error'
         self.text = 'The script returned an error. Check inputs/logs and try again.'
 
@@ -55,9 +63,9 @@ class GUI(ttk.Frame):
         self.stdout.tag_config("normal", foreground="#000000")
         self.stdout.tag_config("error", foreground="#cc0000")
         sys.stdout = ScriptOutput(self.stdout, "normal")
-        self.stdout_messenger = multiprocessing.Manager().Queue()
+        self.stdout_messenger = queue_factory()
         sys.stderr = ScriptOutput(self.stdout, "error")
-        self.stderr_messenger = multiprocessing.Manager().Queue()
+        self.stderr_messenger = queue_factory()
 
         # Variables for settings screen
         self.Protein_Distribution = Tkinter.IntVar()
@@ -116,7 +124,8 @@ class GUI(ttk.Frame):
         ttk.Style().configure('TLabelframe', padding=5)
         self.grid()
         self.createUI()
-        self.parent.mainloop()
+        if run_mainloop:
+            self.parent.mainloop()
 
     def createUI(self):
         """Controls the main UI seen when GLIMPS is run"""
