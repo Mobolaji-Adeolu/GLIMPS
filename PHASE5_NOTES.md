@@ -191,6 +191,79 @@ already `workflow.basedir`-joined. The config file's
 comments now state both invocations and these path
 semantics explicitly.
 
+**Post-verification fix 2 (2026-12-14, from BJ's Phase 5
+test): live progress on the console.** BJ's requirement:
+running the wrapper should show GLIMPS's progress on stdout
+*as it happens*, like running the CLI directly — the rule's
+`> {log} 2>&1` redirect instead captured everything into
+the per-run log and left the console silent until the job
+finished. Two stacked causes: (1) the redirect itself, and
+(2) GLIMPS writes progress via `sys.stdout.write()` without
+flushing (`GLIMPS_Writer`), so through *any* pipe Python
+block-buffers the lines and they surface only in bulk at
+buffer fill or process exit. Any fix therefore has to
+duplicate the stream AND defeat the buffering.
+
+Investigation (empirical; a fake `glimps_cmd` — a Python
+script emitting an unflushed stage line every 2 s for ~12 s,
+run under a pty with timestamped console capture, Snakemake
+9.27.2; the winner re-checked on 9.24.0, BJ's version):
+
+- *Drop the `log:` directive and the redirect:* streams
+  (the child inherits the terminal), but no log file is
+  written at all — fails the per-run log requirement.
+- *`cmd > >(tee {log}) 2>&1` (process substitution) or
+  `cmd 2>&1 | tee {log}` (pipeline), without unbuffering:*
+  0 of 6 stage lines had arrived at the mid-run snapshot;
+  all 6 arrived at process exit. The tee plumbing is fine —
+  the child's block buffering is the blocker.
+- *Duplicate to `/dev/tty` (`... | tee {log} >/dev/tty`):*
+  same buffering failure (0 mid-run lines), and a hard
+  failure where no controlling terminal exists: the
+  redirection fails with "/dev/tty: No such device or
+  address", tee never runs, the log is empty and the job
+  errors. Rejected on both counts.
+- *Winner:* `set -o pipefail; PYTHONUNBUFFERED=1 <cmd> 2>&1
+  | tee {log}`. Stage lines arrived at the emission cadence
+  (t ≈ 0.9, 2.9, 4.9, … s), the log file was complete, and
+  no tty is needed — run with stdout as a plain pipe the
+  stream flows identically, so CI and the test suite are
+  unaffected. The pipeline form (over process substitution)
+  was chosen because bash waits for pipeline members: a
+  `>()` tee is not waited for and could in principle lag
+  the log's tail. `PYTHONUNBUFFERED` is ignored by a
+  non-Python `glimps_cmd`, so the prefix is safe for any
+  configured command. Failure propagation verified both
+  ways: a mid-run exit 3 fails the job (partial progress
+  present in console and log alike), and a "late" failure —
+  outputs written, then exit 3 — still fails the job rather
+  than being masked by tee's exit status (Snakemake 9's
+  strict shell mode sets pipefail itself; the explicit
+  `set -o pipefail` keeps the guarantee if shell settings
+  are ever changed).
+
+Real-run verification (synthetic 4-genome set, modern
+engine, through the updated wrapper, this VM): stage lines
+arrived spread across the whole 29.2 s run — preparation at
+3.2 s, MMseqs clustering complete at 20.1 s, merge rounds at
+24.1 s, "identified 6 protein(s)" at 28.2 s, tree complete
+at 32.4 s — not in a single dump at exit. The per-run log
+afterwards contained every streamed line, in order; tree +
+PA/PoCP/AAI + manifest produced; an immediate re-run
+reported "Nothing to be done"; and deleting one output and
+re-running with `--rerun-incomplete` re-executed the run
+(streaming again) and restored it — skip/resume semantics
+unchanged. A repo test
+(`test_snakefile_real_run_streams_to_console_and_log`) now
+executes a real fake-command run and asserts the output
+reaches both the console stream and the log file, plus
+skip-on-rerun. Trade-offs, stated plainly: console and log
+carry the same merged stdout+stderr stream; if several
+runs execute in parallel their *console* output interleaves
+(the per-run logs stay separate and complete); and the
+liveness relies on the child honouring `PYTHONUNBUFFERED`
+— true for GLIMPS itself and any Python `glimps_cmd`.
+
 ## Item 6 — Wrap-up
 
 - Suites after all Phase 5 changes: plain venv **100 passed,

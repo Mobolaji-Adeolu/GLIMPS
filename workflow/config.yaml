@@ -18,6 +18,12 @@
 # invoke Snakemake from — so `results/` lands under the
 # repository root in the first form and under workflow/ in the
 # second.
+#
+# While a run executes, its progress streams live to the
+# console (as with the CLI directly) and is simultaneously
+# written to results/logs/<run>.log. If several runs execute
+# in parallel their console output interleaves; the per-run
+# log files always stay separate and complete.
 
 results_dir: results
 
