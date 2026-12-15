@@ -695,6 +695,28 @@ modern family sets are concordant-but-not-identical to legacy —
 anyone reproducing pre-Phase-4 results should pin
 `--engine legacy`, which remains fully supported and tested.
 
+**Decision (BJ, 2026-12-14): ENACTED.** BJ adopted the
+recommendation and the default engine was switched to
+`modern` the same day. Both of the recommendation's checks
+were complete by then: (1) the desktop modern-engine run —
+**684.14 s vs 947 s legacy (1.38×)**, 2,700 core families;
+and (2) GPU validation **closed** — both validation runs
+exit 0, PA/PoCP byte-identical, AAI identical within 1 ULP
+(max abs diff 1.1e-16; see Item 2's final round). The
+concordance evidence behind the switch: core-family count
+within +1.9% of legacy (2,697 vs 2,647 on the VM runs),
+PoCP/AAI within 0.022/0.017, OrthoFinder co-clustering
+97.1% (legacy) / 94.0% (modern), trees concordant except
+intra-*Escherichia/Shigella*-complex resolution. The switch
+changed only the default value (argparse, `PipelineConfig`,
+and the GUI's `default_dependency_args`); `--engine legacy`
+remains fully available and tested — the legacy e2e and the
+legacy config test now pass `--engine legacy` / `Engine=
+"legacy"` explicitly, since they previously relied on the
+default. Suites after the switch: venv **100 passed,
+3 skipped**; Bioconda env **102 passed, 1 skipped** (both
+e2e tests run for real).
+
 **Final suite counts (end of Phase 4):** plain venv **94 passed,
 3 skipped** (legacy e2e, modern e2e, GUI construction skip
 without tools/display); Bioconda env **96 passed, 1 skipped**

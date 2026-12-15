@@ -30,12 +30,22 @@ import GLIMPS_Pipeline as gp
 
 # --- CLI / config plumbing ---------------------------------------------------
 def test_check_arguments_engine_defaults(monkeypatch):
+    # No --engine on the command line resolves to the modern engine
+    # (default switched 2026-12-14, BJ's decision — PHASE4_NOTES
+    # Item 6).
     monkeypatch.setattr(sys, "argv", ["prog", "-i", "in_dir", "-o", "out_dir"])
     args = gp.check_arguments()
-    assert args.engine == "legacy"
+    assert args.engine == "modern"
     assert args.mmseqs == "mmseqs"
     assert args.iqtree == "iqtree2"
     assert args.gpu is False
+
+
+def test_check_arguments_engine_legacy_explicit(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["prog", "-i", "in_dir", "-o", "out_dir",
+                                      "--engine", "legacy"])
+    args = gp.check_arguments()
+    assert args.engine == "legacy"
 
 
 def test_check_arguments_engine_modern(monkeypatch):
@@ -51,13 +61,13 @@ def test_check_arguments_engine_modern(monkeypatch):
 
 def test_config_phase4_defaults():
     cfg = gp.PipelineConfig()
-    assert cfg.Engine == "legacy"
+    assert cfg.Engine == "modern"
     assert cfg.MMseqs == "" and cfg.IQTree == "" and cfg.GPU is False
 
 
 def test_default_dependency_args_engine():
     deps = gp.default_dependency_args()
-    assert deps.engine == "legacy" and deps.gpu is False
+    assert deps.engine == "modern" and deps.gpu is False
     assert deps.mmseqs == "mmseqs" and deps.iqtree == "iqtree2"
 
 

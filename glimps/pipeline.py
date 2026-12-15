@@ -284,14 +284,16 @@ def check_arguments():
         "--engine",
         action="store",
         type=str,
-        default="legacy",
+        default="modern",
         required=False,
         choices=["legacy", "modern"],
         metavar="Engine",
-        help="Core-genome engine (Phase 4): 'legacy' is the validated CD-HIT cascade + "
-             "HMM refinement + RAxML pipeline (default); 'modern' uses MMseqs2 cascaded "
-             "clustering and iterative-search merging for core-genome identification and "
-             "IQ-TREE 2 for tree inference. Marker and target-protein modes are unaffected",
+        help="Core-genome engine (Phase 4): 'modern' (default since 2026-12-14, BJ's "
+             "decision) uses MMseqs2 cascaded clustering and iterative-search merging "
+             "for core-genome identification and IQ-TREE 2 for tree inference; 'legacy' "
+             "is the validated CD-HIT cascade + HMM refinement + RAxML pipeline, kept "
+             "for reproducing pre-Phase-4 results. Marker and target-protein modes "
+             "are unaffected",
     )
     arguments.add_argument(
         "--mmseqs",
@@ -393,7 +395,7 @@ def default_dependency_args():
     return argparse.Namespace(cdhit="cd-hit", jackhmmer="jackhmmer", hmmbuild="hmmbuild",
                               hmmsearch="hmmsearch", mafft="mafft", trimal="trimal",
                               fasttree="fasttree", raxml="raxmlHPC-PTHREADS", Threads=0,
-                              engine="legacy", mmseqs="mmseqs", iqtree="iqtree2", gpu=False)
+                              engine="modern", mmseqs="mmseqs", iqtree="iqtree2", gpu=False)
 
 
 def Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, deps):
@@ -2141,7 +2143,7 @@ class PipelineConfig:
     Seed: object = None
     # Phase 4 fields, appended after Seed so the legacy positional
     # order (and every existing positional construction) is unchanged.
-    Engine: str = "legacy"
+    Engine: str = "modern"
     MMseqs: str = ""
     IQTree: str = ""
     GPU: bool = False

@@ -74,6 +74,9 @@ def test_end_to_end_core_mode(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", [
         "GLIMPS_Pipeline.py", "-i", input_dir, "-o", output_dir,
         "--PAMatrix", "--POCP", "--AAI", "-t", "2",
+        # Explicit since 2026-12-14: the default engine is now
+        # modern; this test exercises the legacy engine.
+        "--engine", "legacy",
         "--raxml", "raxmlHPC-PTHREADS", "--seed", "42",
     ])
     gp.main()

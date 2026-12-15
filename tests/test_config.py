@@ -206,7 +206,11 @@ def test_core_pipeline_via_config_mocked_tools(tmp_path):
         CDHIT="cd-hit", JACKHMMER="jackhmmer", HMMBUILD="hmmbuild",
         HMMSEARCH="hmmsearch", MAFFT="mafft", TrimAl="trimal",
         FastTree="fasttree", RAxML="raxml", Threads=2,
-        stdout_messenger=stdout_q, stderr_messenger=stderr_q, Seed=42)
+        stdout_messenger=stdout_q, stderr_messenger=stderr_q, Seed=42,
+        # Explicit since 2026-12-14: the PipelineConfig default
+        # engine is now modern; this test exercises the legacy
+        # engine via config with the legacy tool mocks below.
+        Engine="legacy")
     with mock.patch.object(gp.subprocess, "check_output",
                            side_effect=_check_output_router), \
          mock.patch.object(gp.subprocess, "call", side_effect=_call_router), \
