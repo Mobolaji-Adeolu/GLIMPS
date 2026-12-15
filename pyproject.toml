@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "glimps"
-version = "0.8.1.dev0"
-description = "Gupta Lab Integrated Microbial Phylogeny and Supermatrix (GLIMPS) Pipeline — Python 3 port (work in progress)"
+version = "1.0.0"
+description = "Gupta Lab Integrated Microbial Phylogeny and Supermatrix (GLIMPS) Pipeline — core-genome phylogenomics (Python 3)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "GPL-3.0" }

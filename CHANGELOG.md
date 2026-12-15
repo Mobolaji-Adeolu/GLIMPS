@@ -1,0 +1,86 @@
+# Changelog
+
+All notable changes to GLIMPS are recorded here. The 2016 legacy
+release was **v0.8**; the modernised Python 3 port is released as
+**v1.0.0**. Detail lives in `PORTING_NOTES.md` (the port),
+`PHASE2_NOTES.md`, `PHASE3_NOTES.md`, `PHASE4_NOTES.md` and
+`PHASE5_NOTES.md`.
+
+## [1.0.0] — 2026-12-14
+
+The Python 3 revival of the 2016 pipeline (Phases 1–4), in four
+steps, each gated on tests and baseline comparisons:
+
+### Phase 4 — modern engine (and default switch)
+- New opt-in-then-default **modern engine** (`--engine modern`):
+  MMseqs2 cascaded clustering + iterative profile-search merge
+  rounds replace the CD-HIT cascade + HMM refinement rounds for
+  core-genome identification; IQ-TREE 2 (LG+G, SH-aLRT/UFBoot)
+  replaces RAxML 8 for modern-engine tree inference.
+- 6-genome Enterobacterales comparison: modern core count
+  within +1.9% of legacy, PoCP/AAI within 0.022/0.017, trees
+  concordant except intra-*Escherichia/Shigella* resolution;
+  2.06× faster overall on the project VM and 1.38× on the
+  author's desktop (684 s vs 947 s), 18× on family
+  identification. OrthoFinder co-clustering: 97.1% (legacy) /
+  94.0% (modern).
+- `--gpu` for the modern engine's MMseqs2 steps (CUDA
+  auto-detect, logged CPU fallback). Hardware-validated on an
+  RTX 5070 Ti: PA/PoCP byte-identical to CPU, AAI within 1 ULP;
+  merge-round profile search falls back to CPU on Blackwell
+  because the Bioconda MMseqs2 build's PSSM kernels lack an
+  sm_120 image (documented in `PHASE4_NOTES.md`).
+- fastANI evaluated and **deferred** (protein-input mismatch;
+  blanks divergent pairs).
+- **Default engine switched to `modern`** (author's decision,
+  2026-12-14). `--engine legacy` remains fully supported and
+  tested for reproducing pre-Phase-4 results.
+
+### Phase 3 — structure and maintenance
+- Code split into the `glimps` package (`glimps.pipeline`,
+  `glimps.ui`); the top-level `GLIMPS_Pipeline.py` /
+  `GLIMPS_UI.py` remain as compatibility shims.
+- **Bundled 2016 `Dependencies/` binaries removed** — tools
+  come from the Bioconda environment (`environment.yml`); a
+  missing tool is now a clean `PipelineError`, not a silent
+  fallback.
+- **MAFFT adopted** as the aligner (replacing Clustal Omega;
+  baseline diff: PA/PoCP byte-identical, final tree
+  byte-identical). `--clustalo` kept as a deprecated alias.
+- Field-based HMMER output parsing replaces fixed-column
+  slicing (baseline diff identical).
+- GUI construction is headlessly testable; behaviour on a real
+  display unchanged.
+
+### Phase 2 — hardening
+- `--seed` for reproducible runs (RAxML/IQ-TREE seeds and the
+  full command line recorded in the Pipeline Log).
+- Failures exit **1** (legacy exited 0); helper `sys.exit()`
+  calls replaced by a `PipelineError` exception with identical
+  messages.
+- Tool probing checks existence/executability instead of
+  executing candidates (which had silently discarded valid
+  system tools).
+- `PipelineConfig` dataclass replaces the 33-positional-argument
+  core call (legacy positional shim kept and tested).
+- `Remove_Changed_Clusters` mixed-type sort fixed (a real-data
+  Python 3 `TypeError` found by the author's 6-genome run).
+
+### Phase 1 — the port
+- Faithful Python 2 → Python 3 port, validated against a
+  Python 2 baseline run of v0.8 (matrices byte-identical;
+  tree topology identical).
+- Test suite and CI (GitHub Actions, Python 3.10–3.12).
+- New README (the 2016 README remains on `master`).
+
+## [0.8] — 2016
+
+Legacy Python 2 release (Gupta Lab): core-genome identification
+via CD-HIT iterative clustering + HMM refinement, supermatrix
+alignment, FastTree + RAxML tree inference, PA/PoCP/AAI
+matrices, PhyEco marker and target-protein modes, Tkinter GUI,
+bundled per-OS binaries. Described in Chapter 6 of: Adeolu, M.
+(2016). *The Application of Molecular Signatures and
+Phylogenomic Techniques to The Classification and Identification
+of Prokaryotic Organisms* (Doctoral dissertation).
+https://macsphere.mcmaster.ca/items/cf688d71-fb22-48e3-b530-5af116e77880
