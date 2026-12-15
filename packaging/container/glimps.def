@@ -1,0 +1,27 @@
+Bootstrap: docker
+From: mambaorg/micromamba:1.5.10
+
+%files
+    . /opt/glimps
+
+%post
+    micromamba env create -y -f /opt/glimps/environment.yml
+    micromamba run -n glimps pip install --no-deps /opt/glimps
+    micromamba clean --all --yes
+
+%environment
+    export LC_ALL=C
+
+%runscript
+    exec micromamba run -n glimps glimps "$@"
+
+%labels
+    Author Mobolaji Adeolu
+    Version 1.0.0
+
+%help
+    GLIMPS 1.0.0 — core-genome phylogenomics pipeline (CLI).
+    Build:  apptainer build glimps.sif packaging/container/glimps.def
+            (run from the repository root)
+    Run:    apptainer run glimps.sif -i <input dir> -o <output dir> \
+                --PAMatrix --POCP --AAI --seed 42

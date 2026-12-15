@@ -1,0 +1,28 @@
+# GLIMPS Snakemake wrapper configuration (Phase 5, item 5).
+#
+# Each entry under `runs` is one GLIMPS invocation. The wrapper
+# runs them as independent Snakemake jobs: completed runs are
+# skipped on re-invocation, interrupted runs are restarted
+# cleanly (GLIMPS recreates its output directory at startup),
+# and a provenance manifest is written per batch. See
+# PHASE5_NOTES.md (Item 5) for the granularity this provides
+# and its limits (the GLIMPS CLI is monolithic; stages inside a
+# run are not separate rules).
+
+results_dir: results
+
+# Command used to invoke GLIMPS. The default is the installed
+# console script (Bioconda/pip install). From a source checkout,
+# use e.g. "python GLIMPS_Pipeline.py" (run Snakemake from the
+# repository root) or an env-wrapped form such as
+# "micromamba run -n glimps python GLIMPS_Pipeline.py".
+glimps_cmd: "glimps"
+
+runs:
+  example:
+    input_dir: "path/to/protein_fastas"   # one protein FASTA per genome
+    engine: modern                        # modern | legacy
+    seed: 42
+    threads: 4
+    matrices: ["--PAMatrix", "--POCP", "--AAI"]
+    extra_args: ""

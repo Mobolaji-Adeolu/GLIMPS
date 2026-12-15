@@ -11,10 +11,10 @@ Phase 4: complete (see PHASE4_NOTES.md) — MMseqs2 modern engine and IQ-TREE 2 
 - Head-to-head benchmark against OrthoFinder on the 6-genome Enterobacterales reference set.
 - Every adoption gated on a baseline diff; unexplainable differences mean the current tool stays.
 
-## Phase 5 — Distribution
-- Bioconda package and container image (Docker/Apptainer).
-- Versioned GitHub release + Zenodo DOI (citable software).
-- Snakemake or Nextflow wrapper providing resume/checkpointing, per-stage parallelism, and provenance — replacing the hand-rolled resume removed from Phase 3.
+## Phase 5 — Distribution (complete; release actions parked)
+- Release preparation complete: version 1.0.0, CHANGELOG, draft v1.0.0 release notes (see PHASE5_NOTES.md).
+- Bioconda recipe prepared and render-validated (packaging/bioconda/); container definitions written (packaging/container/, statically validated — no runtime in the dev VM); .zenodo.json in the repo root; Snakemake wrapper (workflow/) verified end-to-end including interrupt-and-resume — delivering the deferred Phase 3 resume item at whole-run granularity, with per-run benchmarks and a provenance manifest.
+- Parked by BJ's decision (2026-12-14) until development is complete: Zenodo enablement, GitHub release publishing, the Bioconda submission PR, and the GHCR workflow installation.
 
 ## Phase 6 — Performance
 - Profile the Phase 4 engine (per-stage timings on the synthetic and 6-genome reference sets), fix the hot spots the profiler actually flags, scaling tests at 25/50 genomes. Identical outputs required; measured improvement or the change is reverted.

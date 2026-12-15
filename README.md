@@ -104,6 +104,8 @@ Skipping stages: `--Fast_Cluster` skips stage 2a's HMM refinement, `--Fast_Phylo
 
 This branch includes a `pyproject.toml` (the pipeline can be installed with `pip install .`, which provides a `glimps` command) and an `environment.yml` for installing the external tools with Conda/Bioconda. GLIMPS can also still be run directly from the source folder; in that case it locates its PhyEco marker files relative to that folder, so keep the source layout intact (the `glimps` package and the `PhyEco Marker Protein Families` folder side by side).
 
+**Distribution status (Phase 5, 2026-12-14):** a Bioconda recipe, container definitions (Docker/Apptainer) and a Snakemake wrapper are prepared in this repository under `packaging/` and `workflow/` — see `PHASE5_NOTES.md`. The Bioconda package and the GHCR container image are **not yet published** (the source-checkout install above is the supported route until they are); a Zenodo DOI will be minted with the v1.0.0 release.
+
 ## Input files
 
 - Create a folder and place **one protein FASTA file per genome** in it.

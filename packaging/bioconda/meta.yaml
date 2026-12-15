@@ -1,0 +1,71 @@
+{% set version = "1.0.0" %}
+
+package:
+  name: glimps
+  version: {{ version }}
+
+source:
+  url: https://github.com/Mobolaji-Adeolu/GLIMPS/archive/refs/tags/v{{ version }}.tar.gz
+  # PLACEHOLDER — replace with the real sha256 of the published
+  # v1.0.0 tag tarball at release time (the tag does not exist
+  # until the GitHub release is published):
+  #   curl -sL <url above> | sha256sum
+  sha256: 0000000000000000000000000000000000000000000000000000000000000000
+
+build:
+  number: 0
+  noarch: python
+  script: {{ PYTHON }} -m pip install . --no-deps --no-build-isolation -vv
+
+requirements:
+  host:
+    - python >=3.10
+    - pip
+    - setuptools >=61
+  run:
+    - python >=3.10
+    - dendropy
+    # External tools for the legacy engine:
+    - cd-hit
+    - hmmer
+    - raxml
+    # Shared pipeline tools:
+    - mafft
+    - trimal
+    - fasttree
+    # External tools for the modern engine (default):
+    - mmseqs2
+    - iqtree ==2.3.6
+
+test:
+  requires:
+    - pytest
+  commands:
+    # CLI smoke test (entry point installed by pyproject [project.scripts]):
+    - glimps --help > /dev/null
+    # Tool-free subset of the suite (pure + mocked tests; the
+    # end-to-end tests need the tools above and run in the
+    # project's own CI):
+    - python -m pytest tests/test_pure_functions.py tests/test_modern_engine.py tests/test_pipeline_error.py -q
+
+about:
+  home: https://github.com/Mobolaji-Adeolu/GLIMPS
+  license: GPL-3.0
+  license_family: GPL
+  summary: "Core-genome phylogenomics: core protein families, supermatrix trees, PA/PoCP/AAI matrices"
+  description: |
+    GLIMPS (Gupta Lab Integrated Microbial Phylogeny and Supermatrix)
+    identifies core protein families across bacterial genomes and
+    builds concatenated-protein phylogenetic trees with
+    presence/absence, percentage-of-conserved-proteins (PoCP) and
+    average amino-acid identity (AAI) matrices. The default modern
+    engine uses MMseqs2 + IQ-TREE 2; the legacy engine (CD-HIT +
+    HMMER + RAxML) is preserved via --engine legacy. Described in
+    Chapter 6 of: Adeolu, M. (2016). The Application of Molecular
+    Signatures and Phylogenomic Techniques to The Classification
+    and Identification of Prokaryotic Organisms (Doctoral
+    dissertation). https://macsphere.mcmaster.ca/items/cf688d71-fb22-48e3-b530-5af116e77880
+
+extra:
+  recipe-maintainers:
+    - Mobolaji-Adeolu
