@@ -328,3 +328,155 @@ nucleotide files as an optional `--ANIMatrix` step writing
 `ANI_Matrix.tsv` in the POCP format with blanks (not zeros) for
 unreported pairs, and document the ≥80% range limit at the flag.
 Until then: **deferred, by evidence, not by omission.**
+
+## Item 5 — OrthoFinder benchmark (6-genome Enterobacterales set)
+
+**Run.** OrthoFinder 2.5.5 (DIAMOND search, MCL clustering, STAG
+species tree) on the same six protein FASTAs (28,014 proteins).
+Two environment notes, both about the *evaluation harness*, not
+GLIMPS: (1) the first attempt crashed inside OrthoFinder's own
+gene-distance step (`TypeError: only 0-dimensional arrays…` in
+`orthologues.py`) — the known OrthoFinder 2.5.5 / NumPy 2
+incompatibility, misreported by OrthoFinder as an out-of-RAM
+kill; the run was completed in a separate evaluation env
+(Python 3.11, NumPy <2) resuming from the cached DIAMOND results
+(`-b`), so no search work was repeated. (2) Timings on this VM
+are contended and relative only.
+
+**Headline counts:**
+
+| Quantity | GLIMPS legacy | GLIMPS modern | OrthoFinder |
+|---|---|---|---|
+| Protein families / orthogroups (PA-matrix set) | 4,482 | 4,483 | 5,013 |
+| Core set (GLIMPS: log count, ≥80% distribution; OF: all-species) | 2,647 | 2,697 | 1,982 |
+| Single-copy core | — | — | 1,619 |
+| Genes/proteins assigned | 28,014 (all) | 28,014 (all) | 25,278 (90.2%) |
+
+GLIMPS's "core" is broader than OrthoFinder's all-species
+orthogroups by design: the ≥80% threshold admits families missing
+from one genome, and GLIMPS families are not single-copy
+restricted. (Bookkeeping note: filtering the PA matrix at ≥5/6
+genomes yields 2,606 legacy families vs the log's 2,647 — the
+legacy filter fixes the accepted set before the final merge
+round, so 41 families' post-merge presence differs from their
+acceptance-time presence. Observed and recorded; legacy behaviour
+unchanged.)
+
+**Membership concordance** (representative-sequence matching:
+20,207/20,215 legacy and 20,424/20,432 modern representatives
+matched exactly to source accessions):
+
+- Legacy: **97.1%** of GLIMPS core families (2,531/2,606) have all
+  representatives co-clustering in a single OrthoFinder
+  orthogroup; 44.2% land in an OF core orthogroup, 34.8% in an OF
+  single-copy core orthogroup.
+- Modern: **94.0%** (2,443/2,600) co-cluster in a single OF
+  orthogroup; 46.2% in an OF core orthogroup, 36.9% in an OF
+  single-copy core orthogroup.
+- Reverse: **99.4%** of OrthoFinder's 1,619 single-copy core
+  orthogroups correspond to a single GLIMPS PA-matrix family
+  (legacy mapping) — OrthoFinder's strictest core is almost
+  entirely contained in GLIMPS's family structure.
+
+**Species trees.** OrthoFinder/STAG:
+`(Yersinia, (Klebsiella, (Salmonella, (Shigella, (MG1655, Sakai)))))`
+— the textbook topology, Yersinia as outgroup. Both GLIMPS
+engines instead pair Klebsiella with Yersinia (legacy RAxML;
+modern IQ-TREE at 100/100 SH-aLRT/UFBoot) — the pairing BJ
+flagged as suspected long-branch attraction in the legacy tree
+(Yersinia branch 0.49 legacy / 0.37 modern). That it recurs in
+*both* supermatrix engines, but not in STAG's gene-tree-summary
+method, is consistent with a supermatrix/long-branch effect in
+the concatenated-alignment approach rather than an engine or
+port defect; the PoCP/AAI matrices (Item 6) side with
+OrthoFinder (Klebsiella is closest to Salmonella/Escherichia,
+most distant from Yersinia, in both engines' matrices).
+
+**Wall clock (this VM, contended, relative only):** OrthoFinder
+≈963 s for the DIAMOND stage + aborted distance step, +220 s for
+the resumed clustering/trees segment (≈1,183 s total compute,
+excluding the separate env build); GLIMPS legacy 4,794 s; GLIMPS
+modern 2,326 s (Item 6). OrthoFinder is the fastest of the three
+here, while answering a somewhat different question (orthogroups
++ summary tree, no PoCP/AAI, no supermatrix).
+
+## Item 6 — 6-genome legacy-vs-modern comparison and Phase 4 summary
+
+**Runs.** Fresh VM runs on the 6-genome set, identical flags
+(`--PAMatrix --POCP --AAI -t 4 --seed 42`), legacy first
+(detached, after an earlier attempt was killed by an exec-session
+limit at ~58 min — the detached relaunch completed cleanly).
+The VM legacy run **reproduced BJ's desktop results exactly**:
+2,647 core proteins, PoCP Sakai–MG1655 = 0.9280790740018208
+(byte-identical to the desktop value), same tree topology
+including the Klebsiella–Yersinia pairing.
+
+**Comparison (pipeline-log stage durations, seconds; totals are
+wall-clock on this throttled VM and are relative only — the
+legacy run shared the VM with the OrthoFinder DIAMOND stage and
+a test-suite run, the modern run largely did not):**
+
+| Measure | Legacy | Modern | Note |
+|---|---|---|---|
+| Core families (log) | 2,647 | 2,697 | +50 (+1.9%) |
+| PA-matrix families | 4,482 | 4,483 | presence-pattern multisets differ (Item 1 mechanisms) |
+| Family-identification stage | 3,890.7 | 214.2 | **18.2× faster** (MMseqs2 cascade + 2 merge rounds vs CD-HIT cascade + 2 HMM rounds) |
+| Final alignment stage | 152.6 | 967.4 | modern slower here — larger/multi-copy families align more sequence; also the least contention-controlled number in the table |
+| FastTree | 513.2 | 540.2 | shared stage, comparable |
+| Tree optimizer | 202.4 (RAxML) | 581.5 (IQ-TREE) | UFBoot 1000 + aLRT 1000 is heavier than RAxML `-f J` SH supports |
+| **Total** | **4,792.6** | **2,324.2** | **2.06× faster overall** |
+| PoCP max abs diff | — | 0.0218 | headline pair: Sakai–MG1655 0.9281 legacy vs 0.9271 modern |
+| AAI max abs diff | — | 0.0165 | |
+| Concatenated alignment | 6 × 846,437 | 6 × 865,636 | +2.3% columns (more/larger core families) |
+| Tree bipartitions | — | 1 split differs | legacy pairs {Shigella, Sakai}; modern pairs {Shigella, MG1655} — inside the Escherichia/Shigella complex; all other splits identical, incl. Klebsiella–Yersinia (Item 5) |
+
+The differences are the enumerated Item 1 mechanism differences
+playing out at scale — near-identical matrices and counts, not
+identical family sets. Nothing unexplained was found.
+
+**Per-item outcomes:**
+
+- Item 1 (MMseqs2 modern engine): **done** — synthetic outputs
+  identical to legacy; 6-genome outputs concordant as tabulated.
+- Item 2 (MMseqs2-GPU): **plumbing done, hardware validation
+  pending BJ** — `scripts/validate_gpu.sh` on the RTX 5070 Ti
+  (WSL2) is the outstanding step; no GPU result is claimed.
+- Item 3 (IQ-TREE 2): **adopted for the modern engine** — model
+  LG+G (deliberate counterpart to PROTCATLG), SH-aLRT/UFBoot
+  support pairs (not comparable to RAxML SH values), seed
+  contract preserved (the 6-genome log records `IQ-TREE seed =
+  42` and the full command). BEAGLE: unavailable in the Bioconda
+  build (documented in Item 3).
+- Item 4 (fastANI): **deferred with documented rationale**
+  (protein-input mismatch is fundamental; fastANI blanks
+  divergent pairs — the whole Yersinia row — so it cannot fill a
+  GLIMPS-style matrix even with nucleotide input).
+- Item 5 (OrthoFinder benchmark): **done** — see Item 5.
+- Item 6 (this summary): **done.**
+
+**Default-engine recommendation (for BJ's decision — NOT
+enacted; `--engine` still defaults to `legacy`):** switch the
+default to `modern` in a follow-up change, *after* two checks
+that this VM cannot provide: (1) BJ's desktop run of the modern
+engine on the 6-genome set, confirming the speed advantage at
+desktop scale (VM totals are throttled and contention-skewed —
+in particular the modern final-alignment stage number needs a
+clean-machine measurement); (2) the GPU validation script
+(Item 2), since `--gpu` only exists on the modern path. The
+evidence for switching: 2.06× overall and 18× on the
+family-identification stage, core count within +1.9%, PoCP/AAI
+within 0.022/0.017, tree concordant except intra-complex
+resolution, and MMseqs2/IQ-TREE are actively maintained while
+CD-HIT/HMM-round machinery and RAxML 8 are not. The costs to
+accept knowingly: `Final_Tree.nwk` support labels change meaning
+(SH-aLRT/UFBoot pairs), the tree model changes (LG+G), and
+modern family sets are concordant-but-not-identical to legacy —
+anyone reproducing pre-Phase-4 results should pin
+`--engine legacy`, which remains fully supported and tested.
+
+**Final suite counts (end of Phase 4):** plain venv **94 passed,
+3 skipped** (legacy e2e, modern e2e, GUI construction skip
+without tools/display); Bioconda env **96 passed, 1 skipped**
+(both e2e tests run for real; GUI construction still skips
+headless). Legacy engine behaviour is unchanged throughout
+Phase 4 — every legacy test from Phase 3 passes unmodified.

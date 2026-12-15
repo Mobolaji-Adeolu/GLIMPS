@@ -1,9 +1,10 @@
 # GLIMPS Roadmap
 
 Phases 1–2: complete (faithful Python 3 port; Py2 baseline diff; hardening — seed/logging, PipelineError exit codes, existence-based tool probing, PipelineConfig; CI green).
-Phase 3: in progress — GUI testability, field-based HMMER parser (gated on baseline diff), package/module split, drop bundled Dependencies binaries. Hand-rolled resume was REMOVED from Phase 3 scope by BJ's decision (2026-12-14) in favour of a workflow-engine wrapper in Phase 5.
+Phase 3: complete — GUI testability, field-based HMMER parser (baseline diff identical), package/module split, bundled Dependencies binaries dropped, MAFFT adopted. Hand-rolled resume was REMOVED from Phase 3 scope by BJ's decision (2026-12-14) in favour of a workflow-engine wrapper in Phase 5.
+Phase 4: complete (see PHASE4_NOTES.md) — MMseqs2 modern engine (`--engine modern`, opt-in; legacy untouched) and IQ-TREE 2 adopted for the modern engine; MMseqs2-GPU plumbing implemented (hardware validation on BJ's RTX 5070 Ti pending); fastANI deferred with documented rationale (protein-input mismatch; blanks divergent pairs); OrthoFinder benchmark done (97.1% legacy / 94.0% modern core-family co-clustering; OF fastest but answers a different question). 6-genome: modern 2.06× faster overall, 18× on family identification; PoCP/AAI within 0.022/0.017 of legacy. Default-engine switch to `modern` is RECOMMENDED in PHASE4_NOTES (Item 6) but NOT enacted — BJ's decision, after a desktop modern run and the GPU validation.
 
-## Phase 4 — Modern engine
+## Phase 4 — Modern engine (complete)
 - MMseqs2 for the clustering/search steps (replacing the CD-HIT + iterative HMM-round architecture where the baseline diff supports it), including an evaluation of MMseqs2-GPU as an optional `--gpu` path (auto-detect CUDA, silent CPU fallback, GPU results gated on a baseline diff and documented).
 - MAFFT for the alignment stage; IQ-TREE 2 for tree inference (with a BEAGLE GPU-likelihood evaluation).
 - fastANI offered alongside POCP.
