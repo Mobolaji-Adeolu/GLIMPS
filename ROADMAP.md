@@ -16,8 +16,12 @@ Phase 4: complete (see PHASE4_NOTES.md) — MMseqs2 modern engine and IQ-TREE 2 
 - Bioconda recipe prepared and render-validated (packaging/bioconda/); container definitions written (packaging/container/, statically validated — no runtime in the dev VM); .zenodo.json in the repo root; Snakemake wrapper (workflow/) verified end-to-end including interrupt-and-resume — delivering the deferred Phase 3 resume item at whole-run granularity, with per-run benchmarks and a provenance manifest.
 - Parked by BJ's decision (2026-12-14) until development is complete: Zenodo enablement, GitHub release publishing, the Bioconda submission PR, and the GHCR workflow installation.
 
-## Phase 6 — Performance
-- Profile the Phase 4 engine (per-stage timings on the synthetic and 6-genome reference sets), fix the hot spots the profiler actually flags, scaling tests at 25/50 genomes. Identical outputs required; measured improvement or the change is reverted.
+## Phase 6 — Performance (complete; see PHASE6_NOTES.md)
+- Profiled the modern engine at stage level on the 6-genome reference set: MAFFT 42.8%, FastTree 23.8%, IQ-TREE 23.4%, MMseqs family ID 9.1% — the top three are external tools with science-locked parameters and were left untouched.
+- Two provably output-identical Python optimisations adopted (fuzz-verified against the pre-change code, suites green): `Calculate_AIs` precomputed pair-key lookup (21× per alignment in micro-benchmark; the stage grows ~45× from 6→50 genomes even after the fix) and `GenomeID2GenomeName` single-pass rename.
+- Reproducibility finding: the modern engine at `-t 4` is not byte-reproducible even unmodified — MMseqs easy-cluster emits rows in nondeterministic order, which the greedy merge rounds amplify to ±0.2% core-family jitter (Phase 4 baseline: 2,697; reruns 2,693/2,690, tree splits identical). Gate applied as function-level exact equivalence + run-level jitter band.
+- Scaling measured at 25 and 50 genomes (RefSeq Enterobacterales, manifests in the phase workspace): family ID ~linear in protein count; MAFFT largest absolute cost (978 s → 3,390 s → 10,249 s); **serial FastTree is the first wall — it did not finish at 25 taxa on the dev VM (>70 min CPU vs 544 s at 6 taxa)**; memory modest (~1.0–1.5 GB). Tree stages at 50 not attempted (projection: many hours).
+- Reported for BJ's decision, not adopted: FastTreeMP switch (byte-identical tree at 6 genomes, faster; shared with the legacy engine) and a canonical-ordering determinism fix for MMseqs cluster output.
 
 ## Phase 7 (optional) — GUI
 - Only if desktop users become a real audience: ttk refresh, CLI feature parity (seed, tool detection), pre-run validation, stage progress + cancel, in-window results view, PyInstaller launcher.

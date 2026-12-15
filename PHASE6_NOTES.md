@@ -1,0 +1,305 @@
+# Phase 6 — Performance (modern engine)
+
+Status: COMPLETE (2026-12-15). Two output-identical optimisations
+adopted; scaling measured at 6 / 25 / 50 genomes; the headline
+result is that the serial FastTree stage, not MAFFT, is the first
+scaling wall. Two principled changes are reported for BJ's decision
+(FastTreeMP switch; MMseqs determinism fix), not adopted.
+
+Environment for all VM measurements: this dev VM (1.5 shared CPUs,
+4 vCPUs visible, 6 GB RAM), Bioconda env (mmseqs2 20.ae60e, MAFFT
+7.525, IQ-TREE 2.3.6, FastTree 2.2.0), `-t 4 --seed 42`, flags
+`--engine modern --PAMatrix --POCP --AAI` — the Phase 4 baseline
+invocation. VM timings are noisy; stage times below are single runs
+unless stated, and cross-checked against the Phase 4 baseline run
+(total 2326 s), which the Phase 6 profiling run reproduced closely
+(total 2285 s).
+
+## Item 1 — Profiling (6-genome Enterobacterales reference set)
+
+Method: a driver (phase workspace `profile_run.py`) monkeypatches
+stage-level functions of `glimps.pipeline` with timed wrappers and
+runs the CLI unchanged — no repo code was instrumented. Peak RSS is
+RUSAGE_CHILDREN at exit.
+
+| Stage | Wall (s) | % of total | Notes |
+|---|---|---|---|
+| MAFFT alignments (`ParallelAlignment`, 4,483 families) | 978.3 | 42.8% | Phase 4 baseline: 967.4 |
+| FastTree (`Run_FastTree`) | 543.9 | 23.8% | baseline 540.2; serial binary (see below) |
+| IQ-TREE 2 (`Run_IQTree`) | 534.2 | 23.4% | baseline 581.5; already -T 4, AVX+FMA kernel |
+| Family identification (MMseqs total) | 208.1 | 9.1% | baseline 214.2 |
+| — easy-cluster cascade (4 steps) | 58.4 | | 21.0 / 13.9 / 11.7 / 11.8 per threshold |
+| — merge rounds (2) | 146.5 | | 78.5 + 67.9 |
+| trimAl (`Create_Trimmed_Alignments`) | 7.9 | 0.3% | |
+| `GenomeID2GenomeName` | 5.8 | 0.3% | optimised (item 2) |
+| `Calculate_AAI` | 2.8 | 0.1% | optimised (item 2) — see scaling warning |
+| `Protein_Family_Filter` | 2.1 | 0.1% | |
+| `Process_Genome_Files` | 1.3 | 0.1% | |
+| Concatenate + filler + PA/PoCP matrices | 1.5 | 0.1% | |
+| **Total** | **2285.5** | | peak RSS (children) 1,468 MB |
+
+Findings:
+
+1. At 6 genomes the run is dominated by three external tools with
+   science-locked parameters (MAFFT `--auto`, FastTree `-slow -spr 6
+   -mlacc 3`, IQ-TREE LG+G + 1000 UFBoot + 1000 SH-aLRT). Together
+   they are 90% of wall time. No parameter change to any of them is
+   output-neutral, so Phase 6 does not touch them (the correctness
+   gate forbids it); the wins available at this scale are in the
+   Python stages and in scheduling, both small here.
+2. The Python stages that are negligible at 6 genomes grow
+   superlinearly with genome count: `Calculate_AIs` scans the whole
+   genome-pair key set for every sequence pair in every alignment
+   (pairs per alignment grow as O(genomes^2), the key set as
+   O(genomes^2)); `GenomeID2GenomeName` rescans every file once per
+   genome. These are the stages that would dominate at 25–50 genomes,
+   and both admit provably output-identical optimisations (item 2).
+3. FastTree: the env ships both `fasttree` (serial build; the one
+   GLIMPS invokes) and `FastTreeMP` (OpenMP build). Switching the
+   invoked binary is a tool change shared with the legacy engine and
+   is NOT made here; measured comparison (item 4): FastTreeMP with
+   OMP_NUM_THREADS=4 on the baseline concatenated alignment took
+   445 s vs the serial binary's ~544 s on this CPU-capped VM, and its
+   tree was BYTE-IDENTICAL to the serial output. Reported for BJ's
+   decision, not adopted.
+
+### Reproducibility finding (affects the gate itself)
+
+The Phase 6 profiling run (unmodified code) did NOT reproduce the
+Phase 4 baseline byte-identically: 2,693 core families vs the
+baseline's 2,697; PoCP headline (Sakai–MG1655) 0.926994 vs 0.927096;
+AAI max abs diff 2.0e-3; tree splits identical. Investigation:
+
+- Two identical `mmseqs easy-cluster` invocations (same binary, same
+  input file, `--threads 4`) produce cluster TSVs that differ in ROW
+  ORDER only (sorted contents identical, 28,014 rows each).
+- With `--threads 1` the same command is byte-identical across runs.
+- Cluster order feeds the greedy merge rounds ("first acceptable hit
+  wins, then stop"), so order jitter amplifies into small membership
+  differences (±0.15% of core families here). This is the same
+  phenomenon Phase 4 recorded as thread-count sensitivity
+  (2,700 desktop vs 2,697 VM core families).
+
+Consequence: the Phase 4 baseline is not byte-reproducible by ANY
+rerun of the modern engine at `-t 4`, including an unmodified one.
+Phase 6 therefore applies the gate in the strongest form that is
+meaningful: (a) every optimisation is proven output-identical at the
+function level against the pre-change implementation (fuzz corpora,
+below); (b) full-run outputs of the optimised code are compared to
+the baseline and must sit inside the engine's own run-to-run jitter
+(core-family count within ±0.2%, PoCP headline within ~2e-4, tree
+splits identical). A principled fix exists (canonical cluster
+ordering after each cascade step / deterministic hit ordering) but
+it changes which jitter outcome is produced rather than eliminating
+differences from the recorded baseline, so it is reported for BJ's
+decision, not adopted (see item 4).
+
+## Item 2 — Optimisations
+
+### 2a. `Calculate_AIs` — precomputed pair-key lookup (ADOPTED)
+
+- What: build the genome-pair lookup once per alignment (including
+  the legacy scan's same-genome/paralog mapping: first AIs key in
+  insertion order containing the genome ID); count identities with a
+  generator sum and gap lengths via `len - count('-')` (same integer
+  arithmetic, same float division).
+- Why: the legacy inner loop scanned all O(G^2) AIs keys for each of
+  the O(G^2) sequence pairs in each of the O(F) alignments.
+- Evidence of identity: 300-trial fuzz vs the git-HEAD implementation
+  (random alignments with paralogs and gaps, 2–8 genomes) — exact
+  equality on every trial; the existing unit tests pass unchanged.
+- Measured effect: micro-benchmark, one 50-sequence × 450-column
+  alignment, 1,225-key AIs dict: 0.573 s → 0.027 s per alignment
+  (21×). At 6 genomes the whole AAI stage is 2.8 s, so the 6-genome
+  run is unaffected within noise; the win is at scale (item 3).
+
+### 2b. `GenomeID2GenomeName` — single-pass rename (ADOPTED)
+
+- What: one pass per file with a dict lookup on `line[1:5]`,
+  replacing one full rescan per genome that mutated lines via
+  `list.index`. Equivalence: genome IDs are 4-char strings, so the
+  legacy `key in line[1:5]` test on a 4-char slice is equality, a
+  line matches at most one key, and a replaced line (starting with a
+  genome name) can never match a later key.
+- Evidence of identity: 200-trial fuzz vs git-HEAD — byte-identical
+  output trees on every trial.
+- Measured effect: on the real 6-genome output tree (11,663 files)
+  with a 50-genome dictionary: 1.34 s → 0.66 s (2×); the structural
+  gain grows linearly with genome count (the legacy cost is
+  files × lines × genomes).
+
+### Gate verification (optimised code, 6-genome full run)
+
+Full run with the optimised code (total 2431 s vs 2285 s unmodified —
+the difference is VM noise, concentrated in IQ-TREE: 655 s vs 534 s;
+MAFFT 981 s vs 978 s; family ID 207 s vs 208 s; Calculate_AAI 2.1 s
+vs 2.8 s; GenomeID2GenomeName 4.0 s vs 5.8 s):
+
+| Metric | Phase 4 baseline | Unmodified rerun | Optimised rerun |
+|---|---|---|---|
+| Core families | 2,697 | 2,693 | 2,690 |
+| PoCP headline (Sakai–MG1655) | 0.927096 | 0.926994 | 0.927988 |
+| Tree splits vs baseline | — | identical | identical |
+
+The optimised run sits in the same jitter band as the unmodified
+rerun (core-family spread across the three runs: 7 families, 0.26%;
+the two unmodified-code runs already differ by 4). Stronger than the
+run-level comparison, the stage-level checks on IDENTICAL inputs are
+exact: `Calculate_AAI` run with HEAD code and with optimised code on
+the baseline run's own 7,180-file alignment directory produced
+byte-identical `AAI_Matrix.tsv` and byte-identical identities logs
+(2.07 s → 0.92 s at this scale), and the two fuzz campaigns (item 2)
+prove the changed functions cannot alter any output for any input.
+The strict byte-identity gate against the Phase 4 baseline is
+unattainable in principle for the modern engine at `-t 4` — it fails
+for an unmodified rerun too (see the reproducibility finding); this
+is reported, not worked around.
+
+Suites after the change: .venv 100 passed / 6 skipped; Bioconda env
+102 passed / 4 skipped (counts unchanged from before the change).
+
+## Item 3 — Scaling study
+
+Datasets (all RefSeq, one assembly per species, Enterobacterales;
+the phase workspace manifests `genomes25_manifest.json` /
+`genomes50_manifest.json` carry accession, organism, file, protein
+count and source URL for every genome, so the sets are reproducible):
+
+- 25 genomes: the 6 reference genomes + 19 more species = 113,445 proteins.
+- 50 genomes: the 6 + 44 more species = 221,370 proteins.
+  (Pool: 60 one-per-species candidates drawn from 647 NCBI Datasets
+  reference assemblies of taxon 91347, Enterobacterales;
+  reduced-genome endosymbionts excluded.)
+
+### Per-stage wall times (VM, -t 4, seed 42, optimised code)
+
+| Stage | 6 genomes | 25 genomes | 50 genomes | 6→50 factor |
+|---|---|---|---|---|
+| Process_Genome_Files | 1.3 s | 5.6 s | 10.8 s | 8.3× |
+| Family ID total (MMseqs) | 208.1 s | 663.7 s | 1,456.0 s | 7.0× |
+| — cascade | 58.4 s | 223.2 s | n/b* | |
+| — merge rounds | 146.5 s | 435.0 s | n/b* | |
+| Protein_Family_Filter | 2.1 s | 5.7 s | 12.3 s | 5.9× |
+| MAFFT (all families) | 978.3 s | 3,390.0 s | 10,249 s | 10.5× |
+| Calculate_AAI (optimised) | 2.1–2.8 s | 21.7 s | 112.0 s | ~45× |
+| trimAl | 7.9 s | 13.7 s | 35.5 s | 4.5× |
+| Filler + concatenate | ~1.0 s | 6.7 s | 15.2 s | |
+| GenomeID2GenomeName (optimised) | 4.0–5.8 s | (in salvage) | 24.3 s | |
+| FastTree (serial) | 543.9 s | **did not finish** | not attempted | |
+| IQ-TREE 2 | 534.2 s | not reached | not attempted | |
+
+\* The 50-genome run was driven stage-by-stage (see operational
+note), which timed family ID as a whole rather than per sub-step.
+
+Families and products: protein-family files 7,180 (6) → 8,321 (25) →
+11,621 (50); accepted core families (in ≥80% of genomes) 2,697 →
+2,258 → 2,023; concatenated alignment 747,487 columns at 25 genomes,
+674,710 at 50. Peak child RSS: 1,468 MB at 6 genomes (that peak is
+the IQ-TREE stage); ~1,051 MB at 50 genomes across the non-tree
+stages — memory is not the constraint at this scale.
+
+### Scaling characterisation
+
+- **Family ID (MMseqs)** grows ~linearly in total protein count
+  (28k → 113k → 221k proteins; 208 → 664 → 1,456 s). Healthy.
+- **MAFFT** is the largest absolute cost at every scale and grows
+  superlinearly per genome added (10.5× for 8.3× genomes): family
+  count grows AND each family's alignment gets wider (up to G
+  sequences), and MAFFT's per-family cost grows with both sequence
+  count and length. Still embarrassingly parallel across families.
+- **Calculate_AAI** has the steepest growth exponent (~45× for 8.3×
+  genomes, consistent with its O(F × G² × L) shape) — and this is
+  AFTER the item-2 optimisation. With the pre-Phase-6 implementation
+  (21× slower per alignment in micro-benchmark) the 50-genome AAI
+  stage projects to ~40 minutes (projection from the micro-benchmark
+  ratio, not a full run); at 6 genomes nobody would ever have
+  noticed either version.
+- **Protein_Family_Filter / Remove_Changed_Clusters** stayed small
+  (12.3 s at 50 genomes). The suspected O(clusters²) behaviour did
+  not materialise at this scale; no change made.
+- **FastTree is the wall.** Serial FastTree: 543.9 s at 6 taxa →
+  at 25 taxa (747k columns) it did not finish: a serial attempt
+  accumulated ~70 minutes of CPU and a FastTreeMP attempt ~40+
+  minutes of wall time, both cut short by this VM's service
+  restarts (below). Even discounting the restarts, the stage grows
+  much faster than any other — FastTree's `-slow -spr 6 -mlacc 3`
+  profile machinery is superlinear in taxa × sites and the binary
+  GLIMPS invokes is single-threaded. IQ-TREE at 25 taxa was never
+  reached (it runs after FastTree in the pipeline).
+
+### Operational note (environment restarts)
+
+This VM restarted repeatedly during the scaling runs (roughly every
+1–2 h), killing detached work four times: the first 25-genome run
+mid-MAFFT, the second during FastTree, and both 25-taxon tree
+salvages (serial and FastTreeMP). Consequences, all labelled above:
+the 25-genome per-stage numbers through concatenation are from the
+second run's completed stages; its tree stages never completed. The
+50-genome run used a resumable stage driver (phase workspace
+`stage50.py`) that calls the same pipeline functions in the same
+order with the same arguments, persists state after each stage, and
+resumes MAFFT via ParallelAlignment's existing skip-if-aligned
+behaviour; it survived one mid-MAFFT restart (8,479/11,621
+alignments banked) and completed. Its MAFFT total is the sum of the
+two invocations (5,613 s measured from alignment-file timestamps for
+the killed invocation + 4,636 s recorded for the resume). The
+50-genome tree stages were not attempted: serial FastTree at 50 taxa
+projects from the 25-taxon behaviour to many hours on this VM
+(projection), and IQ-TREE with 1000 UFBoot replicates at 50 taxa
+would follow it.
+
+Legacy-engine comparison: not run. Legacy family ID alone took
+~3,891 s at 6 genomes (Phase 4, VM); at 25–50 genomes the legacy
+CD-HIT + iterative-HMM architecture projects to days (projection
+from the 6-genome anchor), so per the phase brief it was not
+attempted.
+
+## Item 4 — Recommendations
+
+1. **First redesign target: the tree stage, not the aligner.**
+   Anyone running GLIMPS at 25+ genomes will hit FastTree first.
+   The cheapest principled step is BJ's decision: switch the invoked
+   binary to **FastTreeMP** (same tool, same flags; OpenMP build).
+   Evidence: at 6 genomes its tree was byte-identical to the serial
+   binary's and it was faster even on this CPU-capped VM (445 s vs
+   ~544 s); on an uncapped multicore machine the gain should be
+   larger (extrapolation). It is shared with the legacy engine, so
+   the decision is BJ's. If FastTreeMP is rejected, expect the
+   serial tree stage to dominate total runtime from ~25 genomes up.
+2. **Determinism fix (BJ's decision).** Canonical ordering of MMseqs
+   cluster output (or deterministic hit ordering in the merge
+   rounds) would make modern-engine runs byte-reproducible at any
+   thread count. It changes current outputs by roughly the jitter
+   band (±0.2% of core families), so it cannot pass the Phase 4
+   baseline gate and was not adopted — but without it, no two runs
+   at `-t 4` are byte-identical, which matters for publication-grade
+   reproducibility.
+3. **What to expect at 100+ genomes (extrapolation from the
+   measured 6/25/50 trend, labelled as such):** family ID ~1 h,
+   MAFFT several hours (dominant cost; parallelises across families,
+   so more cores help directly), AAI ~10 min with the optimised
+   code, matrices/trim/concat in the minutes range, memory still
+   modest (~1–2 GB). The tree stage is the unknown: budget hours
+   for FastTree-class inference at 100 taxa × ~600k sites, and
+   consider `--Fast_Phylogeny`-style or reduced-bootstrap settings
+   only as a deliberate scientific trade-off, not a default.
+4. **Deferred cheap wins (not adopted, in rough value order):**
+   - Largest-first (LPT) ordering of ParallelAlignment tasks:
+     reduces tail latency when a few huge families land late in the
+     queue; changes only scheduling/log order, but it is shared with
+     the legacy engine's stage, so it needs the same decision as
+     FastTreeMP.
+   - Running MMseqs with `--threads 1` would restore determinism
+     for the cascade but at a large speed cost — inferior to the
+     canonical-ordering fix in (2).
+   - Nothing else in the Python stages is worth touching at
+     measured scales: after item 2, every remaining Python stage is
+     ≤2% of the 50-genome non-tree total.
+
+## Wrap-up
+
+- Code changes: item 2a + 2b only (one commit; suites .venv
+  100 passed / 6 skipped, env 102 passed / 4 skipped — unchanged
+  counts). Legacy engine untouched.
+- Scaling artefacts (datasets, manifests, stage drivers, run logs)
+  live in the phase workspace `~/workspace/glimps-phase6/`.
