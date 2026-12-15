@@ -155,10 +155,14 @@ tools env). Suite after this item: **94 passed, 3 skipped** in the
 plain venv (legacy e2e, modern e2e, GUI construction skip);
 **the modern e2e passes for real** in the Bioconda env.
 
-## Item 2 — MMseqs2-GPU: plumbing implemented, hardware validation pending BJ
+## Item 2 — MMseqs2-GPU: plumbing implemented; hardware validation run by BJ (bug found, fixed, re-run pending)
 
-**Status: implemented; NOT hardware-validated.** This VM has no
-GPU, and no GPU result is claimed anywhere in this phase.
+**Status: implemented; hardware validation performed by BJ on
+2026-12-14** (see the validation subsection at the end of this
+item). The direct GPU probe passed on BJ's hardware; the run
+also exposed a real merge-round bug, fixed below. This VM has
+no GPU, and no GPU *result* (numbers produced by a GPU run) is
+claimed anywhere in this phase.
 
 **Implementation:**
 
@@ -204,6 +208,93 @@ execution path itself remains **hardware validation pending BJ**.
 **Tests:** GPU resolution is unit-tested with mocked detection
 (all four branches) in `tests/test_modern_engine.py`, as are the
 `--gpu 1` command-line additions. No test claims GPU execution.
+
+**Hardware validation run (BJ, RTX 5070 Ti under WSL2,
+2026-12-14) — a real bug found and fixed.** BJ ran
+`scripts/validate_gpu.sh` on the desktop. Results:
+
+- CUDA device visible; the installed MMseqs2 is 20.ae60e, the
+  same build as this VM's env.
+- **Direct probe: `mmseqs easy-cluster --gpu 1` EXECUTED OK** —
+  the Bioconda build is genuinely GPU-capable and the GPU path
+  executes on the 5070 Ti. No separate MMseqs2-GPU binary is
+  needed.
+- CPU synthetic run: exit 0, 6 core families, as expected.
+- **GLIMPS `--gpu` synthetic run: FAILED (exit 1)** in
+  "MMseqs2 iterative profile search merge round 1" with
+  `MMseqs Error. Check Logs.` — the easy-cluster cascade (GPU)
+  completed; the merge-round `search` did not.
+
+**Root cause (reproduced on this GPU-less VM).** The MMseqs2 GPU
+prefilter (`ungappedprefilter`/MARV) refuses ordinary `createdb`
+databases: `mmseqs search <QDB> <TDB> ... --gpu 1` on unpadded
+DBs dies with "Database <TDB> is not a valid GPU database /
+Please call: makepaddedseqdb <TDB> <TDB>_pad / Error: Ungapped
+prefilter died". The target DB is the one that must be padded
+(verified both ways: padded target + unpadded query passes
+validation; the reverse does not). `easy-cluster` never hits
+this because it pads internally — which is why the probe passed
+while the merge round, GLIMPS's only raw-`search` call, failed.
+
+**Fix (in `MMseqs_Merge_Round`).** In `gpu` mode both DBs are
+reformatted with `makepaddedseqdb` after `createdb`, and the
+`search` and the following `convertalis` use the padded DBs.
+Details established empirically before adopting this shape:
+
+- A padded DB holds **exactly the same entries and FASTA IDs**
+  as its source (entry counts and `.lookup` IDs verified
+  identical); the padding is intra-sequence (length padding
+  plus tantan masking), so **no synthetic padding entries can
+  appear in `Hits.tsv`** and no hit-parsing filter is needed.
+- The padded DB's internal entry order can differ from the
+  source's, so `convertalis` must read the padded DBs the
+  search used — with the originals, result indices would
+  resolve to the wrong sequences.
+- **Iterative profile search IS GPU-supported**, so
+  `--num-iterations 2` is kept under `--gpu` (no CPU fallback
+  for merge rounds was needed): (i) in MMseqs2's `Search.cpp`
+  the `numIterations > 1` workflow branch is *not* among the
+  modes that hard-exit with "No GPU support in ..." (exhaustive,
+  profile-profile, target-profile, sensitivity-step and
+  nucleotide searches are); with `--gpu` it sets the ungapped
+  prefilter parameters for *every* iteration, profiles included,
+  alongside the per-iteration `result2profile` parameters;
+  (ii) the installed 20.ae60e build accepts
+  `--gpu 1 --num-iterations 2`, echoes "Search iterations 2",
+  and dispatches `ungappedprefilter --prefilter-mode 1` (the
+  ungapped mode the source selects for GPU + iterations);
+  (iii) `ungappedprefilter` demonstrably accepts a profile DB
+  (built with `result2profile`) as its query — it ran to
+  completion on CPU — which is what iterations 2+ feed it;
+  (iv) the MMseqs2-GPU paper (Kallenborn et al., *Nature
+  Methods* 2025) benchmarks iterative profile searches at 2
+  and 3 iterations on GPU, and the MMseqs2 README states GPU
+  support for sequence *and profile* searches (Ampere or
+  newer; the 5070 Ti is Blackwell).
+- Verified on this VM with the real (unmocked) code path: a
+  GPU-mode merge round now runs `makepaddedseqdb`, dispatches
+  the GPU ungapped prefilter, and fails **only** at CUDA device
+  initialisation ("CUDA driver version is insufficient" — this
+  VM has no usable GPU). The "not a valid GPU database" error
+  is gone; on BJ's machine the probe shows the step past that
+  point executes.
+- CPU mode is untouched: unit tests pin the exact CPU command
+  sequence (no `makepaddedseqdb`, original DBs, no `--gpu`) and
+  the exact GPU sequence (`createdb` ×2, `makepaddedseqdb` ×2,
+  `search` on the padded DBs with `--gpu 1` and
+  `--num-iterations 2`, `convertalis` on the padded DBs), with
+  identical merge results for the same hits.
+
+**What BJ must re-run to confirm:** `scripts/validate_gpu.sh`
+(unchanged — its CPU-vs-`--gpu` matrix comparison is still the
+right check). Expected after this fix: the `--gpu` synthetic
+run exits 0 with 6 core families, and PA/PoCP/AAI are
+byte-identical between the CPU and `--gpu` runs (any difference
+is reported by the script's comparison step). Until that re-run
+lands, the GPU *merge-round* path is "fix implemented and
+VM-verified up to the CUDA boundary; hardware confirmation
+pending BJ" — the easy-cluster GPU path is already
+hardware-validated by the probe above.
 
 ## Item 3 — IQ-TREE 2 for modern-engine tree inference
 
@@ -434,13 +525,34 @@ The differences are the enumerated Item 1 mechanism differences
 playing out at scale — near-identical matrices and counts, not
 identical family sets. Nothing unexplained was found.
 
+**Desktop confirmation (BJ, 2026-12-14).** BJ ran the modern
+engine on the 6-genome set on the desktop (Ryzen 5 5600, all
+cores; `--engine modern --PAMatrix --POCP --AAI --seed 42`):
+**684.14 s total vs the legacy engine's 947 s on the same
+machine — 1.38× faster on clean hardware.** This supersedes
+the VM's contention-skewed 2.06× as the quotable figure; the
+family-identification stage remains the dramatic win, while
+the shared alignment/tree stages dilute the total, as the VM
+table suggested. Core families: **2,700 on the desktop vs
+2,697 in the VM run** — the desktop run used all cores (the VM
+run was `-t 4`); the +3 (0.1%) is attributed to MMseqs2
+thread-count sensitivity at cluster boundaries in the parallel
+clustering. BJ's PoCP confirmation for the desktop modern run
+(headline pair expected ≈0.9271) is **still pending**. BJ's
+desktop test-suite run after the Phase 4 rebuild: **97 passed,
+0 skipped**.
+
 **Per-item outcomes:**
 
 - Item 1 (MMseqs2 modern engine): **done** — synthetic outputs
   identical to legacy; 6-genome outputs concordant as tabulated.
-- Item 2 (MMseqs2-GPU): **plumbing done, hardware validation
-  pending BJ** — `scripts/validate_gpu.sh` on the RTX 5070 Ti
-  (WSL2) is the outstanding step; no GPU result is claimed.
+- Item 2 (MMseqs2-GPU): **plumbing done; hardware validation
+  run by BJ 2026-12-14** — direct GPU probe passed on the
+  RTX 5070 Ti; the GLIMPS `--gpu` run exposed a merge-round
+  bug (unpadded DBs rejected by the GPU prefilter), fixed the
+  same day; BJ's confirmation re-run of
+  `scripts/validate_gpu.sh` is the outstanding step. No GPU
+  result is claimed.
 - Item 3 (IQ-TREE 2): **adopted for the modern engine** — model
   LG+G (deliberate counterpart to PROTCATLG), SH-aLRT/UFBoot
   support pairs (not comparable to RAxML SH values), seed
@@ -459,10 +571,13 @@ enacted; `--engine` still defaults to `legacy`):** switch the
 default to `modern` in a follow-up change, *after* two checks
 that this VM cannot provide: (1) BJ's desktop run of the modern
 engine on the 6-genome set, confirming the speed advantage at
-desktop scale (VM totals are throttled and contention-skewed —
-in particular the modern final-alignment stage number needs a
-clean-machine measurement); (2) the GPU validation script
-(Item 2), since `--gpu` only exists on the modern path. The
+desktop scale — **done 2026-12-14: 684.14 s vs 947 s legacy
+(1.38×), 2,700 core families** (see "Desktop confirmation"
+above; the PoCP spot-check is still pending); (2) the GPU
+validation script (Item 2), since `--gpu` only exists on the
+modern path — **run 2026-12-14: probe passed, merge-round bug
+found and fixed; BJ's confirmation re-run is outstanding**.
+The
 evidence for switching: 2.06× overall and 18× on the
 family-identification stage, core count within +1.9%, PoCP/AAI
 within 0.022/0.017, tree concordant except intra-complex
@@ -480,3 +595,6 @@ without tools/display); Bioconda env **96 passed, 1 skipped**
 (both e2e tests run for real; GUI construction still skips
 headless). Legacy engine behaviour is unchanged throughout
 Phase 4 — every legacy test from Phase 3 passes unmodified.
+**After the Item 2 GPU fix (2026-12-14):** venv **96 passed,
+3 skipped**; Bioconda env **98 passed, 1 skipped** — the +2 in
+each are the new merge-round CPU/GPU command-sequence tests.

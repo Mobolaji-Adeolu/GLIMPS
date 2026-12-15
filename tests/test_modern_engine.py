@@ -186,6 +186,84 @@ def test_merge_round_legacy_rule(tmp_path):
                       [">0001000002", ">0003000001"]]
 
 
+def _recording_merge_run(calls, hits_text):
+    def fake_run(MMseqs, Args, Log_Dir):
+        calls.append(list(Args))
+        if Args[0] == "convertalis":
+            with open(Args[4], "w") as fh:
+                fh.write(hits_text)
+        return ""
+    return fake_run
+
+
+_MERGE_SEQS = {">0001000001": "AAAA", ">0002000001": "AAAT", ">0001000002": "CCCC",
+               ">0003000001": "CCCT", ">0002000002": "GGGG"}
+_MERGE_CLUSTERS = [[">0001000001", ">0002000001"],
+                   [">0001000002", ">0003000001"],
+                   [">0002000002"]]
+_MERGE_HITS = ("0001000001\t0001000001\t1e-50\n"
+               "0001000001\t0001000002\t1e-30\n"
+               "0001000001\t0002000002\t1e-25\n"
+               "0001000002\t0002000002\t1e-10\n")
+_MERGE_EXPECTED = [[">0001000001", ">0002000001", ">0002000002"],
+                   [">0001000002", ">0003000001"]]
+
+
+def test_merge_round_cpu_command_sequence(tmp_path):
+    """CPU mode: the exact pre-fix command sequence — createdb x2,
+    search on the original DBs (no --gpu), convertalis on the
+    original DBs. The GPU fix must not change CPU behaviour at all."""
+    calls = []
+    with mock.patch.object(gp, "_mmseqs_run",
+                           side_effect=_recording_merge_run(calls, _MERGE_HITS)):
+        merged = gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
+                                       [list(c) for c in _MERGE_CLUSTERS],
+                                       _MERGE_SEQS, 4, 2, "cpu", mock.Mock(), 1)
+    assert merged == _MERGE_EXPECTED
+    work = os.path.join(str(tmp_path), "MMseqs_Work", "Merge_Round_1")
+    qdb, tdb = os.path.join(work, "QueryDB"), os.path.join(work, "TargetDB")
+    assert [c[0] for c in calls] == ["createdb", "createdb", "search", "convertalis"]
+    assert calls[0][1:] == [os.path.join(work, "All_Reps.fasta"), tdb]
+    assert calls[1][1:] == [os.path.join(work, "Query_Reps.fasta"), qdb]
+    search = calls[2]
+    assert search[1] == qdb and search[2] == tdb
+    assert search[search.index("--num-iterations") + 1] == "2"
+    assert "--gpu" not in search
+    assert not any(c[0] == "makepaddedseqdb" for c in calls)
+    convertalis = calls[3]
+    assert convertalis[1] == qdb and convertalis[2] == tdb
+
+
+def test_merge_round_gpu_command_sequence(tmp_path):
+    """GPU mode (BJ's RTX 5070 Ti validation failure, PHASE4_NOTES
+    item 2): the GPU prefilter rejects unpadded createdb databases,
+    so both DBs are padded with makepaddedseqdb after createdb and
+    the search and convertalis use the padded DBs; --gpu 1 is passed
+    to the search only, and --num-iterations 2 is kept (iterative
+    profile search is GPU-supported). Merge results are identical
+    to CPU mode for the same hits."""
+    calls = []
+    with mock.patch.object(gp, "_mmseqs_run",
+                           side_effect=_recording_merge_run(calls, _MERGE_HITS)):
+        merged = gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
+                                       [list(c) for c in _MERGE_CLUSTERS],
+                                       _MERGE_SEQS, 4, 2, "gpu", mock.Mock(), 1)
+    assert merged == _MERGE_EXPECTED
+    work = os.path.join(str(tmp_path), "MMseqs_Work", "Merge_Round_1")
+    qdb, tdb = os.path.join(work, "QueryDB"), os.path.join(work, "TargetDB")
+    qpad, tpad = qdb + "_pad", tdb + "_pad"
+    assert [c[0] for c in calls] == ["createdb", "createdb", "makepaddedseqdb",
+                                     "makepaddedseqdb", "search", "convertalis"]
+    assert calls[2][1:] == [qdb, qpad]
+    assert calls[3][1:] == [tdb, tpad]
+    search = calls[4]
+    assert search[1] == qpad and search[2] == tpad
+    assert search[search.index("--gpu") + 1] == "1"
+    assert search[search.index("--num-iterations") + 1] == "2"
+    convertalis = calls[5]
+    assert convertalis[1] == qpad and convertalis[2] == tpad
+
+
 def test_merge_round_no_multi_clusters(tmp_path):
     clusters = [[">0001000001"], [">0002000001"]]
     with mock.patch.object(gp, "_mmseqs_run",

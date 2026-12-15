@@ -1035,12 +1035,34 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
     Hits_TSV = os.path.join(Work_Dir, "Hits.tsv")
     _mmseqs_run(MMseqs, ["createdb", All_Reps_File, Target_DB], Log_Dir)
     _mmseqs_run(MMseqs, ["createdb", Query_File, Query_DB], Log_Dir)
-    Search_Cmd = ["search", Query_DB, Target_DB, Result_DB, os.path.join(Work_Dir, "Search_Tmp"),
+    Search_Query_DB, Search_Target_DB = Query_DB, Target_DB
+    if GPU_Mode == "gpu":
+        # The MMseqs2 GPU prefilter (ungappedprefilter/MARV) refuses
+        # ordinary createdb databases ("Database ... is not a valid
+        # GPU database / Please call: makepaddedseqdb ..."); the
+        # easy-cluster steps above never hit this because easy-cluster
+        # pads internally. Both DBs are therefore reformatted with
+        # makepaddedseqdb before the search. A padded DB holds exactly
+        # the same entries and FASTA IDs as its source (the padding is
+        # intra-sequence: length padding plus tantan masking), so no
+        # synthetic entries can appear in the hits — but the internal
+        # entry order can differ, so convertalis must read the padded
+        # DBs the search actually used, not the originals, or result
+        # indices would resolve to the wrong sequences. Iterative
+        # profile search is GPU-supported (the search workflow keeps
+        # --num-iterations under --gpu and prefilters every iteration,
+        # profiles included, with the ungapped GPU prefilter), so the
+        # search parameters are unchanged. See PHASE4_NOTES.md item 2.
+        Search_Query_DB = Query_DB + "_pad"
+        Search_Target_DB = Target_DB + "_pad"
+        _mmseqs_run(MMseqs, ["makepaddedseqdb", Query_DB, Search_Query_DB], Log_Dir)
+        _mmseqs_run(MMseqs, ["makepaddedseqdb", Target_DB, Search_Target_DB], Log_Dir)
+    Search_Cmd = ["search", Search_Query_DB, Search_Target_DB, Result_DB, os.path.join(Work_Dir, "Search_Tmp"),
                   "--num-iterations", "2", "-e", "1e-5", "--threads", str(Threads)]
     if GPU_Mode == "gpu":
         Search_Cmd += ["--gpu", "1"]
     _mmseqs_run(MMseqs, Search_Cmd, Log_Dir)
-    _mmseqs_run(MMseqs, ["convertalis", Query_DB, Target_DB, Result_DB, Hits_TSV,
+    _mmseqs_run(MMseqs, ["convertalis", Search_Query_DB, Search_Target_DB, Result_DB, Hits_TSV,
                          "--format-output", "query,target,evalue"], Log_Dir)
     Hits = {}
     with open(Hits_TSV, "r") as Hits_File:
