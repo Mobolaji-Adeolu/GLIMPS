@@ -155,7 +155,7 @@ tools env). Suite after this item: **94 passed, 3 skipped** in the
 plain venv (legacy e2e, modern e2e, GUI construction skip);
 **the modern e2e passes for real** in the Bioconda env.
 
-## Item 2 — MMseqs2-GPU: plumbing implemented; hardware validation run by BJ (bug found, fixed, re-run pending)
+## Item 2 — MMseqs2-GPU: plumbing implemented; hardware validation run by BJ (two rounds, two fixes, re-run pending)
 
 **Status: implemented; hardware validation performed by BJ on
 2026-12-14** (see the validation subsection at the end of this
@@ -295,6 +295,65 @@ lands, the GPU *merge-round* path is "fix implemented and
 VM-verified up to the CUDA boundary; hardware confirmation
 pending BJ" — the easy-cluster GPU path is already
 hardware-validated by the probe above.
+
+**Second hardware validation round (BJ, RTX 5070 Ti under
+WSL2, 2026-12-14) — padding fix verified; a build
+kernel-coverage limit found; graceful fallback added.** BJ
+re-ran `scripts/validate_gpu.sh` after the padding fix:
+
+- **The padding fix worked:** the merge-round search now
+  dispatches `ungappedprefilter QueryDB_pad TargetDB_pad ...
+  --gpu 1 --prefilter-mode 1` — the "not a valid GPU database"
+  error is gone and the padded DBs are accepted.
+- **The prefilter then aborts** with "Asynchronous CUDA Error:
+  no kernel image is available for execution on the device
+  /opt/conda/conda-bld/mmseqs2_.../work/lib/libmarv/src/
+  aligners/../pssm.cuh 1051 / Error: Prefilter died", and the
+  GLIMPS `--gpu` run again exits 1 in merge round 1 (the
+  easy-cluster cascade on GPU completed, as did the direct
+  probe).
+- **Interpretation:** the Bioconda mmseqs2 20.ae60e build's GPU
+  PSSM kernels (libmarv) were not compiled for the RTX 5070
+  Ti's Blackwell compute capability (sm_120), so the
+  profile-search kernel has no image for the device. The
+  easy-cluster GPU path works on the same machine (probe
+  EXECUTED OK) — its kernels are covered; the PSSM/profile
+  kernel is not. This is a build/architecture-coverage
+  limitation, not a GLIMPS bug and not a hardware fault. It
+  also refines the round-1 finding: iterative profile search
+  is GPU-supported *by the workflow* (round-1 evidence stands),
+  but this build's PSSM kernel set does not cover Blackwell.
+
+**Fix #2 — graceful per-step fallback (in
+`MMseqs_Merge_Round`).** When the GPU merge-round `search`
+fails, the round retries that search **once on CPU** — the
+original unpadded DBs, no `--gpu`, fresh result/tmp names so
+the crashed attempt's partial state cannot leak in — and
+`convertalis` reads the DBs the successful search used. The
+failure is remembered for the remainder of the run
+(`_Mmseqs_GPU_Search_Unavailable`), so subsequent merge rounds
+go straight to CPU instead of crashing repeatedly. Two lines
+are logged, once, at the failure: "MMseqs GPU merge-round
+search failed (Prefilter died — GPU kernel unavailable for
+this device/build); retrying merge round <N> on CPU." and
+"GPU merge-round search disabled for this run; using CPU for
+remaining merge rounds." Boundaries kept: easy-cluster GPU
+behaviour is unchanged (its kernels work), CPU mode is
+unchanged (a CPU search error still raises `PipelineError` —
+no retry), and unit tests pin all three behaviours (fallback
+completes with the CPU merges; round 2 attempts no GPU search;
+CPU failure still raises) alongside the unchanged CPU/GPU
+command-sequence pins.
+
+**Updated expectation for BJ's re-run:**
+`scripts/validate_gpu.sh` should now show the `--gpu` run
+**exiting 0 with 6 core families and PA/PoCP/AAI
+byte-identical to the CPU run** — with the merge rounds on CPU
+via the fallback and the easy-cluster cascade on GPU. Full
+GPU profile search would need an MMseqs build whose libmarv
+includes Blackwell kernels (a future Bioconda build or the
+official GPU release); evaluating such a build is a future
+item, **not implemented** here.
 
 ## Item 3 — IQ-TREE 2 for modern-engine tree inference
 
@@ -547,12 +606,15 @@ desktop test-suite run after the Phase 4 rebuild: **97 passed,
 - Item 1 (MMseqs2 modern engine): **done** — synthetic outputs
   identical to legacy; 6-genome outputs concordant as tabulated.
 - Item 2 (MMseqs2-GPU): **plumbing done; hardware validation
-  run by BJ 2026-12-14** — direct GPU probe passed on the
-  RTX 5070 Ti; the GLIMPS `--gpu` run exposed a merge-round
-  bug (unpadded DBs rejected by the GPU prefilter), fixed the
-  same day; BJ's confirmation re-run of
-  `scripts/validate_gpu.sh` is the outstanding step. No GPU
-  result is claimed.
+  run by BJ 2026-12-14, two rounds** — direct GPU probe passed
+  on the RTX 5070 Ti; round 1 exposed a merge-round bug
+  (unpadded DBs rejected by the GPU prefilter), fixed the same
+  day; round 2 verified the padding fix and exposed a build
+  kernel-coverage limit (the Bioconda build's libmarv PSSM
+  kernels have no Blackwell/sm_120 image), answered with a
+  graceful per-step CPU fallback for merge-round searches;
+  BJ's confirmation re-run of `scripts/validate_gpu.sh` is
+  the outstanding step. No GPU result is claimed.
 - Item 3 (IQ-TREE 2): **adopted for the modern engine** — model
   LG+G (deliberate counterpart to PROTCATLG), SH-aLRT/UFBoot
   support pairs (not comparable to RAxML SH values), seed
@@ -575,8 +637,11 @@ desktop scale — **done 2026-12-14: 684.14 s vs 947 s legacy
 (1.38×), 2,700 core families** (see "Desktop confirmation"
 above; the PoCP spot-check is still pending); (2) the GPU
 validation script (Item 2), since `--gpu` only exists on the
-modern path — **run 2026-12-14: probe passed, merge-round bug
-found and fixed; BJ's confirmation re-run is outstanding**.
+modern path — **run twice 2026-12-14: probe passed; round 1's
+merge-round padding bug found and fixed; round 2 verified
+that fix and exposed the build's Blackwell PSSM-kernel gap,
+answered with a graceful CPU fallback for merge-round
+searches; BJ's confirmation re-run is outstanding**.
 The
 evidence for switching: 2.06× overall and 18× on the
 family-identification stage, core count within +1.9%, PoCP/AAI
@@ -598,3 +663,7 @@ Phase 4 — every legacy test from Phase 3 passes unmodified.
 **After the Item 2 GPU fix (2026-12-14):** venv **96 passed,
 3 skipped**; Bioconda env **98 passed, 1 skipped** — the +2 in
 each are the new merge-round CPU/GPU command-sequence tests.
+**After the Item 2 GPU fallback fix (2026-12-14, second
+validation round):** venv **99 passed, 3 skipped**; Bioconda
+env **101 passed, 1 skipped** — the +3 in each are the new
+merge-round GPU-failure fallback tests.

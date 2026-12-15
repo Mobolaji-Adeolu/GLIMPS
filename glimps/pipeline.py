@@ -1007,6 +1007,15 @@ def Run_MMseqs_Cascade(Genome_Dir, MMseqs, Log_Dir, ConcatenatedGenomeFile, Conc
     return Clusters
 
 
+# Set the first time a GPU merge-round search fails in this process:
+# some MMseqs2 builds' GPU kernels do not cover every device (BJ's
+# RTX 5070 Ti / Blackwell sm_120 validation: the libmarv PSSM kernel
+# has no image for the device and the prefilter aborts — see
+# PHASE4_NOTES.md item 2). Once set, later merge rounds of the run go
+# straight to the CPU search instead of crashing repeatedly.
+_Mmseqs_GPU_Search_Unavailable = False
+
+
 def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, Genome_Num, Threads, GPU_Mode, Output, Round_Num):
     """One merge round of the modern engine — the analogue of one
     legacy HMM_Clustering round. An MMseqs2 iterative profile search
@@ -1018,7 +1027,14 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
     and whose combined distinct-genome count with the primary is
     strictly less than Genome_Num is merged, and the scan stops.
     Only hits with e-value <= 1e-20 are considered, mirroring the
-    legacy hmmsearch --incE inclusion threshold."""
+    legacy hmmsearch --incE inclusion threshold.
+
+    GPU grace: if the GPU search itself fails (e.g. the build's GPU
+    PSSM kernel has no image for the device), the round's search is
+    retried once on CPU against the original unpadded DBs and the
+    failure is remembered for the rest of the run — a per-step
+    fallback, so the easy-cluster GPU steps are unaffected."""
+    global _Mmseqs_GPU_Search_Unavailable
     Work_Dir = os.path.join(Genome_Dir, "MMseqs_Work", "Merge_Round_" + str(Round_Num))
     if not os.path.exists(Work_Dir):
         os.makedirs(Work_Dir)
@@ -1036,7 +1052,8 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
     _mmseqs_run(MMseqs, ["createdb", All_Reps_File, Target_DB], Log_Dir)
     _mmseqs_run(MMseqs, ["createdb", Query_File, Query_DB], Log_Dir)
     Search_Query_DB, Search_Target_DB = Query_DB, Target_DB
-    if GPU_Mode == "gpu":
+    GPU_Search = GPU_Mode == "gpu" and not _Mmseqs_GPU_Search_Unavailable
+    if GPU_Search:
         # The MMseqs2 GPU prefilter (ungappedprefilter/MARV) refuses
         # ordinary createdb databases ("Database ... is not a valid
         # GPU database / Please call: makepaddedseqdb ..."); the
@@ -1059,9 +1076,29 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
         _mmseqs_run(MMseqs, ["makepaddedseqdb", Target_DB, Search_Target_DB], Log_Dir)
     Search_Cmd = ["search", Search_Query_DB, Search_Target_DB, Result_DB, os.path.join(Work_Dir, "Search_Tmp"),
                   "--num-iterations", "2", "-e", "1e-5", "--threads", str(Threads)]
-    if GPU_Mode == "gpu":
+    if GPU_Search:
         Search_Cmd += ["--gpu", "1"]
-    _mmseqs_run(MMseqs, Search_Cmd, Log_Dir)
+    try:
+        _mmseqs_run(MMseqs, Search_Cmd, Log_Dir)
+    except PipelineError:
+        if not GPU_Search:
+            raise
+        # Graceful per-step fallback (PHASE4_NOTES.md item 2): the
+        # GPU prefilter died — e.g. "no kernel image is available for
+        # execution on the device" when the build's libmarv PSSM
+        # kernels were not compiled for the device's compute
+        # capability. Retry this round's search once on CPU against
+        # the original unpadded DBs, under fresh result/tmp names so
+        # the crashed GPU attempt's partial state cannot leak in, and
+        # remember the failure so later rounds skip the GPU search.
+        _Mmseqs_GPU_Search_Unavailable = True
+        Output.write("MMseqs GPU merge-round search failed (Prefilter died — GPU kernel unavailable for this device/build); retrying merge round " + str(Round_Num) + " on CPU.\n")
+        Output.write("GPU merge-round search disabled for this run; using CPU for remaining merge rounds.\n")
+        Search_Query_DB, Search_Target_DB = Query_DB, Target_DB
+        Result_DB = Result_DB + "_CPU"
+        Search_Cmd = ["search", Query_DB, Target_DB, Result_DB, os.path.join(Work_Dir, "Search_Tmp_CPU"),
+                      "--num-iterations", "2", "-e", "1e-5", "--threads", str(Threads)]
+        _mmseqs_run(MMseqs, Search_Cmd, Log_Dir)
     _mmseqs_run(MMseqs, ["convertalis", Search_Query_DB, Search_Target_DB, Result_DB, Hits_TSV,
                          "--format-output", "query,target,evalue"], Log_Dir)
     Hits = {}
