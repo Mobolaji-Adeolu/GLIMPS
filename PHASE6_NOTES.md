@@ -303,3 +303,79 @@ attempted.
   counts). Legacy engine untouched.
 - Scaling artefacts (datasets, manifests, stage drivers, run logs)
   live in the phase workspace `~/workspace/glimps-phase6/`.
+
+---
+
+# Addendum (2026-12-15): FastTreeMP adoption + MMseqs determinism fix
+
+Both Phase 6 follow-up decisions were adopted on 2026-12-15 and are
+implemented, verified and pushed (commits `fb79346` FastTreeMP,
+`3bbc04c` determinism; remote `91ef9f4` / `c1f2e25`).
+
+## FastTreeMP (shared FastTree stage, both engines)
+
+- Default `--fasttree` is now `FastTreeMP`; the run's thread count is
+  passed via `OMP_NUM_THREADS` (FastTreeMP's actual interface — the
+  binary has no thread flag; the serial binary ignores the variable).
+  The GUI default and the Snakemake manifest probe follow.
+- Verification (stage level, stored baseline alignments, VM and
+  BJ-Desktop): FastTreeMP trees are **byte-identical** to the serial
+  binary's pre-change trees for BOTH engines — legacy alignment
+  sha256 `4766468b…`, modern alignment `cc5ae8d2…`, reproduced exactly
+  on both machines. On the VM the stage took 439–458 s vs 544–560 s
+  serial at 4 threads (the 6-taxon tree search parallelises poorly;
+  the win grows with taxon count — see the reassessment scaling data).
+
+## Determinism fix (modern engine)
+
+Canonical ordering at the three points where MMseqs output order
+leaks into results: (i) `Parse_MMseqs_Clusters` returns clusters
+sorted by representative ID with members representative-first, then
+by ID; (ii) merge rounds sort each query's hits by (e-value, target
+ID) before the greedy scan; (iii) `Calculate_AAI` iterates the
+alignment directory in sorted order (summation order). The legacy
+CD-HIT path is untouched. Two unit tests pin the behaviour.
+
+Verification (6-genome modern set, seed 42, `--PAMatrix --POCP --AAI`):
+
+- VM, two consecutive `-t 4` runs: PA, PoCP, concatenated alignment,
+  FastTree tree and final tree byte-identical; AAI identical after
+  fix (iii) (before it, AAI differed by ≤1 ULP — max 2.2e-16 in 4
+  cells — from summation order alone).
+- BJ-Desktop, two consecutive `-t 12` runs: byte-identical on every
+  output. A `-t 1` run matched the `-t 12` runs on PA/PoCP/AAI,
+  concatenated alignment and the FastTree tree; the final IQ-TREE
+  tree differed only in one SH-aLRT support value (99.7 vs 99.9) —
+  topology and all branch lengths identical. That residual is an
+  IQ-TREE parallel-RELL artefact, not MMseqs jitter.
+- Sort overhead: +0.09 s per 6-genome run measured on the real
+  cascade outputs (~0.004% of runtime).
+- Suites after both changes: VM .venv 103 passed / 6 skipped, VM env
+  105 passed / 4 skipped, desktop env 109 passed.
+
+## New canonical baseline — and its one boundary
+
+Canonical 6-genome modern outcome (VM): **2,683 core families**;
+PoCP headline (Sakai–MG1655) **0.9277546777546778**; PA sha256
+`ee820b16…`, PoCP `b9d3c4f9…`, final tree `bb4950b0…`. This sits
+0.5% below the Phase 4 baseline (2,697) — inside the spirit of the
+old ±0.2% jitter band but below its observed range (2,690–2,700, a
+four-sample estimate); the deterministic e-value-first hit ordering
+legitimately lands on a different merge outcome than any jittered
+run. That shift was expected and approved.
+
+Boundary found during desktop verification: reproducibility holds
+**per input-directory enumeration**. `Process_Genome_Files` assigns
+genome IDs in unsorted `os.listdir` order, which differs between
+filesystems (VM: alphabetical; BJ-Desktop: Sakai first), permuting
+the protein-ID space and hence the clustering outcome (desktop
+native order: 2,693 core families, PoCP headline 0.9268546186826037,
+internally fully reproducible). Proof: a desktop run with the intake
+enumeration sorted (driver-level experiment, no code change)
+reproduced the VM canonical outputs byte-for-byte — PA, PoCP,
+concatenated alignment, FastTree tree and final tree all identical,
+AAI differing only by the deliberate ≤1-ULP summation-order fix.
+Sorting the intake enumeration is the one-line follow-on that would
+make GLIMPS byte-reproducible across machines; it changes genome-ID
+assignment on machines whose enumeration is not already sorted, so
+it is recorded here as a recommendation, not applied.
