@@ -159,6 +159,38 @@ manifest rule. What that genuinely delivers:
   dry-runs a copied wrapper and asserts both rules appear in
   the DAG — passes.
 
+**Post-verification fix (2026-12-14, from BJ's Phase 5
+test):** BJ invoked the wrapper exactly as documented for a
+source checkout — `snakemake -s workflow/Snakefile --cores 6`
+from the repository root (Snakemake 9.24.0) — and it failed
+immediately: the bare `configfile: "config.yaml"` directive
+resolves against the *invocation* working directory, not the
+Snakefile's directory, so Snakemake looked for
+`<repo root>/config.yaml` and raised a WorkflowError. The
+verification above had run from inside `workflow/`, where
+the bare path happens to resolve — a CWD-sensitivity the
+transcript did not cover. Fix: the directive now reads
+`configfile: os.path.join(workflow.basedir, "config.yaml")`,
+which locates the config beside the Snakefile regardless of
+the invocation directory (a `--configfile` on the command
+line still overrides/merges as usual). Verified empirically
+on Snakemake 9.27.2 (this VM) and 9.24.0 (BJ's version, in a
+scratch env): end-to-end synthetic runs pass both from the
+repository root (`-s workflow/Snakefile`, including the
+skip-completed re-run reporting "Nothing to be done") and
+from inside `workflow/` (plain `snakemake`). A regression
+test (`test_snakefile_from_repo_root_without_configfile_flag`)
+now exercises the from-root, no-`--configfile` invocation in
+dry-run mode. Other CWD-sensitive pieces were audited:
+`results_dir`, a relative `glimps_cmd`, and a relative
+`input_dir` are all interpreted against the invocation
+directory (standard Snakemake behaviour, and what the
+from-root transcript expects — `results/` under the root);
+the manifest script and the `conda:` environment file were
+already `workflow.basedir`-joined. The config file's
+comments now state both invocations and these path
+semantics explicitly.
+
 ## Item 6 — Wrap-up
 
 - Suites after all Phase 5 changes: plain venv **100 passed,

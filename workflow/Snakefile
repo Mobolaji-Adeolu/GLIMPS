@@ -20,7 +20,17 @@
 
 import os
 
-configfile: "config.yaml"
+# The config path is joined to workflow.basedir (this Snakefile's
+# directory), NOT left as a bare "config.yaml": Snakemake resolves
+# a bare configfile path against the invocation working directory,
+# so `snakemake -s workflow/Snakefile` from the repository root
+# failed with "Workflow defines configfile config.yaml but it is
+# not present or accessible" (BJ's Phase 5 test, 2026-12-14).
+# The basedir-joined form works from the repository root and from
+# inside workflow/ alike (verified on Snakemake 9.24.0 and
+# 9.27.2). A --configfile given on the command line still
+# overrides/merges as usual.
+configfile: os.path.join(workflow.basedir, "config.yaml")
 
 RESULTS = config.get("results_dir", "results")
 GLIMPS_CMD = config.get("glimps_cmd", "glimps")
