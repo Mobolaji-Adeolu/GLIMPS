@@ -171,7 +171,7 @@ Run `python3 GLIMPS_Pipeline.py -h` for the authoritative list. Summary:
 | `--hmmsearch` | `hmmsearch` | Path to the hmmsearch executable |
 | `--mafft` | `mafft` | Path to the MAFFT executable (`--clustalo` accepted as a deprecated alias) |
 | `--trimal` | `trimal` | Path to the trimAl executable |
-| `--fasttree` | `fasttree` | Path to the FastTree executable |
+| `--fasttree` | `FastTreeMP` | Path to the FastTree executable (OpenMP build by default since Phase 6; thread count via `OMP_NUM_THREADS`) |
 | `--raxml` | `raxmlHPC-PTHREADS` | Path to the RAxML executable (the Bioconda name; the PTHREADS build is required because GLIMPS passes `-T <threads>`) |
 | `--seed` | random | Integer seed for the RAxML tree searches. The seed(s) used are always recorded in `Logs/Pipeline Log.txt`; supply `--seed` to make the RAxML step reproducible |
 | `--engine` | `modern` | Core-genome engine (Phase 4): `modern` uses MMseqs2 cascaded clustering and iterative-search merging for core-genome identification and IQ-TREE 2 for tree inference (see the note below); `legacy` is the validated CD-HIT + HMM + RAxML pipeline, kept for reproducing pre-Phase-4 results. Marker and target-protein modes are unaffected |

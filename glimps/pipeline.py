@@ -258,9 +258,11 @@ def check_arguments():
         "--fasttree",
         action="store",
         type=str,
-        default="fasttree",
+        default="FastTreeMP",
         required=False,
-        help="Path to the fasttree executable",
+        help="Path to the fasttree executable (default: FastTreeMP, the OpenMP build — "
+             "Phase 6 found its tree byte-identical to the serial build's at 6 genomes; "
+             "the run's thread count is passed via OMP_NUM_THREADS)",
     )
     arguments.add_argument(
         "--raxml",
@@ -394,7 +396,7 @@ def default_dependency_args():
     """
     return argparse.Namespace(cdhit="cd-hit", jackhmmer="jackhmmer", hmmbuild="hmmbuild",
                               hmmsearch="hmmsearch", mafft="mafft", trimal="trimal",
-                              fasttree="fasttree", raxml="raxmlHPC-PTHREADS", Threads=0,
+                              fasttree="FastTreeMP", raxml="raxmlHPC-PTHREADS", Threads=0,
                               engine="modern", mmseqs="mmseqs", iqtree="iqtree2", gpu=False)
 
 
@@ -928,9 +930,20 @@ def _mmseqs_run(MMseqs, Args, Log_Dir):
 def Parse_MMseqs_Clusters(Cluster_TSV):
     """Converts an MMseqs easy-cluster <prefix>_cluster.tsv file into a
     nested list of protein families. Each cluster is a list of protein
-    IDs in GLIMPS form ('>' + 10-digit ID), representative first (the
-    .tsv groups rows by representative, whose own row comes first),
-    members in file order, duplicates removed."""
+    IDs in GLIMPS form ('>' + 10-digit ID), representative first,
+    duplicates removed.
+
+    Phase 6 determinism fix (BJ's decision, 2026-12-15): the returned
+    order is canonical — clusters sorted by representative ID, members
+    after the representative sorted by ID. mmseqs easy-cluster at
+    --threads > 1 emits the same row set in varying row order
+    (Phase 6 verified: sorted contents identical, order is not), and
+    the merge rounds' greedy first-hit rule amplifies that jitter
+    into membership differences. Canonicalising here — the single
+    point every cascade step's output flows through — makes the
+    cluster structure a pure function of the TSV's row set, so modern
+    runs are byte-reproducible at any thread count. (Protein IDs are
+    zero-padded, so string order is numeric order.)"""
     Clusters = []
     By_Rep = {}
     with open(Cluster_TSV, "r") as Cluster_File:
@@ -945,7 +958,9 @@ def Parse_MMseqs_Clusters(Cluster_TSV):
                 Clusters.append(By_Rep[Rep])
             if Member not in By_Rep[Rep]:
                 By_Rep[Rep].append(Member)
-    return Clusters
+    Canonical = [[cluster[0]] + sorted(cluster[1:]) for cluster in Clusters]
+    Canonical.sort(key=lambda cluster: cluster[0])
+    return Canonical
 
 
 def Run_MMseqs_EasyCluster(MMseqs, Log_Dir, Input_File, Work_Dir, Name, Threshold, Threads, GPU_Mode):
@@ -1114,6 +1129,15 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
             except ValueError:
                 continue
             Hits.setdefault(">" + parts[0], []).append((">" + parts[1], EValue))
+    # Phase 6 determinism fix (BJ's decision, 2026-12-15): impose a
+    # total order on each query's hits — best e-value first, target ID
+    # as tie-break — before the greedy scan below takes the first
+    # qualifying hit. convertalis output order varies with the search
+    # thread count, so file order cannot be trusted to reproduce; the
+    # e-value ranking also mirrors the legacy engine, whose hmmsearch
+    # output is e-value-ranked.
+    for Query_Hits in Hits.values():
+        Query_Hits.sort(key=lambda hit: (hit[1], hit[0]))
     Merged = [cluster[:] for cluster in Clusters]
     Rep_Index = {cluster[0]: i for i, cluster in enumerate(Clusters)}
     for Primary_Index in Multi_Indices:
@@ -1813,7 +1837,21 @@ def Concatenate_Alignments(Accepted_Proteins, Alignment_Dir, Concatenated_Dir, G
 
 # Phylogenetic tree construction is handled by the following functions
 # TODO Add option to build individual phylogenetic tree for each protein
-def Run_FastTree(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output):
+def _FastTree_Env(Threads):
+    """Environment for a FastTree invocation. FastTreeMP (the default
+    binary since the Phase 6 switch, BJ's decision 2026-12-15) is the
+    OpenMP build of FastTree: it takes no thread-count flag, its
+    thread count is set through OMP_NUM_THREADS — the interface Phase 6
+    measured (OMP_NUM_THREADS=4, tree byte-identical to the serial
+    build). The serial binary simply ignores the variable, so it is
+    set whenever a positive thread count is known."""
+    env = os.environ.copy()
+    if Threads:
+        env["OMP_NUM_THREADS"] = str(Threads)
+    return env
+
+
+def Run_FastTree(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, Threads=None):
     """Builds a phylogenetic tree using FastTree"""
     Input_Alignment = os.path.join(Concatenated_Dir, "Concatenated_Alignment.fasta")
     Output_Tree = os.path.join(Tree_Dir, "FastTree.nwk")
@@ -1831,7 +1869,7 @@ def Run_FastTree(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output):
            Input_Alignment
            ]
     try:
-        FastTree_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True).communicate()[0]
+        FastTree_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True, env=_FastTree_Env(Threads)).communicate()[0]
         if os.path.getsize(Output_Tree) == 0:
             raise subprocess.CalledProcessError(1, str(cmd), str(FastTree_Output))
         else:
@@ -1843,7 +1881,7 @@ def Run_FastTree(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output):
         raise PipelineError("\nFastTree Error. Check Logs.\n")
 
 
-def Run_FastTree_Full(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, GLIMPSe_Output_Dir):
+def Run_FastTree_Full(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, GLIMPSe_Output_Dir, Threads=None):
     """Builds a phylogenetic tree using FastTree and generates statistical branch support"""
     Input_Alignment = os.path.join(Concatenated_Dir, "Concatenated_Alignment.fasta")
     Output_Tree = os.path.join(Tree_Dir, "FastTree.nwk")
@@ -1860,7 +1898,7 @@ def Run_FastTree_Full(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, GLI
            Input_Alignment
            ]
     try:
-        FastTree_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True).communicate()[0]
+        FastTree_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True, env=_FastTree_Env(Threads)).communicate()[0]
         if os.path.getsize(Output_Tree) == 0:
             raise subprocess.CalledProcessError(1, str(cmd), str(FastTree_Output))
         else:
@@ -2320,14 +2358,14 @@ def Core_Pipeline(*args, **kwargs):
         if Fast_Phylogeny:
             Output.write("Building tree using FastTree...\n")
             FastTree_Start = time.time()
-            Run_FastTree_Full(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, GLIMPSe_Output_Dir)
+            Run_FastTree_Full(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, GLIMPSe_Output_Dir, Threads=Threads)
             FastTree_Time = time.time() - FastTree_Start
             RAxML_Time = 0
             Output.write("Phylogenetic tree completed.\n")
         elif Engine == "modern":
             Output.write("Building initial tree using FastTree...\n")
             FastTree_Start = time.time()
-            Run_FastTree(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output)
+            Run_FastTree(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, Threads=Threads)
             FastTree_Time = time.time() - FastTree_Start
             Output.write("Using IQ-TREE to optimize tree...\n")
             IQTree_Start = time.time()
@@ -2337,7 +2375,7 @@ def Core_Pipeline(*args, **kwargs):
         else:
             Output.write("Building initial tree using FastTree...\n")
             FastTree_Start = time.time()
-            Run_FastTree(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output)
+            Run_FastTree(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, Threads=Threads)
             FastTree_Time = time.time() - FastTree_Start
             Output.write("Using RaxML to optimize tree...\n")
             RAxML_Start = time.time()

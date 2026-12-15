@@ -166,6 +166,31 @@ def test_run_fasttree_success(tmp_path, out):
     assert (log_dir / "FastTree.txt").read_text() == "ft-out"
 
 
+def test_run_fasttree_passes_threads_via_omp_env(tmp_path, out):
+    # Phase 6 FastTreeMP switch: the OpenMP build takes its thread
+    # count from OMP_NUM_THREADS, so Run_FastTree must put the run's
+    # thread count into the child environment.
+    tree_dir = tmp_path / "tree"; log_dir = tmp_path / "logs"
+    tree_dir.mkdir(); log_dir.mkdir()
+    (tree_dir / "FastTree.nwk").write_text("(a,b);\n")
+    captured = {}
+
+    class CapturingPopen(FakePopen):
+        def __init__(self, cmd, **kwargs):
+            super().__init__(cmd, **kwargs)
+            captured.update(kwargs)
+
+    with mock.patch.object(gp.subprocess, "Popen", CapturingPopen):
+        gp.Run_FastTree(str(tree_dir), str(tmp_path), "FastTreeMP", str(log_dir), out, Threads=4)
+    assert captured["env"]["OMP_NUM_THREADS"] == "4"
+    captured.clear()
+    with mock.patch.object(gp.subprocess, "Popen", CapturingPopen):
+        gp.Run_FastTree(str(tree_dir), str(tmp_path), "FastTreeMP", str(log_dir), out)
+    # Without a thread count, no override is forced: the child simply
+    # inherits the current environment.
+    assert captured["env"] == dict(os.environ)
+
+
 def test_run_fasttree_empty_tree_raises(tmp_path, out):
     tree_dir = tmp_path / "tree"; log_dir = tmp_path / "logs"
     tree_dir.mkdir(); log_dir.mkdir()

@@ -13,7 +13,7 @@ import sys
 from datetime import datetime, timezone
 
 TOOLS = ["cd-hit", "hmmsearch", "hmmbuild", "jackhmmer", "mafft",
-         "trimal", "fasttree", "raxmlHPC-PTHREADS", "mmseqs", "iqtree2"]
+         "trimal", "FastTreeMP", "raxmlHPC-PTHREADS", "mmseqs", "iqtree2"]
 
 
 def tool_version(tool):
