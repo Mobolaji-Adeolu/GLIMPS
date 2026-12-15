@@ -1493,30 +1493,49 @@ def Determine_Protein_Distribution(Protein_Distribution, Protein_Clusters, Genom
 
 # Alignment and trimming of proteins is handled by the following functions
 def Calculate_AIs(Alignment_Dir, Alignment, AIs):
-    """Calculates Aamino Acid Identity for a given amino acid alignment"""
+    """Calculates Aamino Acid Identity for a given amino acid alignment
+
+    Phase 6: the pair-to-matrix-key lookup is precomputed once per
+    alignment instead of scanning AIs.keys() for every sequence pair,
+    and identities are counted with a generator sum. The lookup table
+    reproduces the legacy scan semantics exactly: a cross-genome pair
+    maps to the unique AIs key holding both genome IDs; a same-genome
+    (paralog) pair maps to the first key in AIs insertion order that
+    contains the genome ID — which is what the legacy scan finds.
+    Results are identical for every input (fuzz-verified, see
+    PHASE6_NOTES.md); only the speed changes."""
     AI_Dict = {}
     Percent_ID = 0.0
     Aligned_Seqs = Parse_Fasta(os.path.join(Alignment_Dir, Alignment))
     Sorted_Seqs = sorted(Aligned_Seqs.keys())
+    First_Key_With = {}
+    for key in AIs.keys():
+        for genome_id in key:
+            if genome_id not in First_Key_With:
+                First_Key_With[genome_id] = key
     for index_1, key_1 in enumerate(Sorted_Seqs):
         for index_2 in range(index_1 + 1,len(Sorted_Seqs)):
             key_2 = Sorted_Seqs[index_2]
-            for key in AIs.keys():
-                if key_1[1:5] in key and key_2[1:5] in key:
-                    identical = 0
-                    length_1 = 0
-                    length_2 = 0
-                    for index, char in enumerate(Aligned_Seqs[key_1]):
-                        if char == Aligned_Seqs[key_2][index]:
-                            if char != "-":
-                                identical += 1
-                        if char != "-":
-                            length_1 += 1
-                        if Aligned_Seqs[key_2][index] != "-":
-                            length_2 += 1
-                    Percent_ID = float(identical) / float(min(length_1, length_2))
-                    AI_Dict[key] = Percent_ID
-                    break
+            genome_1 = key_1[1:5]
+            genome_2 = key_2[1:5]
+            if genome_1 == genome_2:
+                key = First_Key_With.get(genome_1)
+            elif (genome_1, genome_2) in AIs:
+                key = (genome_1, genome_2)
+            elif (genome_2, genome_1) in AIs:
+                key = (genome_2, genome_1)
+            else:
+                key = None
+            if key is None:
+                continue
+            seq_1 = Aligned_Seqs[key_1]
+            seq_2 = Aligned_Seqs[key_2]
+            identical = sum(1 for index, char in enumerate(seq_1)
+                            if char == seq_2[index] and char != "-")
+            length_1 = len(seq_1) - seq_1.count("-")
+            length_2 = len(seq_2) - seq_2.count("-")
+            Percent_ID = float(identical) / float(min(length_1, length_2))
+            AI_Dict[key] = Percent_ID
     Return_List = [Alignment, AI_Dict]
     return Return_List
 
@@ -2019,25 +2038,27 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
 
 
 def GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary):
-    """Renames Sequences in Alignment Files"""
-    for Protein_File in os.listdir(Protein_Dir):
-        with open(os.path.join(Protein_Dir, Protein_File), "r") as ProtIn:
-            Prot_Temp = ProtIn.readlines()
-            for key in Genome_Dictionary:
-                for item in Prot_Temp:
-                    if key in item[1:5]:
-                        Prot_Temp[Prot_Temp.index(item)] = ">" + Genome_Dictionary[key] + "\n"
-        with open(os.path.join(Protein_Dir, Protein_File), "w") as ProtOut:
-            ProtOut.writelines(Prot_Temp)
-    for Alignment_File in os.listdir(Alignment_Dir):
-        with open(os.path.join(Alignment_Dir, Alignment_File), "r") as AlignIn:
-            Align_Temp = AlignIn.readlines()
-            for key in Genome_Dictionary:
-                for item in Align_Temp:
-                    if key in item[1:5]:
-                        Align_Temp[Align_Temp.index(item)] = ">" + Genome_Dictionary[key] + "\n"
-        with open(os.path.join(Alignment_Dir, Alignment_File), "w") as AlignOut:
-            AlignOut.writelines(Align_Temp)
+    """Renames Sequences in Alignment Files
+
+    Phase 6: single pass per file with a dict lookup on line[1:5],
+    replacing the legacy per-genome full rescan of every file (which
+    mutated lines via list.index). Output bytes are unchanged: genome
+    IDs are 4-char strings, so the legacy test `key in line[1:5]` on a
+    4-char slice is equality and a line can match at most one key; a
+    replaced line starts with the genome name and can never match a
+    later key in the legacy rescans. Fuzz-verified byte-identical —
+    see PHASE6_NOTES.md."""
+    for Directory in (Protein_Dir, Alignment_Dir):
+        for File_Name in os.listdir(Directory):
+            File_Path = os.path.join(Directory, File_Name)
+            with open(File_Path, "r") as In_File:
+                Lines = In_File.readlines()
+            for index, line in enumerate(Lines):
+                Genome_Name = Genome_Dictionary.get(line[1:5])
+                if Genome_Name is not None:
+                    Lines[index] = ">" + Genome_Name + "\n"
+            with open(File_Path, "w") as Out_File:
+                Out_File.writelines(Lines)
 
 
 def GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Time, MAFFT_Time, FastTree_Time,
