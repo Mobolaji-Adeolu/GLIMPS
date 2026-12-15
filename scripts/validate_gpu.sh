@@ -112,7 +112,15 @@ run_engine gpu --gpu
 
 echo
 echo "== 5. Output comparison (CPU vs --gpu) =="
-for f in PA_Matrix.tsv PoCP_Matrix.tsv AAI_Matrix.tsv; do
+# PA and PoCP are byte-compared. AAI is compared numerically: its
+# aggregation sums per-family identities in family processing
+# order, which can differ between the CPU and GPU runs (cluster
+# return order), so values may differ by ~1 ULP (machine epsilon)
+# even when the underlying families are identical. AAI passes
+# when the max abs diff is <= 1e-12; the actual max diff is
+# reported. Without python3, AAI falls back to a byte comparison
+# with an explanatory note.
+for f in PA_Matrix.tsv PoCP_Matrix.tsv; do
     a="$WORK/cpu_out/GLIMPSe Output/$f"
     b="$WORK/gpu_out/GLIMPSe Output/$f"
     if [ -f "$a" ] && [ -f "$b" ]; then
@@ -125,6 +133,43 @@ for f in PA_Matrix.tsv PoCP_Matrix.tsv AAI_Matrix.tsv; do
         echo "  $f: missing in one of the runs (check the run logs in $WORK)"
     fi
 done
+
+f=AAI_Matrix.tsv
+a="$WORK/cpu_out/GLIMPSe Output/$f"
+b="$WORK/gpu_out/GLIMPSe Output/$f"
+if [ ! -f "$a" ] || [ ! -f "$b" ]; then
+    echo "  $f: missing in one of the runs (check the run logs in $WORK)"
+elif cmp -s "$a" "$b"; then
+    echo "  $f: byte-identical"
+elif command -v python3 >/dev/null 2>&1; then
+    AAI_VERDICT="$(python3 - "$a" "$b" 1e-12 <<'PYEOF'
+import csv, sys
+def load(path):
+    with open(path) as fh:
+        rows = [r for r in csv.reader(fh, delimiter="\t") if r]
+    header = rows[0][1:]
+    return {row[0]: {col: float(val) for col, val in zip(header, row[1:])}
+            for row in rows[1:]}
+tol = float(sys.argv[3])
+try:
+    ta, tb = load(sys.argv[1]), load(sys.argv[2])
+    if set(ta) != set(tb) or any(set(ta[k]) != set(tb[k]) for k in ta):
+        print("DIFFERS (row/column labels do not match)")
+        sys.exit(0)
+    maxdiff = max(abs(ta[r][c] - tb[r][c]) for r in ta for c in ta[r])
+except Exception as err:
+    print("DIFFERS (could not compare numerically: %s)" % err)
+    sys.exit(0)
+if maxdiff <= tol:
+    print("identical within floating-point tolerance (max abs diff %.3e)" % maxdiff)
+else:
+    print("DIFFERS (max abs diff %.3e exceeds tolerance %.0e — inspect before trusting GPU results; see PHASE4_NOTES.md Item 2)" % (maxdiff, tol))
+PYEOF
+)"
+    echo "  $f: $AAI_VERDICT"
+else
+    echo "  $f: DIFFERS (byte comparison only — python3 unavailable for the numeric tolerance comparison; a ~1 ULP difference is expected from AAI summation order, see PHASE4_NOTES.md Item 2)"
+fi
 
 echo
 echo "== Summary =="

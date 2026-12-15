@@ -155,14 +155,17 @@ tools env). Suite after this item: **94 passed, 3 skipped** in the
 plain venv (legacy e2e, modern e2e, GUI construction skip);
 **the modern e2e passes for real** in the Bioconda env.
 
-## Item 2 — MMseqs2-GPU: plumbing implemented; hardware validation run by BJ (two rounds, two fixes, re-run pending)
+## Item 2 — MMseqs2-GPU: plumbing implemented; hardware validation CLOSED (BJ, RTX 5070 Ti, 2026-12-14)
 
 **Status: implemented; hardware validation performed by BJ on
-2026-12-14** (see the validation subsection at the end of this
-item). The direct GPU probe passed on BJ's hardware; the run
-also exposed a real merge-round bug, fixed below. This VM has
-no GPU, and no GPU *result* (numbers produced by a GPU run) is
-claimed anywhere in this phase.
+2026-12-14 and CLOSED** (see the validation subsections at the
+end of this item — three rounds: a merge-round bug found and
+fixed, a build kernel-coverage limit found and answered with a
+graceful fallback, and a final passing run). The direct GPU
+probe passed on BJ's hardware. This VM has no GPU; the only
+GPU *results* (numbers produced by a GPU run) claimed anywhere
+in this phase are BJ's, reported in the final validation round
+below.
 
 **Implementation:**
 
@@ -198,12 +201,16 @@ directly). It (1) checks `nvidia-smi`, (2) probes a direct
 genuinely GPU-capable build from a CPU-only one, (3) runs the
 modern engine on the synthetic dataset with and without `--gpu`,
 printing the logged compute mode and core counts, and (4) compares
-PA/PoCP/AAI between the two runs byte-for-byte. **Run on this
-(GPU-less) VM as a fallback-path check, it passed end-to-end:**
-`--gpu` logged "no CUDA device detected; falling back to CPU",
-both runs found the 6 core families, and all three matrices were
-byte-identical between the CPU and `--gpu` runs. The GPU
-execution path itself remains **hardware validation pending BJ**.
+PA/PoCP between the two runs byte-for-byte and AAI numerically
+(tolerance 1e-12 — its aggregation sums per-family identities in
+family processing order, so ~1 ULP differences are expected and
+the actual max diff is reported; see the final validation round
+below). **Run on this (GPU-less) VM as a fallback-path check, it
+passed end-to-end:** `--gpu` logged "no CUDA device detected;
+falling back to CPU", both runs found the 6 core families, and
+all three matrices were byte-identical between the CPU and
+`--gpu` runs. At that point the GPU execution path itself
+remained hardware-validation pending; BJ's runs below closed it.
 
 **Tests:** GPU resolution is unit-tested with mocked detection
 (all four branches) in `tests/test_modern_engine.py`, as are the
@@ -347,13 +354,44 @@ command-sequence pins.
 
 **Updated expectation for BJ's re-run:**
 `scripts/validate_gpu.sh` should now show the `--gpu` run
-**exiting 0 with 6 core families and PA/PoCP/AAI
-byte-identical to the CPU run** — with the merge rounds on CPU
-via the fallback and the easy-cluster cascade on GPU. Full
-GPU profile search would need an MMseqs build whose libmarv
-includes Blackwell kernels (a future Bioconda build or the
-official GPU release); evaluating such a build is a future
-item, **not implemented** here.
+**exiting 0 with 6 core families, PA/PoCP byte-identical to
+the CPU run, and AAI identical within floating-point
+tolerance** — with the merge rounds on CPU via the fallback
+and the easy-cluster cascade on GPU. Full GPU profile search
+would need an MMseqs build whose libmarv includes Blackwell
+kernels (a future Bioconda build or the official GPU release);
+evaluating such a build is a future item, **not implemented**
+here.
+
+**Final hardware validation round (BJ, RTX 5070 Ti under
+WSL2, 2026-12-14) — CLOSED.** BJ re-ran
+`scripts/validate_gpu.sh` after fix #2, and the validation
+passed:
+
+- CUDA device visible; direct probe **EXECUTED OK**.
+- CPU run: exit 0, 6 core families. `--gpu` run: **exit 0**,
+  6 core families.
+- **PA_Matrix.tsv and PoCP_Matrix.tsv byte-identical**
+  between the CPU and `--gpu` runs.
+- **AAI_Matrix.tsv differed in exactly two cells by one
+  ULP:** 0.8377777777777778 vs 0.8377777777777777, max abs
+  diff **1.1102230246251565e-16** (machine epsilon). This is
+  floating-point summation order in the AAI aggregation: its
+  per-family identity terms are summed in family processing
+  order, which can differ between the CPU and GPU runs
+  because MMseqs cluster return order differs; the family
+  memberships are identical, as the byte-identical PA matrix
+  proves. The script's AAI comparison accordingly uses a
+  1e-12 numeric tolerance and reports the actual max diff
+  (PA/PoCP remain byte-compared).
+- As designed, the merge rounds ran on CPU via the
+  Blackwell fallback (fix #2) while the easy-cluster cascade
+  ran on GPU.
+
+**Item 2 is closed:** the `--gpu` path is hardware-validated
+on Blackwell with the documented graceful fallback. Full-GPU
+profile search awaits an MMseqs build whose libmarv includes
+Blackwell kernels (future evaluation, above).
 
 ## Item 3 — IQ-TREE 2 for modern-engine tree inference
 
@@ -605,16 +643,17 @@ desktop test-suite run after the Phase 4 rebuild: **97 passed,
 
 - Item 1 (MMseqs2 modern engine): **done** — synthetic outputs
   identical to legacy; 6-genome outputs concordant as tabulated.
-- Item 2 (MMseqs2-GPU): **plumbing done; hardware validation
-  run by BJ 2026-12-14, two rounds** — direct GPU probe passed
+- Item 2 (MMseqs2-GPU): **done — hardware validation CLOSED
+  by BJ 2026-12-14, three rounds** — direct GPU probe passed
   on the RTX 5070 Ti; round 1 exposed a merge-round bug
   (unpadded DBs rejected by the GPU prefilter), fixed the same
   day; round 2 verified the padding fix and exposed a build
   kernel-coverage limit (the Bioconda build's libmarv PSSM
   kernels have no Blackwell/sm_120 image), answered with a
   graceful per-step CPU fallback for merge-round searches;
-  BJ's confirmation re-run of `scripts/validate_gpu.sh` is
-  the outstanding step. No GPU result is claimed.
+  the final re-run passed: both runs exit 0 with 6 core
+  families, PA/PoCP byte-identical, AAI identical within
+  1 ULP (max abs diff 1.1e-16, summation order). See Item 2.
 - Item 3 (IQ-TREE 2): **adopted for the modern engine** — model
   LG+G (deliberate counterpart to PROTCATLG), SH-aLRT/UFBoot
   support pairs (not comparable to RAxML SH values), seed
@@ -637,11 +676,13 @@ desktop scale — **done 2026-12-14: 684.14 s vs 947 s legacy
 (1.38×), 2,700 core families** (see "Desktop confirmation"
 above; the PoCP spot-check is still pending); (2) the GPU
 validation script (Item 2), since `--gpu` only exists on the
-modern path — **run twice 2026-12-14: probe passed; round 1's
+modern path — **closed 2026-12-14: probe passed; round 1's
 merge-round padding bug found and fixed; round 2 verified
 that fix and exposed the build's Blackwell PSSM-kernel gap,
 answered with a graceful CPU fallback for merge-round
-searches; BJ's confirmation re-run is outstanding**.
+searches; the final re-run passed (both runs exit 0, PA/PoCP
+byte-identical, AAI within 1 ULP)**. Both checks are now
+complete; the recommendation stands for BJ's decision.
 The
 evidence for switching: 2.06× overall and 18× on the
 family-identification stage, core count within +1.9%, PoCP/AAI
@@ -667,3 +708,7 @@ each are the new merge-round CPU/GPU command-sequence tests.
 validation round):** venv **99 passed, 3 skipped**; Bioconda
 env **101 passed, 1 skipped** — the +3 in each are the new
 merge-round GPU-failure fallback tests.
+**GPU validation close-out (2026-12-14, final round):**
+script/docs only (the `validate_gpu.sh` AAI tolerance
+comparison and this Item 2 record) — venv suite unchanged at
+**99 passed, 3 skipped**.
