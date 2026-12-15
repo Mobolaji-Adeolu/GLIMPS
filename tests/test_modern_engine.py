@@ -85,6 +85,29 @@ def test_parse_mmseqs_clusters(tmp_path):
     assert clusters == [[">0001000001", ">0002000001"], [">0001000002"]]
 
 
+def test_parse_mmseqs_clusters_row_order_invariant(tmp_path):
+    # Phase 6 determinism fix: easy-cluster at --threads > 1 emits the
+    # same rows in varying order; the parser's canonical ordering must
+    # make the result a pure function of the row set.
+    rows = ["0001000002\t0001000002",
+            "0001000002\t0003000001",
+            "0001000001\t0001000001",
+            "0001000001\t0002000001"]
+    expected = [[">0001000001", ">0002000001"],
+                [">0001000002", ">0003000001"]]
+    tsv = tmp_path / "cluster.tsv"
+    tsv.write_text("\n".join(rows) + "\n")
+    assert gp.Parse_MMseqs_Clusters(str(tsv)) == expected
+    # A different emission order of the same rows — including member
+    # rows preceding their representative's own row — parses the same.
+    shuffled = ["0001000001\t0002000001",
+                "0001000002\t0003000001",
+                "0001000001\t0001000001",
+                "0001000002\t0001000002"]
+    tsv.write_text("\n".join(shuffled) + "\n")
+    assert gp.Parse_MMseqs_Clusters(str(tsv)) == expected
+
+
 # --- easy-cluster wrapper ------------------------------------------------------
 def _fake_check_output_factory(captured):
     def fake_check_output(cmd, **kwargs):
@@ -198,6 +221,37 @@ def test_merge_round_legacy_rule(tmp_path):
                                        clusters, seqs, 4, 2, "cpu", mock.Mock(), 1)
     assert merged == [[">0001000001", ">0002000001", ">0002000002"],
                       [">0001000002", ">0003000001"]]
+
+
+def test_merge_round_hit_order_deterministic(tmp_path):
+    # Phase 6 determinism fix: convertalis row order varies with
+    # thread count, and the greedy rule merges the FIRST qualifying
+    # hit — so the round imposes (e-value, target) order. Cluster 0
+    # (genomes {1,2}) has two qualifying secondaries: cluster 3
+    # (genome {3}, e-value 1e-25) and cluster 2 (genome {2}, e-value
+    # 1e-30). Whichever row order the file uses, the better e-value
+    # (cluster 2) must be the one merged.
+    seqs = {">0001000001": "AAAA", ">0002000001": "AAAT", ">0001000002": "CCCC",
+            ">0003000001": "CCCT", ">0002000002": "GGGG", ">0003000002": "TTTT"}
+    clusters = [[">0001000001", ">0002000001"],
+                [">0001000002", ">0003000001"],
+                [">0002000002"],
+                [">0003000002"]]
+    expected = [[">0001000001", ">0002000001", ">0002000002"],
+                [">0001000002", ">0003000001"],
+                [">0003000002"]]
+    hits_a = ("0001000001\t0001000001\t1e-50\n"
+              "0001000001\t0003000002\t1e-25\n"
+              "0001000001\t0002000002\t1e-30\n")
+    hits_b = ("0001000001\t0002000002\t1e-30\n"
+              "0001000001\t0003000002\t1e-25\n"
+              "0001000001\t0001000001\t1e-50\n")
+    for hits in (hits_a, hits_b):
+        with mock.patch.object(gp, "_mmseqs_run", side_effect=_merge_side_effect(hits)):
+            merged = gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
+                                           [c[:] for c in clusters], seqs, 4, 2, "cpu",
+                                           mock.Mock(), 1)
+        assert merged == expected
 
 
 def _recording_merge_run(calls, hits_text):

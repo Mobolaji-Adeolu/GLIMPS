@@ -1575,7 +1575,14 @@ def Calculate_AAI(Alignment_Dir, Genome_Dictionary, Log_Dir, GLIMPSe_Output_Dir,
     Accepted_Filetypes = [".fasta", ".fsa", ".faa", ".fas"]
     AIPool = multiprocessing.Pool(Threads)
     AIQueue = []
-    for Alignment in os.listdir(Alignment_Dir):
+    # Phase 6 determinism fix (BJ's decision, 2026-12-15): iterate in
+    # sorted filename order. The per-genome-pair identity lists are
+    # averaged in queue order, and os.listdir order follows the
+    # alignment files' completion order, which varies run to run —
+    # leaving the AAI matrix differing by ~1 ULP between otherwise
+    # identical runs. Sorting fixes the summation order (values move
+    # by at most 1 ULP; PA/PoCP/tree outputs are unaffected).
+    for Alignment in sorted(os.listdir(Alignment_Dir)):
         if os.path.splitext(Alignment)[1].lower() in Accepted_Filetypes:
             AIQueue.append(AIPool.apply_async(func=Calculate_AIs, args=(Alignment_Dir, Alignment, AIs)))
     AIOut = [result.get() for result in AIQueue]
