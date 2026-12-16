@@ -379,3 +379,136 @@ Sorting the intake enumeration is the one-line follow-on that would
 make GLIMPS byte-reproducible across machines; it changes genome-ID
 assignment on machines whose enumeration is not already sorted, so
 it is recorded here as a recommendation, not applied.
+
+# Addendum 2 (2026-12-15): reassessment follow-ups applied
+
+BJ's decision after the reassessment (PHASE6_REASSESSMENT.md):
+"Push the reassessment and apply the recommended fixes." Applied,
+each as its own commit with the suites run after it (BJ's standing
+rule). Framing (BJ, 2026-12-15): GLIMPS is primarily built for
+**25–150 taxa**; scaling recommendations are judged on speed in
+that range, and small-N results are anchors, not the design point.
+
+## Fixes applied
+
+1. **Sorted genome intake** (reassessment rec 2). `Process_Genome_
+   Files` now enumerates `sorted(os.listdir(...))`. This closes the
+   boundary recorded in the addendum above: ID assignment is now a
+   pure function of file names on every filesystem. Scale-neutral.
+   New unit test pins the assignment against a mocked unsorted
+   listdir. (Commit c57c20d.)
+2. **Modern IQ-TREE model LG+G → LG+F+I+G4** (rec 8). ModelFinder
+   winner on the test supermatrix (224 models; BIC 8,593,436 vs
+   LG+G4 8,622,373; ΔBIC ≈ 28,900, mostly the +F frequencies).
+   The fit gain grows with sites × taxa, i.e. with exactly the
+   25–150 range; per-evaluation cost rises modestly (see the
+   verification run below). Legacy does not use IQ-TREE.
+   (Commit 9af21c6.)
+3. **Modern engine drops the trimAl stage** (rec 4). "Trim" mode in
+   the modern engine now concatenates the raw MAFFT alignments
+   (`Use_Raw` flag on Concatenate/Insert_Filler; `Untrimmed` log
+   branch). Trimming bought no supported split at -gt 0.5,
+   -automated1 or -gt 0.9, cost a stage growing with families ×
+   sites, and -gt 0.9 silently deleted a family outright. Scope
+   note: rec 4 is unscoped in the reassessment, but this round's
+   constraint was legacy-unchanged, so the drop is modern-only;
+   the legacy Trim/Weight paths are byte-identical to before. The
+   modern Polymorphic invariant-removal lived inside the trimming
+   stage and goes with it. One cost moves downstream: the
+   supermatrix grows ~4–5% (899,472 sites here vs ~863k trimmed),
+   which IQ-TREE pays for. (Commit 6e0a01d.)
+
+## FastTree drop: SCALE-GATED, HELD (rec 3 not applied)
+
+Rec 3 itself was contingent on a ≥15-taxon confirmation. BJ's gate:
+proceed only if IQ-TREE without a starting tree is not slower at
+scale. The confirmation was attempted on the largest available
+supermatrix — the VM 25-genome study set (25 taxa, 747,487 sites,
+squarely in the target range) — and **could not be completed on
+the dev VM**:
+
+- The scale25 study never produced a FastTree tree (its tree stage
+  was killed in Phase 6), so the starting tree had to be generated:
+  FastTreeMP with the pipeline's exact flags took >54 min without
+  finishing (attempt 1 killed by a VM restart at ~1,476 s in the
+  ML-lengths phase; attempt 2 stopped at 3,264 s in ML-NNI round
+  3 of 9 when the gate was called). The FastTree stage alone is a
+  ~1–2 h VM cost at 25 taxa (desktop anchor: 948 s at 15 taxa).
+- The no-start IQ-TREE arm (LG+F+I+G4, -B 1000, --alrt 1000) died
+  ~1 min in during +I+G parameter optimisation, before any timing
+  could be taken; with the starting tree ungenerated, the
+  with-start arm could not run at all. Two full arms at this scale
+  are multi-hour VM jobs each, across a VM that restarts every
+  1–2 h.
+
+Verdict: no evidence that no-start is not slower at 25–150 taxa,
+so per the gate the drop is **held** — FastTreeMP stays in the
+modern engine (and legacy, unchanged). The price of the hold is
+bounded and known: the FastTree stage's superlinear cost stays in
+the run. Revisit when the pair of arms can be run on hardware
+that finishes them (e.g. the desktop at 12 threads), or with a
+deliberately reduced bootstrap count for the comparison only.
+Gate artefacts: `~/workspace/glimps-phase6/gate25/` (supermatrix,
+driver, logs).
+
+## What these fixes do and don't do at 25–150 taxa
+
+- **IQ-TREE remains the dominant cost in the target range**
+  (reassessment §3/§6) and none of these fixes changes that:
+  at 25 taxa the tree stage is the run. Rec 6 stands as the open
+  scaling item (price reduced bootstrap counts, `-bnni`, or a
+  FastTree-only exploratory mode before any 50–100-genome work).
+- The trimAl drop removes one families × sites stage entirely
+  but hands ~4–5% more sites to IQ-TREE; net effect at scale is
+  roughly neutral-to-positive on time and positive on data
+  retention (no silent family loss).
+- LG+F+I+G4 buys fit quality (ΔBIC ≈ 28,900 at 6 taxa; the gap
+  grows with sites) at a per-evaluation cost increase visible in
+  the 6-taxon run below (IQ-TREE 534.2 s pre-fix profile →
+  1,942.44 s, confounded by the +4.2% untrimmed sites and VM
+  contention; the honest reading is "materially slower per run at
+  small N, in exchange for the model the data actually supports" —
+  at 25–150 taxa the alternative is running the wrong model for
+  hours, not minutes).
+- The intake sort and determinism fix together make results
+  reproducible by construction at any scale, which is the
+  precondition for trusting any future at-scale comparison.
+
+## Correctness standard (supersedes the Phase 6 gate)
+
+Per reassessment rec 1, byte-equivalence to legacy/Phase 4 outputs
+is **retired as the primary gate** for engine work. The standard
+is now: (a) split-level agreement with the reference topology
+(RF ≤ 2 on the test set, E. coli/Shigella complex declared
+unresolved), (b) PA/PoCP/AAI agreement within stated tolerances,
+(c) byte-identity only as an environment-fixed regression check.
+
+## Verification run — new modern canonical baseline
+
+Full modern-engine run, final code, VM, 6-genome Phase 4 reference
+set, `--PAMatrix --POCP --AAI -t 4 --seed 42` (wall 3,678 s;
+artefacts in `~/workspace/glimps-phase6/verify_final/`):
+
+- **Core families: 2,683** — identical to the pre-fix canonical
+  baseline (the VM's enumeration was already sorted, so the
+  intake fix is a no-op here, as designed).
+- **PoCP headline (Sakai–MG1655): 0.9277546777546778** —
+  byte-identical to canonical. PA/PoCP matrices unchanged.
+- **AAI:** max abs diff vs canonical 3.3e-15 (Sakai–Shigella) —
+  within the ≤1e-12 tolerance; AAI is computed on the untrimmed
+  alignments now, so exact agreement was not expected and the
+  near-identity reflects how little -automated1 removed here.
+- **Final tree: RF = 0 vs the pre-fix canonical tree** — all
+  three splits identical ({Klebsiella,Yersinia}, {K,Y,Salmonella},
+  {Sakai,Shigella}), supports 100/100 throughout. The model
+  change moved branch lengths only, as the reassessment predicted.
+- Supermatrix: 899,472 sites (untrimmed) vs ~863k trimmed.
+- Stage times vs the pre-fix Phase 6 profile (same VM, -t 4):
+  family ID 210.97 s (profile 208.1), MAFFT 1,031.08 s (978.3),
+  FastTreeMP 480.1 s (serial FastTree was 543.9; the MP switch
+  predates this round), IQ-TREE 1,942.44 s (534.2 — LG+F+I+G4
+  plus +4.2% sites; see the caveat above), total pipeline
+  3,676.09 s (2,285.5 — the delta is the IQ-TREE model cost).
+- Suites on final code: venv 106 passed / 6 skipped; micromamba
+  env 108 passed / 4 skipped (baseline 103/6 and 105/4; +3 tests:
+  sorted intake, raw concatenation, untrimmed log branch).

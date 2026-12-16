@@ -36,7 +36,7 @@ Given a folder of protein sequence files — one per genome — GLIMPS will:
     - automatically, as a **core genome**,
     - from a **target protein** FASTA file you supply, or
     - from a predefined **PhyEco marker protein** set.
-2. Align each protein family and trim or weight the alignments.
+2. Align each protein family; the legacy engine then trims or weights the alignments, the modern engine concatenates them untrimmed.
 3. Concatenate the alignments into a single **supermatrix**.
 4. Build a **phylogenetic tree** from that supermatrix.
 5. Optionally produce comparative genomic matrices:
@@ -60,8 +60,8 @@ Early versions of the pipeline were already used to produce phylogenomic trees i
 | 2c. Marker mode | Predefined PhyEco marker HMM profiles are searched against all input proteins | HMMER (`hmmsearch`) |
 | 3. Filtering | Families are filtered by distribution across genomes, and optionally to single-copy homologs only; paralogous copies beyond the first per genome are removed | GLIMPS |
 | 4. Alignment | Each retained family is aligned | MAFFT |
-| 5. Alignment filtering | Alignments are trimmed, or weighted, optionally keeping only polymorphic (variable) amino acid positions | trimAl |
-| 6. Concatenation | Trimmed/weighted alignments are concatenated; genomes missing from a family are padded with gaps (`-`) | GLIMPS |
+| 5. Alignment filtering | Legacy engine: alignments are trimmed, or weighted, optionally keeping only polymorphic (variable) amino acid positions. Modern engine: this stage is skipped — the raw alignments are concatenated (the trimAl stage was dropped in the Phase 6 follow-ups; see `PHASE6_NOTES.md`) | trimAl (legacy only) |
+| 6. Concatenation | Trimmed/weighted (legacy) or raw (modern) alignments are concatenated; genomes missing from a family are padded with gaps (`-`) | GLIMPS |
 | 7. Phylogeny | An initial maximum-likelihood tree is built, then optionally optimised | FastTree, then RAxML |
 | 8. Matrices | PA, POCP and AAI matrices are calculated, if requested | GLIMPS |
 
@@ -164,7 +164,7 @@ Run `python3 GLIMPS_Pipeline.py -h` for the authoritative list. Summary:
 | `--Fast_Cluster` | off | Skip the HMM-based iterative clustering steps after CD-HIT during core genome identification |
 | `--Fast_Phylogeny` | off | Skip the RAxML tree-building step after FastTree |
 | `--No_Tree` | off | Skip all phylogenetic tree building |
-| `--Polymorphic` | off | Trim invariant (non-polymorphic) sites from multiple sequence alignments before phylogeny. Only applied when `--Alignment_Filtering` is `Trim`; it is silently ignored in `Weight` mode |
+| `--Polymorphic` | off | Trim invariant (non-polymorphic) sites from multiple sequence alignments before phylogeny. Legacy engine only: applied when `--Alignment_Filtering` is `Trim`; silently ignored in `Weight` mode, and the modern engine does not apply it at all (its trimAl stage is dropped) |
 | `--cdhit` | `cd-hit` | Path to the CD-HIT executable |
 | `--jackhmmer` | `jackhmmer` | Path to the jackhmmer executable |
 | `--hmmbuild` | `hmmbuild` | Path to the hmmbuild executable |
@@ -185,7 +185,7 @@ Notes:
 - **How&#32;`-d`&#32;is actually applied:** in automatic core mode, families have already been de-duplicated to at most one protein per genome before the threshold is applied, so `-d` behaves as documented. In target and marker modes, the code compares the *number of proteins* in a family against `number of genomes × d` — a family with several copies in only a few genomes can therefore pass the threshold. Treat `-d` in those modes as a protein-count threshold, not a genome-distribution guarantee.
 - Neither `-p` nor `-m` given means automatic core genome identification.
 - The RAxML optimisation uses the `PROTCATLG` model, seeded from the FastTree tree, followed by an SH-like support calculation. By default the two RAxML searches use independent random seeds chosen at run time; the seeds and the full RAxML command lines are recorded in `Logs/Pipeline Log.txt` (and `Logs/RAxML.txt`). Pass `--seed N` to use a fixed seed for both searches and make the RAxML step reproducible.
-- **Modern engine (`--engine modern`, Phase 4):** core-genome identification uses MMseqs2 — a cascaded `easy-cluster` at the legacy 0.9/0.8/0.7/0.6 thresholds followed by two iterative-profile-search merge rounds applying the legacy merge rule — and the tree stage optimises the FastTree tree with IQ-TREE 2 (model `LG+G`; branch supports are SH-aLRT / ultrafast-bootstrap pairs, *not* RAxML SH values, so `Final_Tree.nwk` node labels differ in kind from legacy runs). `--seed` maps to IQ-TREE's `--seed` and is recorded in the Pipeline Log the same way. The modern engine is the default (BJ's decision, 2026-12-14); the legacy engine remains fully supported via `--engine legacy`; the comparison evidence is in `PHASE4_NOTES.md`.
+- **Modern engine (`--engine modern`, Phase 4):** core-genome identification uses MMseqs2 — a cascaded `easy-cluster` at the legacy 0.9/0.8/0.7/0.6 thresholds followed by two iterative-profile-search merge rounds applying the legacy merge rule — and the tree stage optimises the FastTree tree with IQ-TREE 2 (model `LG+F+I+G4` since the Phase 6 follow-ups — the ModelFinder winner over the Phase 4 `LG+G`; branch supports are SH-aLRT / ultrafast-bootstrap pairs, *not* RAxML SH values, so `Final_Tree.nwk` node labels differ in kind from legacy runs). The modern engine does not trim alignments: in `Trim` filtering mode it concatenates the raw MAFFT alignments (the trimAl stage was dropped in the Phase 6 follow-ups; the legacy engine still trims). Dropping the FastTree starting tree was evaluated and **held** — the 6-taxon evidence did not extend to a completed at-scale (25-taxon) confirmation, so the modern engine keeps it; see `PHASE6_NOTES.md`. `--seed` maps to IQ-TREE's `--seed` and is recorded in the Pipeline Log the same way. The modern engine is the default (BJ's decision, 2026-12-14); the legacy engine remains fully supported via `--engine legacy`; the comparison evidence is in `PHASE4_NOTES.md`.
 - **Exit status:** the command-line pipeline exits `0` on success and `1` on failure, printing the same error message as before to stderr — so scripts and CI can rely on the exit code. (Earlier versions exited `0` even when a run failed.)
 
 ## The three modes of analysis
@@ -226,7 +226,7 @@ python3 GLIMPS_UI.py
     - Dependencies: the path to each external tool
 5. **Run Pipeline.** Progress and errors are shown in the window's output pane (errors in red). A **Close GLIMPS** button appears while the pipeline is running. On a successful run the GUI shows a completion message and automatically opens the output folder in your file manager.
 
-Two GUI limitations to know about: the GUI always uses `Trim` alignment filtering — the `Weight` method is only available from the command line — and the GUI has no separate settings file, so settings are not saved between sessions. Otherwise the GUI and the command line run the same pipeline.
+Two GUI limitations to know about: the GUI always uses `Trim` alignment filtering — the `Weight` method is only available from the command line (and under the default modern engine, `Trim` no longer trims: the trimAl stage is dropped, so GUI runs concatenate the raw alignments) — and the GUI has no separate settings file, so settings are not saved between sessions. Otherwise the GUI and the command line run the same pipeline.
 
 ## Output files
 
@@ -243,7 +243,7 @@ Output/
 ├── Data/
 │   ├── Genomes/             Pre-processed genome files, plus the concatenated file and cluster files
 │   ├── Proteins/            One FASTA file per identified protein family
-│   ├── Protein Alignments/  Per-family alignments, plus Trimmed_/Weighted_ versions
+│   ├── Protein Alignments/  Per-family alignments, plus Trimmed_/Weighted_ versions (legacy filtering; modern runs keep only the raw alignments)
 │   ├── Concatenated Alignments/     Concatenated_Alignment.fasta (working copy)
 │   └── Phylogenetic Trees/  FastTree.nwk and RAxML working/output files
 └── Logs/

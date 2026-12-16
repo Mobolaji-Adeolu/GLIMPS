@@ -6,6 +6,21 @@ release was **v0.8**; the modernised Python 3 port is released as
 `PHASE2_NOTES.md`, `PHASE3_NOTES.md`, `PHASE4_NOTES.md` and
 `PHASE5_NOTES.md`.
 
+## [Unreleased] — Phase 6 follow-ups (2026-12-15)
+
+- **Sorted genome intake:** genome IDs are assigned in sorted
+  file-name order (was raw `os.listdir` order), making runs
+  byte-reproducible across machines/filesystems.
+- **Modern engine:** IQ-TREE model `LG+G` → `LG+F+I+G4`
+  (ModelFinder winner, ΔBIC ≈ 28,900; identical splits, better fit).
+- **Modern engine:** the trimAl stage is dropped — `Trim` mode
+  concatenates the raw MAFFT alignments. Trimming bought no
+  supported split at any stringency tested and cost a full stage.
+- **Modern engine:** dropping the FastTree starting tree was
+  evaluated and held pending a completed at-scale confirmation
+  (25–150 taxa is GLIMPS's target range); FastTreeMP stays.
+- Detail: `PHASE6_NOTES.md` addendum and `PHASE6_REASSESSMENT.md`.
+
 ## [1.0.0] — 2026-12-14
 
 The Python 3 revival of the 2016 pipeline (Phases 1–4), in four
