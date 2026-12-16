@@ -459,7 +459,15 @@ def Process_Genome_Files(Input_Dir, Genome_Dir, Log_Dir, Output):
     AllGenomeProts = []
     Genomes = []
     Accepted_Filetypes = [".fasta", ".fsa", ".faa", ".fas"]
-    for fasta in os.listdir(Input_Dir):
+    # Sorted enumeration (Phase 6 reassessment recommendation 2, BJ's
+    # decision 2026-12-15): genome IDs are assigned in this order, and
+    # raw os.listdir order is filesystem-dependent — unsorted intake
+    # made cross-machine runs assign different IDs to the same genomes
+    # (desktop 2,693 vs VM 2,683 core families before the determinism
+    # work). Sorting makes ID assignment a pure function of the file
+    # names; the verification showed sorted intake reproducing the
+    # canonical outputs byte-for-byte across machines.
+    for fasta in sorted(os.listdir(Input_Dir)):
         if os.path.splitext(fasta)[1].lower() in Accepted_Filetypes:
             Genomes.append(fasta)
         else:
@@ -1776,10 +1784,17 @@ def Create_Trimmed_Alignments(Alignment_Dir, Accepted_Proteins, TrimAl, Polymorp
                 for key in Align_In:
                     Align_Out.write(key + "\n" + Align_In[key] + "\n")
 
-def Insert_Filler_Sequences(Accepted_Proteins, Alignment_Dir, Genome_Dictionary):
-    """Inserts blank sequences from organisms missing in an alignment"""
+def Insert_Filler_Sequences(Accepted_Proteins, Alignment_Dir, Genome_Dictionary, Use_Raw=False):
+    """Inserts blank sequences from organisms missing in an alignment
+
+    Use_Raw (Phase 6 follow-up): read the unmodified MAFFT alignment
+    files instead of the Weighted_/Trimmed_ derivatives — used by the
+    modern engine, whose trimAl stage is dropped. Default False keeps
+    the legacy file selection exactly as before."""
     for alignment in Accepted_Proteins:
-        if os.path.exists(os.path.join(Alignment_Dir, "Weighted_" + alignment)):
+        if Use_Raw:
+            Alignment_File = alignment
+        elif os.path.exists(os.path.join(Alignment_Dir, "Weighted_" + alignment)):
             Alignment_File = "Weighted_" + alignment
         else:
             Alignment_File = "Trimmed_" + alignment
@@ -1807,15 +1822,19 @@ def Insert_Filler_Sequences(Accepted_Proteins, Alignment_Dir, Genome_Dictionary)
                         Align.write(filler)
 
 
-def Concatenate_Alignments(Accepted_Proteins, Alignment_Dir, Concatenated_Dir, Genome_Dictionary, GLIMPSe_Output_Dir, Output):
-    """Concatenates all trimmed/weighted alignments"""
-    Insert_Filler_Sequences(Accepted_Proteins, Alignment_Dir, Genome_Dictionary)
+def Concatenate_Alignments(Accepted_Proteins, Alignment_Dir, Concatenated_Dir, Genome_Dictionary, GLIMPSe_Output_Dir, Output, Use_Raw=False):
+    """Concatenates all trimmed/weighted alignments (or, with
+    Use_Raw=True, the raw MAFFT alignments — modern engine, Phase 6
+    follow-up)"""
+    Insert_Filler_Sequences(Accepted_Proteins, Alignment_Dir, Genome_Dictionary, Use_Raw=Use_Raw)
     Alignment_Length = 0
     Concatenated_Sequence = {}
     Genome_IDs = Genome_Dictionary.keys()
     Current_ID = ""
     for alignment in Accepted_Proteins:
-        if os.path.exists(os.path.join(Alignment_Dir, "Weighted_" + alignment)):
+        if Use_Raw:
+            Alignment_File = alignment
+        elif os.path.exists(os.path.join(Alignment_Dir, "Weighted_" + alignment)):
             Alignment_File = "Weighted_" + alignment
         else:
             Alignment_File = "Trimmed_" + alignment
@@ -2026,8 +2045,13 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
     """Optimizes FastTree phylogeny using IQ-TREE 2 (Phase 4 modern engine).
 
     Deliberate counterparts of the legacy Run_RAxML choices, documented
-    in PHASE4_NOTES.md: the model is LG+G (the legacy PROTCATLG does
-    not exist in IQ-TREE — as Phase 3 found for RAxML-NG), and branch
+    in PHASE4_NOTES.md: the model was LG+G in Phase 4 (the legacy
+    PROTCATLG does not exist in IQ-TREE — as Phase 3 found for
+    RAxML-NG); since the Phase 6 reassessment (recommendation 8, BJ's
+    decision 2026-12-15) it is LG+F+I+G4, the ModelFinder winner on
+    the test supermatrix (224 models scanned, ΔBIC ≈ 28,900 over
+    LG+G4, driven mostly by the +F empirical frequencies; identical
+    splits, materially better fit). Branch
     supports are SH-aLRT / ultrafast-bootstrap pairs (--alrt 1000,
     -B 1000) in place of RAxML's -f J SH-like values — related in
     purpose, not the same statistic, and Final_Tree.nwk internal-node
@@ -2046,7 +2070,7 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
         Seed_IQ = random.randrange(1, 100000)
     cmd = [IQTree,
            "-s", Input_Alignment,
-           "-m", "LG+G",
+           "-m", "LG+F+I+G4",
            "-t", Input_FastTree,
            "-B", "1000",
            "--alrt", "1000",
@@ -2107,7 +2131,8 @@ def GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary):
 
 
 def GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Time, MAFFT_Time, FastTree_Time,
-                RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir, RAxML_Info=None, Tree_Info=None):
+                RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir, RAxML_Info=None, Tree_Info=None,
+                Untrimmed=False, Accepted_Proteins=None):
     """Generates log for pipeline
 
     RAxML_Info (Phase 2): when supplied, the RAxML seeds and full command
@@ -2119,10 +2144,26 @@ def GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Tim
     duration line is labelled with the tool name instead of RAxML and
     the seed/command are recorded the same way. Legacy runs pass no
     Tree_Info and their log output is byte-identical to before.
+
+    Untrimmed (Phase 6 follow-up): modern-engine runs no longer trim,
+    so under Alignment_Filtering == "Trim" there are no Trimmed_
+    files to count; the accepted-family count and list are taken from
+    Accepted_Proteins and the length line is labelled untrimmed.
+    Legacy runs never pass Untrimmed and are unaffected.
     """
     with open(os.path.join(Log_Dir, "Pipeline Log.txt"), "w") as log:
         Accepted_Protein_Number = 0
-        if Alignment_Filtering == "Trim":
+        if Alignment_Filtering == "Trim" and Untrimmed:
+            Accepted_Names = [os.path.splitext(name)[0] for name in (Accepted_Proteins or [])]
+            log.write("Number of accepted protein families in concatenated alignment = " + str(len(Accepted_Names)))
+            log.write(
+                "\nMinimum proportion of organisms (organisms identified/total number of organisms) in accepted protein families = " + str(
+                    Protein_Distribution * 100) + "%")
+            log.write("\nLenght of untrimmed concatenated alignment = " + str(Alignment_Length))
+            log.write("\nThe following proteins were used in the concatenated alignment:")
+            for name in Accepted_Names:
+                log.write("\n" + name)
+        elif Alignment_Filtering == "Trim":
             for alignment in os.listdir(Alignment_Dir):
                 if alignment.startswith("Trimmed_"):
                     Accepted_Protein_Number += 1
@@ -2338,7 +2379,19 @@ def Core_Pipeline(*args, **kwargs):
     else:
         raise PipelineError("\nGLIMPSe pipeline error. Check Logs.\n")
     Alignment_Length = 0
-    if Alignment_Filtering == "Trim":
+    # Phase 6 follow-up (reassessment recommendation 4, BJ's decision
+    # 2026-12-15): the modern engine drops the trimAl stage — trimming
+    # bought no supported split at any stringency tested, cost a full
+    # stage that grows with families x sites, and could delete a
+    # family outright (-gt 0.9 removed Protein_Family_4175 silently).
+    # Modern "Trim" runs therefore concatenate the raw MAFFT
+    # alignments (the modern Polymorphic invariant-removal, which
+    # lived inside the trimming stage, goes with it). The legacy
+    # engine's Trim/Weight behaviour is unchanged.
+    No_Trim = (Engine == "modern" and Alignment_Filtering == "Trim")
+    if Alignment_Filtering == "Trim" and No_Trim:
+        Output.write("Skipping alignment trimming (modern engine: trimAl stage dropped)...\n")
+    elif Alignment_Filtering == "Trim":
         Output.write("Trimming alignments...\n")
         Create_Trimmed_Alignments(Alignment_Dir, Accepted_Proteins, TrimAl, Polymorphic, Output)
         Output.write("All alignments trimmed.\n")
@@ -2348,7 +2401,7 @@ def Core_Pipeline(*args, **kwargs):
         Output.write("Weighted alignments created.\n")
     Output.write("Concatenating alignments...\n")
     if Alignment_Filtering == "Trim":
-        Alignment_Length = Concatenate_Alignments(Accepted_Proteins, Alignment_Dir, Concatenated_Dir, Genome_Dictionary, GLIMPSe_Output_Dir, Output)
+        Alignment_Length = Concatenate_Alignments(Accepted_Proteins, Alignment_Dir, Concatenated_Dir, Genome_Dictionary, GLIMPSe_Output_Dir, Output, Use_Raw=No_Trim)
     elif Alignment_Filtering == "Weight":
         Concatenate_Alignments(Accepted_Proteins, Alignment_Dir, Concatenated_Dir, Genome_Dictionary, GLIMPSe_Output_Dir, Output)
     else:
@@ -2393,7 +2446,7 @@ def Core_Pipeline(*args, **kwargs):
     Output.write("\nWriting output files...\n")
     GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary)
     Pipeline_Time = time.time() - Pipeline_Start
-    GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Time, MAFFT_Time, FastTree_Time, RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir, RAxML_Info=RAxML_Info, Tree_Info=Tree_Info)
+    GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Time, MAFFT_Time, FastTree_Time, RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir, RAxML_Info=RAxML_Info, Tree_Info=Tree_Info, Untrimmed=No_Trim, Accepted_Proteins=Accepted_Proteins)
     Output.write("\nPipeline complete in %s seconds\nOutput files can be located in %s \n" % (str(round(Pipeline_Time, 2)), GLIMPSe_Output_Dir))
 
 

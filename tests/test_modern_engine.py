@@ -508,7 +508,7 @@ def test_run_iqtree_command_and_output(tmp_path, out):
                              out_dir, out, Seed=42)
     assert info["Tool"] == "IQ-TREE" and info["Seed"] == 42
     cmd = info["Command"].split()
-    assert cmd[cmd.index("-m") + 1] == "LG+G"
+    assert cmd[cmd.index("-m") + 1] == "LG+F+I+G4"
     assert cmd[cmd.index("--seed") + 1] == "42"
     assert cmd[cmd.index("-B") + 1] == "1000"
     assert cmd[cmd.index("--alrt") + 1] == "1000"

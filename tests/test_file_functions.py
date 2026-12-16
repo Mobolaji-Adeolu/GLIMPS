@@ -93,6 +93,32 @@ def test_process_genome_files_ids_wrapping_and_ambiguous_chars(tmp_path, out):
     assert any("notes.txt" in e and "unsupported" in e for e in out.errors)
 
 
+def test_process_genome_files_sorted_intake(tmp_path, out):
+    # Phase 6 reassessment recommendation 2 (BJ's decision 2026-12-15):
+    # genome IDs must follow the SORTED file-name order, not raw
+    # os.listdir order (which is filesystem-dependent and broke
+    # cross-machine reproducibility). listdir is mocked to return a
+    # deliberately unsorted order; ID assignment must ignore it.
+    from unittest import mock
+    in_dir = tmp_path / "in"; genome_dir = tmp_path / "genomes"; log_dir = tmp_path / "logs"
+    for d in (in_dir, genome_dir, log_dir):
+        d.mkdir()
+    for name in ("zeta", "alpha", "mid"):
+        (in_dir / (name + ".fasta")).write_text(">p1\nACDE\n")
+    real_listdir = os.listdir
+
+    def unsorted_listdir(path):
+        if str(path) == str(in_dir):
+            return ["zeta.fasta", "alpha.fasta", "mid.fasta"]
+        return real_listdir(path)
+
+    with mock.patch.object(gp.os, "listdir", unsorted_listdir):
+        result = gp.Process_Genome_Files(str(in_dir), str(genome_dir), str(log_dir), out)
+    assert result == {"0001": "alpha", "0002": "mid", "0003": "zeta"}
+    assert (log_dir / "Genome_ID.tsv").read_text() == (
+        "Genome ID\tGenome Name\n0001\talpha\n0002\tmid\n0003\tzeta\n")
+
+
 # --- Insert_Filler_Sequences --------------------------------------------
 def test_insert_filler_sequences(tmp_path):
     align = tmp_path / "Trimmed_Fam.fasta"
@@ -123,6 +149,44 @@ def test_concatenate_alignments_with_filler(tmp_path):
     expected = ">G1\nACEF\n>G2\nAD--\n"
     assert (concat_dir / "Concatenated_Alignment.fasta").read_text() == expected
     assert (out_dir / "Concatenated_Alignment.fasta").read_text() == expected
+
+
+def test_concatenate_alignments_use_raw(tmp_path):
+    # Phase 6 follow-up: the modern engine drops trimAl, so
+    # concatenation must read the RAW alignment files (Use_Raw=True)
+    # and produce the same supermatrix shape from them.
+    align_dir = tmp_path / "align"; concat_dir = tmp_path / "concat"; out_dir = tmp_path / "out"
+    for d in (align_dir, concat_dir, out_dir):
+        d.mkdir()
+    (align_dir / "Fam1.fasta").write_text(">0001\nAC\n>0002\nAD\n")
+    (align_dir / "Fam2.fasta").write_text(">0001\nEF\n")
+    genomes = {"0001": "G1", "0002": "G2"}
+
+    class Out:
+        def __init__(self): self.written = []
+        def write(self, s): self.written.append(s)
+        def error(self, s): raise AssertionError(s)
+
+    length = gp.Concatenate_Alignments(
+        ["Fam1.fasta", "Fam2.fasta"], str(align_dir), str(concat_dir),
+        genomes, str(out_dir), Out(), Use_Raw=True)
+    assert length == 4
+    assert (concat_dir / "Concatenated_Alignment.fasta").read_text() == ">G1\nACEF\n>G2\nAD--\n"
+    # No Trimmed_ derivatives were created or needed.
+    assert not list(align_dir.glob("Trimmed_*"))
+
+
+def test_glimpse_log_untrimmed(tmp_path):
+    # Modern-engine log branch: with Untrimmed=True the accepted
+    # families come from Accepted_Proteins (no Trimmed_ files exist)
+    # and the length line is labelled untrimmed.
+    gp.GLIMPSe_log(str(tmp_path), 0.8, 1234, 1.0, 2.0, 3.0, 4.0, 10.0,
+                   "Trim", str(tmp_path), Untrimmed=True,
+                   Accepted_Proteins=["Fam1.fasta", "Fam2.fasta"])
+    log = (tmp_path / "Pipeline Log.txt").read_text()
+    assert "Number of accepted protein families in concatenated alignment = 2" in log
+    assert "Lenght of untrimmed concatenated alignment = 1234" in log
+    assert "\nFam1" in log and "\nFam2" in log
 
 
 # --- Calculate_AIs --------------------------------------------------------
