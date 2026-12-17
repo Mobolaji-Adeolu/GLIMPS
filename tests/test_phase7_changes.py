@@ -62,10 +62,10 @@ def test_oubzjx_residues_pass_legacy_tool_preparation(tmp_path, out):
     concat = str(genome_dir / "ConcatenatedGenomeFiles")
     assert "BZXJUO" in (genome_dir / "ConcatenatedGenomeFiles").read_text()
     # CD-HIT (legacy clustering entry point) accepts the residues.
-    # (Two families are used because Parse_Clusters only flushes a
-    # cluster when the next cluster header appears — a pre-existing
-    # legacy behaviour, preserved from Python 2, that drops a lone
-    # final cluster; it is unrelated to the residue fix.)
+    # (Two families are used so the clustering has real structure to
+    # find. When this test was written, Parse_Clusters also dropped a
+    # lone final cluster — a Python 2 behaviour fixed by the EOF
+    # flush on 2026-12-16; it was unrelated to the residue fix.)
     clusters, _cluster_file = gp.Run_CDHIT(str(genome_dir), shutil.which("cd-hit"),
                                            str(log_dir), concat, out)
     assert clusters  # at least one cluster produced

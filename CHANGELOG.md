@@ -65,6 +65,17 @@ Five changes from BJ's decisions of 2026-12-16:
   alongside. `Final_Tree.nwk` and its UFBoot/SH-aLRT labels are
   unchanged. The legacy engine, and `--Fast_Phylogeny` /
   `--No_Tree` runs, refuse the flag with a clear error.
+- **[RESULTS-CHANGING] Legacy CD-HIT parsing no longer drops the
+  final cluster of each `.clstr` file.** `Parse_Clusters` merged
+  each accumulated cluster into the result only when the next
+  cluster header appeared, so the last cluster of every CD-HIT
+  output (each of the 0.9/0.8/0.7/0.6 cascade rounds) was silently
+  discarded — a behaviour preserved verbatim from Python 2. The
+  trailing cluster is now flushed at end-of-file (BJ's decision,
+  2026-12-16). `Parse_Clusters` is used only by the legacy
+  engine's `Run_CDHIT`, so modern outputs are unaffected; legacy
+  core-family counts may shift wherever a dropped final cluster
+  held a multi-genome family.
 
 ## [Unreleased] — Phase 6 follow-ups (2026-12-15/16)
 

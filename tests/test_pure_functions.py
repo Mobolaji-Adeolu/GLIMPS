@@ -88,8 +88,10 @@ def test_remove_singletons():
 # --- Parse_Clusters ------------------------------------------------------
 def test_parse_clusters(tmp_path):
     # Synthetic CD-HIT .clstr: representative lines end in '*'.
-    # Legacy parser only flushes a cluster when a non-member line follows,
-    # so a trailing header line is included to flush the last cluster.
+    # The trailing header line is retained from the pre-fix fixture
+    # (when only a following header flushed a cluster); since the
+    # 2026-12-16 EOF-flush fix it is redundant, and the result must be
+    # identical with or without it.
     base = tmp_path / "clusters"
     (tmp_path / "clusters.clstr").write_text(
         ">Cluster 0\n"

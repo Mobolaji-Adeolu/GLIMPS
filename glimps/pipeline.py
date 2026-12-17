@@ -802,11 +802,41 @@ def CDHIT_Subprocess(CDHIT, Log_Dir, Output, Input_File, Output_File, Threshold,
 
 
 def Parse_Clusters(Clusters, Input_File):
-    """Converts CDHIT output into a nested list of protein families"""
+    """Converts CDHIT output into a nested list of protein families
+
+    Member lines accumulate into Primary_Cluster (the representative,
+    marked '*') and Additional_Clusters; each cluster is merged into
+    Clusters when the next cluster header is seen, and the trailing
+    cluster is flushed at end-of-file. The EOF flush is a fix (BJ's
+    decision, 2026-12-16): the Python 2 original flushed only on the
+    next header, so the final cluster of every .clstr file was
+    silently dropped."""
     with open(Input_File + ".clstr", "r") as Cluster_File:
         Clusters_Reps = [x[0] for x in Clusters]
         Primary_Cluster = ""
         Additional_Clusters = []
+
+        def Flush_Cluster():
+            nonlocal Additional_Clusters
+            if Primary_Cluster != "":
+                if Primary_Cluster not in Clusters_Reps:
+                    Clusters.append([Primary_Cluster])
+                    Clusters_Reps.append(Primary_Cluster)
+                if len(Additional_Clusters) > 0:
+                    for clust in Additional_Clusters:
+                        Secondary_Cluster = clust
+                        if Primary_Cluster in Clusters_Reps and Secondary_Cluster in Clusters_Reps:
+                            Primary_Index = Clusters_Reps.index(Primary_Cluster)
+                            Secondary_Index = Clusters_Reps.index(Secondary_Cluster)
+                            Clusters[Primary_Index] += Clusters[Secondary_Index]
+                            del Clusters[Secondary_Index]
+                            del Clusters_Reps[Secondary_Index]
+                        else:
+                            Primary_Index = Clusters_Reps.index(Primary_Cluster)
+                            Clusters[Primary_Index].append(Secondary_Cluster)
+                    else:
+                        Additional_Clusters = []
+
         for line in Cluster_File:
             if line[0].isdigit():
                 if line.endswith("*\n"):
@@ -814,24 +844,8 @@ def Parse_Clusters(Clusters, Input_File):
                 else:
                     Additional_Clusters.append(re.search(">..........", line).group(0))
             else:
-                if Primary_Cluster != "":
-                    if Primary_Cluster not in Clusters_Reps:
-                        Clusters.append([Primary_Cluster])
-                        Clusters_Reps.append(Primary_Cluster)
-                    if len(Additional_Clusters) > 0:
-                        for clust in Additional_Clusters:
-                            Secondary_Cluster = clust
-                            if Primary_Cluster in Clusters_Reps and Secondary_Cluster in Clusters_Reps:
-                                Primary_Index = Clusters_Reps.index(Primary_Cluster)
-                                Secondary_Index = Clusters_Reps.index(Secondary_Cluster)
-                                Clusters[Primary_Index] += Clusters[Secondary_Index]
-                                del Clusters[Secondary_Index]
-                                del Clusters_Reps[Secondary_Index]
-                            else:
-                                Primary_Index = Clusters_Reps.index(Primary_Cluster)
-                                Clusters[Primary_Index].append(Secondary_Cluster)
-                        else:
-                            Additional_Clusters = []
+                Flush_Cluster()
+        Flush_Cluster()
     return Clusters
 
 
