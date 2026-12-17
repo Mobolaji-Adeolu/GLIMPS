@@ -333,7 +333,8 @@ def check_arguments():
              "concordance factors (gCF/sCF) for the final tree — per-family gene "
              "trees are built with FastTreeMP from the accepted families present "
              "in at least 4 genomes, then IQ-TREE 2 scores them against the "
-             "final tree and supermatrix. Outputs (Concordance.cf.tree / "
+             "final tree and supermatrix (likelihood sCF, --scfl). Outputs (Concordance.cf.tree, "
+             "labelled SH-aLRT/UFBoot/gCF/sCF / "
              "Concordance.cf.branch) are written alongside the tree; "
              "Final_Tree.nwk is unchanged. Default off",
     )
@@ -473,14 +474,43 @@ def _Run_Manifest(config):
         "gpu": config.GPU,
         "seed": config.Seed,
         "inputs": _Input_Checksums(config.Input_Directory),
+        "tools": _Tool_Fingerprints(config),
     }
+
+
+def _Tool_Fingerprints(config):
+    """Identity of each external tool the run may call: resolved path,
+    file size and modification time. Recorded in the manifest so a
+    resume after a tool upgrade (same name, new binary) is reported.
+    Tools are fingerprinted from the file, never executed, keeping the
+    Phase 2 rule that GLIMPS does not run binaries to probe them."""
+    Fingerprints = {}
+    for Name in ("CDHIT", "JACKHMMER", "HMMBUILD", "HMMSEARCH", "MAFFT", "TrimAl",
+                 "FastTree", "RAxML", "MMseqs", "IQTree"):
+        Value = getattr(config, Name, "") or ""
+        if not Value:
+            continue
+        Resolved = shutil.which(Value) or Value
+        try:
+            Stat = os.stat(Resolved)
+            Fingerprints[Name] = [os.path.realpath(Resolved), Stat.st_size, int(Stat.st_mtime)]
+        except OSError:
+            Fingerprints[Name] = [Resolved, None, None]
+    return Fingerprints
+
+
+# Manifest fields that are reported on resume but do not block it.
+_MANIFEST_ADVISORY_KEYS = ("tools",)
 
 
 def _Manifest_Mismatches(Stored, Current):
     """Names of the manifest fields on which Stored and Current
-    disagree (the input checksums are compared as a whole)."""
+    disagree (the input checksums are compared as a whole). Advisory
+    fields (tool fingerprints) are excluded: see _Tool_Changes."""
     Mismatches = []
     for Key, Value in Current.items():
+        if Key in _MANIFEST_ADVISORY_KEYS:
+            continue
         if Key == "inputs":
             if Stored.get("inputs", {}) != Value:
                 Mismatches.append("inputs (genome files changed)")
@@ -489,11 +519,39 @@ def _Manifest_Mismatches(Stored, Current):
     return Mismatches
 
 
+def _Tool_Changes(Stored, Current):
+    """Tools whose binary differs from the one the interrupted attempt
+    recorded. A changed tool does not block --resume (a moved conda
+    environment is common and harmless), but it is reported, because
+    completed stages and resumed stages would then come from different
+    tool versions."""
+    Stored_Tools = Stored.get("tools", {}) or {}
+    Current_Tools = Current.get("tools", {}) or {}
+    return sorted(Name for Name in Current_Tools
+                  if Name in Stored_Tools and Stored_Tools[Name] != Current_Tools[Name])
+
+
 class _StageTracker:
-    """Stage-completion records under Logs/Stage_Markers/."""
+    """Stage-completion records under Logs/Stage_Markers/.
+
+    Stages are ordered. When a stage is (re-)executed, its own marker
+    and every LATER stage's marker are removed first (Invalidate_From):
+    a later stage's artefacts were built from the earlier stage's old
+    output and must not be reused against its new output."""
+
+    ORDER = ("input_processing", "family_identification", "alignment",
+             "filtering_concatenation", "iqtree_stage1", "iqtree_stage2",
+             "tree", "concordance")
 
     def __init__(self, Log_Dir):
         self.Marker_Dir = os.path.join(Log_Dir, "Stage_Markers")
+
+    def Invalidate_From(self, Stage):
+        """Removes the markers of Stage and of every stage after it."""
+        for Later in self.ORDER[self.ORDER.index(Stage):]:
+            Path = self._Path(Later)
+            if os.path.exists(Path):
+                os.remove(Path)
 
     def _Path(self, Stage):
         return os.path.join(self.Marker_Dir, Stage + ".json")
@@ -592,6 +650,8 @@ def Required_Tools(deps):
     - trimAl runs for Weight filtering (both engines) and for the
       legacy Trim mode; the modern Trim mode dropped the trimAl
       stage in Phase 6.
+    - --POCP (core mode, either engine) runs MMseqs2 for its
+      all-against-all search.
     - Tree tools follow the tree stage that will run: FastTree alone
       under --Fast_Phylogeny, FastTree + RAxML for the legacy engine,
       IQ-TREE 2 for the modern engine, none under --No_Tree.
@@ -617,6 +677,10 @@ def Required_Tools(deps):
         if not getattr(deps, "Fast_Cluster", False):
             Required.update(("hmmbuild", "hmmsearch"))
     else:
+        Required.add("mmseqs")
+    if getattr(deps, "POCP", False) and not Target and not Marker:
+        # PoCP's own Qin-criteria search runs on MMseqs2 in both
+        # engines (review fix, 2026-12-17).
         Required.add("mmseqs")
     if Filtering == "Weight" or (Engine == "legacy" and Filtering in ("Trim", None)):
         Required.add("trimal")
@@ -1439,8 +1503,9 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
                       "--num-iterations", "2", "-e", "1e-5", "--threads", str(Threads)]
         _mmseqs_run(MMseqs, Search_Cmd, Log_Dir)
     _mmseqs_run(MMseqs, ["convertalis", Search_Query_DB, Search_Target_DB, Result_DB, Hits_TSV,
-                         "--format-output", "query,target,evalue"], Log_Dir)
+                         "--format-output", "query,target,evalue,fident,qcov,tcov"], Log_Dir)
     Hits = {}
+    Hit_Stats = {}
     with open(Hits_TSV, "r") as Hits_File:
         for line in Hits_File:
             parts = line.rstrip("\n").split("\t")
@@ -1451,6 +1516,9 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
             except ValueError:
                 continue
             Hits.setdefault(">" + parts[0], []).append((">" + parts[1], EValue))
+            # Identity and coverages are recorded for the merge audit
+            # log only; they play no part in the merge decision.
+            Hit_Stats.setdefault((">" + parts[0], ">" + parts[1]), tuple(parts[3:6]))
     # Phase 6 determinism fix (BJ's decision, 2026-12-15): impose a
     # total order on each query's hits — best e-value first, target ID
     # as tie-break — before the greedy scan below takes the first
@@ -1461,6 +1529,7 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
     for Query_Hits in Hits.values():
         Query_Hits.sort(key=lambda hit: (hit[1], hit[0]))
     Merged = [cluster[:] for cluster in Clusters]
+    Merge_Records = []
     Rep_Index = {cluster[0]: i for i, cluster in enumerate(Clusters)}
     for Primary_Index in Multi_Indices:
         Primary = Merged[Primary_Index]
@@ -1480,10 +1549,60 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
                 continue
             Secondary_Genomes = set(ID[1:5] for ID in Secondary)
             if _Merge_Allowed(Primary_Genomes, Secondary_Genomes, Genome_Num):
+                Merge_Records.append(_Merge_Record(Round_Num, Primary, Secondary, Primary_Genomes,
+                                                   Secondary_Genomes, Genome_Num, EValue,
+                                                   Hit_Stats.get((Primary[0], Target), ())))
                 Primary.extend(Secondary)
                 Merged[Secondary_Index] = []
                 break
+    _Write_Merge_Log(Log_Dir, Merge_Records, Round_Num, Output)
     return [cluster for cluster in Merged if cluster]
+
+
+_MERGE_LOG_NAME = "MMseqs_Merges.tsv"
+_MERGE_LOG_HEADER = ("round\tprimary_rep\tsecondary_rep\tprimary_genomes\tsecondary_genomes"
+                     "\tgenome_total\trule\tevalue\tfident\tqcov\ttcov\n")
+
+
+def _Merge_Record(Round_Num, Primary, Secondary, Primary_Genomes, Secondary_Genomes, Genome_Num,
+                  EValue, Stats):
+    """One audit row for an accepted merge. rule is "completion" when
+    the merge joined disjoint halves into a family covering every
+    genome (the 2026-12-16 disjoint-completion rule), else
+    "below_total" (the legacy rule)."""
+    Rule = "completion" if (Primary_Genomes.isdisjoint(Secondary_Genomes)
+                            and len(Primary_Genomes | Secondary_Genomes) == Genome_Num) else "below_total"
+    Stats = list(Stats) + [""] * (3 - len(Stats))
+    return [str(Round_Num), Primary[0].lstrip(">"), Secondary[0].lstrip(">"),
+            str(len(Primary_Genomes)), str(len(Secondary_Genomes)), str(Genome_Num), Rule,
+            repr(EValue)] + Stats[:3]
+
+
+def _Write_Merge_Log(Log_Dir, Records, Round_Num, Output):
+    """Appends a round's accepted merges to Logs/MMseqs_Merges.tsv and
+    reports a one-line summary, so merges can be audited on real data:
+    a completion merge whose representatives align over less than half
+    of either protein (low qcov/tcov) is the signature of two families
+    joined through a shared domain rather than true orthologs."""
+    Path = os.path.join(Log_Dir, _MERGE_LOG_NAME)
+    New_File = not os.path.exists(Path)
+    with open(Path, "a") as Merge_Log:
+        if New_File:
+            Merge_Log.write(_MERGE_LOG_HEADER)
+        for Record in Records:
+            Merge_Log.write("\t".join(Record) + "\n")
+    Completions = [Record for Record in Records if Record[6] == "completion"]
+
+    def Low_Coverage(Record):
+        try:
+            return min(float(Record[9]), float(Record[10])) < 0.5
+        except ValueError:
+            return False
+
+    Output.write("Merge round %d: %d merges (%d family completions, %d of them with <50%% alignment "
+                 "coverage of either representative). Details: Logs/%s\n"
+                 % (Round_Num, len(Records), len(Completions), sum(1 for r in Completions if Low_Coverage(r)),
+                    _MERGE_LOG_NAME))
 
 
 def ClusterCoreProts_MMseqs(Genome_Dir, Protein_Dir, MMseqs, Log_Dir, Threads, Output, Fast_Cluster, GPU_Mode="cpu"):
@@ -1496,6 +1615,9 @@ def ClusterCoreProts_MMseqs(Genome_Dir, Protein_Dir, MMseqs, Log_Dir, Threads, O
     ConcatenatedGenomeFile = os.path.join(Genome_Dir, "ConcatenatedGenomeFiles")
     Concat_Gen_Dict = Parse_Fasta(ConcatenatedGenomeFile)
     Genome_Num = len(set(ID[1:5] for ID in Concat_Gen_Dict))
+    # A rerun (e.g. --resume) starts a fresh merge audit log.
+    if os.path.exists(os.path.join(Log_Dir, _MERGE_LOG_NAME)):
+        os.remove(os.path.join(Log_Dir, _MERGE_LOG_NAME))
     Output.write("Clustering proteins with MMseqs2 (cascaded easy-cluster)...\n")
     Clusters = Run_MMseqs_Cascade(Genome_Dir, MMseqs, Log_Dir, ConcatenatedGenomeFile,
                                    Concat_Gen_Dict, Threads, GPU_Mode, Output)
@@ -1747,54 +1869,68 @@ def Build_PAMatrix(HMM_Clusters, GLIMPSe_Output_Dir, Genome_Dictionary, Output):
     return ProtMatrix, OutHeader
 
 
-def Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, HMM_Clusters, Concat_Gen_Dict, OutHeader):
-    """Generates the PoCP (Percentage of Conserved Proteins) Matrix.
+# Qin et al. (2014), J Bacteriol 196:2210, "A proposed genus boundary
+# for the prokaryotes based on genomic insights": a protein of genome A
+# is conserved in genome B when it has a BLASTP match in B with
+# e-value < 1e-5, sequence identity > 40% and an alignable region
+# > 50% of the query protein's length.
+POCP_MAX_EVALUE = 1e-5
+POCP_MIN_IDENTITY = 0.4
+POCP_MIN_QUERY_COVERAGE = 0.5
 
-    Phase 7 (BJ's decision 2026-12-16): the published method of
-    Qin et al. (2014), replacing the family-based computation used
-    through Phase 6. A protein of genome A is conserved with respect
-    to genome B when its protein family (cluster) contains at least
-    one protein of B, and
 
-        PoCP(A, B) = (C_A + C_B) / (T_A + T_B)
+def _POCP_Max_Seqs(Genome_Number):
+    """Hits kept per query. A protein needs a hit in every other genome
+    (plus room for paralogs), so the cap grows with the genome count;
+    300 is MMseqs2's default and the floor."""
+    return max(300, 4 * Genome_Number)
 
-    where C_A / C_B are the two conserved-protein counts and T_A /
-    T_B are the TOTAL protein counts of the input proteomes —
-    including proteins that fall in no multi-protein family
-    (singletons and otherwise unclustered proteins), which the old
-    family-based denominators silently excluded, inflating every
-    value. Totals are taken from Concat_Gen_Dict (the parsed input
-    proteomes), never from the PA matrix. The diagonal is 1.0: every
-    protein is conserved with respect to its own genome (its own
-    family, singleton or not, contains it). Values remain fractions
-    in [0, 1], as in the PA/AAI outputs, but they are NOT comparable
-    with pre-Phase-7 PoCP outputs.
-    """
+
+def Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, Genome_Dir, MMseqs, Threads, Log_Dir, Output):
+    """Generates the PoCP (Percentage of Conserved Proteins) Matrix by
+    the published method of Qin et al. (2014).
+
+    PoCP(A, B) = (C_A + C_B) / (T_A + T_B), where C_A is the number of
+    A's proteins with a qualifying match in B (e-value < 1e-5,
+    identity > 40%, alignment covering > 50% of the A protein) and T_A
+    is A's total protein count.
+
+    Review fix (2026-12-17): the Phase 7 version used the right formula
+    but decided "conserved" by family membership — a protein counted
+    as conserved in B only if GLIMPS placed it in a family holding a
+    B protein. Families are built by clustering down to 60% identity
+    and by merges limited by the genome-count rule, so homologs at
+    40-60% identity, or split across families, were counted as not
+    conserved, and a pair's value could change when other genomes were
+    added to the run. Neither matches the published definition, on
+    which the 50% genus boundary rests. Conservation is now decided
+    directly from an all-against-all MMseqs2 search with Qin's
+    thresholds (MMseqs2 in place of BLASTP; identity is
+    alignment-length based, as in BLAST), independently of the
+    families, so it is a property of the genome pair alone. The
+    diagonal is 1.0. Values are fractions in [0, 1]."""
+    Proteome = os.path.join(Genome_Dir, "ConcatenatedGenomeFiles")
     IDs = sorted(Genome_Dictionary.keys())
     Totals = {ID: 0 for ID in IDs}
-    for Protein_ID in Concat_Gen_Dict:
+    for Protein_ID in Parse_Fasta(Proteome):
         Genome = Protein_ID[1:5]
         if Genome in Totals:
             Totals[Genome] += 1
-    if isinstance(HMM_Clusters, dict):
-        Cluster_List = list(HMM_Clusters.values())
-    else:
-        Cluster_List = HMM_Clusters
-    # Conserved[A][B] = number of proteins of A whose family contains
-    # at least one protein of B (A != B; the diagonal is Totals).
-    Conserved = {ID_1: {ID_2: 0 for ID_2 in IDs} for ID_1 in IDs}
-    for Cluster in Cluster_List:
-        Per_Genome = {}
-        for Protein_ID in Cluster:
-            Genome = Protein_ID[1:5]
-            if Genome in Totals:
-                Per_Genome[Genome] = Per_Genome.get(Genome, 0) + 1
-        for Genome_A in Per_Genome:
-            for Genome_B in Per_Genome:
-                if Genome_A != Genome_B:
-                    Conserved[Genome_A][Genome_B] += Per_Genome[Genome_A]
+    Work_Dir = os.path.join(Genome_Dir, "POCP_Search")
+    if os.path.exists(Work_Dir):
+        shutil.rmtree(Work_Dir)
+    os.makedirs(Work_Dir)
+    Hits_TSV = os.path.join(Work_Dir, "Hits.tsv")
+    _mmseqs_run(MMseqs, ["easy-search", Proteome, Proteome, Hits_TSV, os.path.join(Work_Dir, "tmp"),
+                         "-e", str(POCP_MAX_EVALUE),
+                         "--min-seq-id", str(POCP_MIN_IDENTITY),
+                         "-c", str(POCP_MIN_QUERY_COVERAGE), "--cov-mode", "2",
+                         "--max-seqs", str(_POCP_Max_Seqs(len(IDs))),
+                         "--format-output", "query,target,evalue,fident,qcov",
+                         "--threads", str(Threads)], Log_Dir)
+    Conserved = _POCP_Conserved_Sets(Hits_TSV, Totals)
     with open(os.path.join(GLIMPSe_Output_Dir, "PoCP_Matrix.tsv"), "w") as PoCPMatrix:
-        OutRows = []
+        PoCPMatrix.write("\t" + "\t".join(Genome_Dictionary[ID] for ID in IDs))
         for ID_1 in IDs:
             OutRow = "\n" + Genome_Dictionary[ID_1]
             for ID_2 in IDs:
@@ -1802,16 +1938,34 @@ def Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, HMM_Clusters, Concat_Gen_D
                     Value = 1.0
                 else:
                     Denominator = Totals[ID_1] + Totals[ID_2]
-                    if Denominator:
-                        Value = float(Conserved[ID_1][ID_2] + Conserved[ID_2][ID_1]) / float(Denominator)
-                    else:
-                        Value = 0.0
-                OutRow = OutRow + "\t" + str(float(Value))
-            else:
-                OutRows.append(OutRow)
-        else:
-            PoCPMatrix.write(OutHeader)
-            PoCPMatrix.writelines(OutRows)
+                    Matched = len(Conserved.get((ID_1, ID_2), ())) + len(Conserved.get((ID_2, ID_1), ()))
+                    Value = float(Matched) / float(Denominator) if Denominator else 0.0
+                OutRow = OutRow + "\t" + str(Value)
+            PoCPMatrix.write(OutRow)
+
+
+def _POCP_Conserved_Sets(Hits_TSV, Totals):
+    """{(A, B): set of A's protein IDs with a qualifying hit in B},
+    from MMseqs2 rows query, target, evalue, fident, qcov. The
+    thresholds are re-checked here (strictly, as Qin states them), so
+    the result does not depend on how MMseqs2 rounds its own filters."""
+    Conserved = {}
+    with open(Hits_TSV, "r") as Hits_File:
+        for line in Hits_File:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 5:
+                continue
+            Query, Target = parts[0], parts[1]
+            Genome_A, Genome_B = Query[0:4], Target[0:4]
+            if Genome_A == Genome_B or Genome_A not in Totals or Genome_B not in Totals:
+                continue
+            try:
+                EValue, Identity, Coverage = float(parts[2]), float(parts[3]), float(parts[4])
+            except ValueError:
+                continue
+            if EValue < POCP_MAX_EVALUE and Identity > POCP_MIN_IDENTITY and Coverage > POCP_MIN_QUERY_COVERAGE:
+                Conserved.setdefault((Genome_A, Genome_B), set()).add(Query)
+    return Conserved
 
 
 def Protein_Family_Filter(Protein_Dir, Alignment_Dir, Concat_Gen_Dict, HMM_Clusters, GLIMPSe_Output_Dir,
@@ -1831,12 +1985,9 @@ def Protein_Family_Filter(Protein_Dir, Alignment_Dir, Concat_Gen_Dict, HMM_Clust
     if PAMatrix:
         Output.write("Producing Presence Absence Matrix...\n")
         ProtMatrix, OutHeader = Build_PAMatrix(HMM_Clusters, GLIMPSe_Output_Dir, Genome_Dictionary, Output)
-    elif not PAMatrix and POCP:
-        ProtMatrix, OutHeader = Build_PAMatrix(HMM_Clusters, GLIMPSe_Output_Dir, Genome_Dictionary, Output)
-        os.remove(os.path.join(GLIMPSe_Output_Dir, "PA_Matrix.tsv"))
-    if POCP:
-        Output.write("Producing Percentage of Conserved Proteins (PoCP) Matrix...\n")
-        Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, HMM_Clusters, Concat_Gen_Dict, OutHeader)
+    # POCP is accepted for signature compatibility but no longer used
+    # here: since the 2026-12-17 review fix PoCP is computed from its
+    # own sequence search (Build_POCP), not from the families.
     if Single_Copy:
         Removed_Clusters = []
         for item in Accepted_Clusters:
@@ -2590,7 +2741,19 @@ def Parse_IQTree_Gamma_Alpha(Report_Text):
     return None
 
 
-def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=None):
+_IQTREE_FINISHED_MESSAGE = "indicates that a previous run successfully finished"
+
+
+def _Remove_IQTree_Prefix_Files(Tree_Dir, Prefix_Name):
+    """Deletes every IQ-TREE output file of one run prefix (e.g. all
+    "IQTree.*" files) — the treefile, checkpoint, logs and reports."""
+    for File_Name in os.listdir(Tree_Dir):
+        if File_Name.startswith(Prefix_Name + "."):
+            os.remove(os.path.join(Tree_Dir, File_Name))
+
+
+def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=None,
+               Tracker=None, Resume=False):
     """Builds the modern-engine tree with a two-stage IQ-TREE 2 run.
 
     Phase 4 introduced Run_IQTree as a single full search seeded from
@@ -2642,6 +2805,18 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
     whenever a treefile existed), and the stage 2 treefile must carry
     SH-aLRT/UFBoot labels before success is declared, because IQ-TREE
     writes the treefile before the support analyses run.
+
+    Resume (review fix, 2026-12-17): with Resume=True and a Tracker,
+    each stage has its own completion marker ("iqtree_stage1",
+    "iqtree_stage2"). A completed stage 1 is reused (its alpha, seed
+    and command come from the marker), and an interrupted stage 2 is
+    CONTINUED from IQ-TREE's own checkpoint (IQTree.ckp.gz, written
+    every 60 s by default) by rerunning the same command without
+    -redo, instead of restarting the multi-hour support search. If
+    stage 1 reruns, every stage 2 file is deleted first, since a
+    checkpoint built on the old stage 1 tree is no longer valid. If
+    IQ-TREE reports that the checkpointed stage 2 already finished,
+    the existing outputs are accepted (after the same label check).
     Returns an info dict for the Pipeline Log."""
     Input_Alignment = os.path.join(Concatenated_Dir, "Concatenated_Alignment.fasta")
     Stage1_Prefix = os.path.join(Tree_Dir, "IQTree_stage1")
@@ -2650,12 +2825,99 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
     Stripped_Tree = os.path.join(Tree_Dir, "IQTree_stage1_stripped.nwk")
     Prefix = os.path.join(Tree_Dir, "IQTree")
     Output_Tree = Prefix + ".treefile"
+    Checkpoint = Prefix + ".ckp.gz"
     IQTree_Output = ""
-    if Seed is not None:
-        Seed_IQ = Seed
+    Resume = bool(Resume and Tracker is not None)
+    Stage1_State = Tracker.Read("iqtree_stage1") if Resume else None
+    Stage1_Skipped = bool(Stage1_State is not None
+                          and Stage1_State.get("alpha")
+                          and os.path.exists(Stage1_Tree) and os.path.getsize(Stage1_Tree) > 0
+                          and os.path.exists(Stripped_Tree) and os.path.getsize(Stripped_Tree) > 0)
+    if Stage1_Skipped:
+        Alpha = Stage1_State["alpha"]
+        Seed_IQ = Stage1_State["seed"]
+        cmd_stage1 = Stage1_State["command"]
+        Output.write("IQ-TREE stage 1 already complete (resume); skipping.\n")
     else:
-        Seed_IQ = random.randrange(1, 100000)
-    cmd_stage1 = [IQTree,
+        if Tracker is not None:
+            Tracker.Invalidate_From("iqtree_stage1")
+        # A stage 2 checkpoint built on an older stage 1 tree must
+        # never be continued.
+        _Remove_IQTree_Prefix_Files(Tree_Dir, "IQTree")
+        Seed_IQ = Seed if Seed is not None else random.randrange(1, 100000)
+        Alpha = _Run_IQTree_Stage1(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix, Stage1_Tree,
+                                   Stage1_Report, Stripped_Tree, Log_Dir)
+        cmd_stage1 = _IQTree_Stage1_Command(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix)
+        if Tracker is not None:
+            Tracker.Mark("iqtree_stage1", {"alpha": Alpha, "seed": Seed_IQ, "command": cmd_stage1})
+    cmd = [IQTree,
+           "-s", Input_Alignment,
+           "-m", "LG+F+G4{" + Alpha + "}",
+           "-t", Stripped_Tree,
+           "-B", "1000",
+           "--alrt", "1000",
+           "--seed", str(Seed_IQ),
+           "-T", str(Threads),
+           "--prefix", Prefix,
+           "-redo"
+           ]
+    Stage2_State = Tracker.Read("iqtree_stage2") if Resume else None
+    Stage2_Skipped = False
+    if Stage2_State is not None and os.path.exists(Output_Tree):
+        with open(Output_Tree, "r") as In_Tree:
+            Stage2_Skipped = _Tree_Has_Support_Labels(In_Tree.read())
+    if Stage2_Skipped:
+        Output.write("IQ-TREE stage 2 already complete (resume); skipping.\n")
+    else:
+        Continue = Resume and Stage1_Skipped and os.path.exists(Checkpoint)
+        Run_Cmd = cmd[:-1] if Continue else cmd
+        if Continue:
+            Output.write("Continuing IQ-TREE stage 2 from its checkpoint (resume)...\n")
+        try:
+            Stage2_Proc = subprocess.Popen(Run_Cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True)
+            IQTree_Output = Stage2_Proc.communicate()[0]
+            Already_Finished = Continue and _IQTREE_FINISHED_MESSAGE in IQTree_Output
+            if Stage2_Proc.returncode != 0 and not Already_Finished:
+                raise subprocess.CalledProcessError(Stage2_Proc.returncode, str(Run_Cmd), str(IQTree_Output))
+            if not os.path.exists(Output_Tree) or os.path.getsize(Output_Tree) == 0:
+                raise subprocess.CalledProcessError(1, str(Run_Cmd), str(IQTree_Output))
+            with open(os.path.join(Log_Dir, "IQTree.txt"), "a") as IQTree_Log:
+                IQTree_Log.write(IQTree_Output)
+                IQTree_Log.write("\nIQ-TREE stage 2 command: " + " ".join(Run_Cmd) + "\n")
+        except (subprocess.CalledProcessError, OSError):
+            with open(os.path.join(Log_Dir, "IQTree.txt"), "a") as IQTree_Log:
+                IQTree_Log.write(IQTree_Output)
+            raise PipelineError("\nIQ-TREE Error. Check Logs.\n")
+    # A treefile that exists and is non-empty is NOT proof the support
+    # analyses ran: IQ-TREE writes the treefile before bootstrapping,
+    # so an interrupted stage 2 leaves a complete supportless tree
+    # (see _Tree_Has_Support_Labels). Refuse to declare success
+    # without SH-aLRT/UFBoot labels on the final tree.
+    with open(Output_Tree, "r") as In_Tree:
+        Final_Newick = In_Tree.read()
+    if not _Tree_Has_Support_Labels(Final_Newick):
+        raise PipelineError("\nIQ-TREE Error: the stage 2 treefile carries no SH-aLRT/UFBoot support labels — the support run did not complete (interrupted?). Check Logs.\n")
+    if Tracker is not None and not Stage2_Skipped:
+        Tracker.Mark("iqtree_stage2", {})
+    IQTree_Info = {"Tool": "IQ-TREE", "Seed": Seed_IQ,
+                   "Command": "Stage 1: " + " ".join(cmd_stage1) + "; Stage 2: " + " ".join(cmd)}
+    try:
+        import dendropy
+    except ImportError:
+        dendropy = None
+        shutil.copy(Output_Tree,
+                    os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk"))
+    if dendropy:
+        with open(Output_Tree, "r") as In_Tree:
+            Tree = dendropy.Tree.get_from_string(In_Tree.readline(), "newick")
+        Tree.ladderize(ascending=False)
+        with open(os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk"), "w") as Out_Tree:
+            Out_Tree.write(Tree.as_string(schema='newick'))
+    return IQTree_Info
+
+
+def _IQTree_Stage1_Command(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix):
+    return [IQTree,
            "-s", Input_Alignment,
            "-m", "LG+F+G4",
            "--fast",
@@ -2665,6 +2927,14 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
            "--prefix", Stage1_Prefix,
            "-redo"
            ]
+
+
+def _Run_IQTree_Stage1(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix, Stage1_Tree,
+                       Stage1_Report, Stripped_Tree, Log_Dir):
+    """Runs the stage 1 fast search, checks it, writes the
+    label-stripped seed tree and returns the fitted alpha string."""
+    cmd_stage1 = _IQTree_Stage1_Command(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix)
+    IQTree_Output = ""
     try:
         Stage1_Proc = subprocess.Popen(cmd_stage1, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True)
         IQTree_Output = Stage1_Proc.communicate()[0]
@@ -2692,69 +2962,139 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
         Stage1_Newick = In_Tree.read()
     with open(Stripped_Tree, "w") as Out_Tree:
         Out_Tree.write(Strip_Newick_Support_Labels(Stage1_Newick))
-    cmd = [IQTree,
-           "-s", Input_Alignment,
-           "-m", "LG+F+G4{" + Alpha + "}",
-           "-t", Stripped_Tree,
-           "-B", "1000",
-           "--alrt", "1000",
-           "--seed", str(Seed_IQ),
-           "-T", str(Threads),
-           "--prefix", Prefix,
-           "-redo"
-           ]
-    try:
-        Stage2_Proc = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True)
-        IQTree_Output = Stage2_Proc.communicate()[0]
-        if Stage2_Proc.returncode != 0:
-            raise subprocess.CalledProcessError(Stage2_Proc.returncode, str(cmd), str(IQTree_Output))
-        if not os.path.exists(Output_Tree) or os.path.getsize(Output_Tree) == 0:
-            raise subprocess.CalledProcessError(1, str(cmd), str(IQTree_Output))
-        with open(os.path.join(Log_Dir, "IQTree.txt"), "a") as IQTree_Log:
-            IQTree_Log.write(IQTree_Output)
-            IQTree_Log.write("\nIQ-TREE stage 2 command: " + " ".join(cmd) + "\n")
-    except (subprocess.CalledProcessError, OSError):
-        with open(os.path.join(Log_Dir, "IQTree.txt"), "a") as IQTree_Log:
-            IQTree_Log.write(IQTree_Output)
-        raise PipelineError("\nIQ-TREE Error. Check Logs.\n")
-    # A treefile that exists and is non-empty is NOT proof the support
-    # analyses ran: IQ-TREE writes the treefile before bootstrapping,
-    # so an interrupted stage 2 leaves a complete supportless tree
-    # (see _Tree_Has_Support_Labels). Refuse to declare success
-    # without SH-aLRT/UFBoot labels on the final tree.
-    with open(Output_Tree, "r") as In_Tree:
-        Final_Newick = In_Tree.read()
-    if not _Tree_Has_Support_Labels(Final_Newick):
-        raise PipelineError("\nIQ-TREE Error: the stage 2 treefile carries no SH-aLRT/UFBoot support labels — the support run did not complete (interrupted?). Check Logs.\n")
-    IQTree_Info = {"Tool": "IQ-TREE", "Seed": Seed_IQ,
-                   "Command": "Stage 1: " + " ".join(cmd_stage1) + "; Stage 2: " + " ".join(cmd)}
-    try:
-        import dendropy
-    except ImportError:
-        dendropy = None
-        shutil.copy(Output_Tree,
-                    os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk"))
-    if dendropy:
-        with open(Output_Tree, "r") as In_Tree:
-            Tree = dendropy.Tree.get_from_string(In_Tree.readline(), "newick")
-        Tree.ladderize(ascending=False)
-        with open(os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk"), "w") as Out_Tree:
-            Out_Tree.write(Tree.as_string(schema='newick'))
-    return IQTree_Info
+    return Alpha
 
 
-def _Concordance_Command(IQTree, Species_Tree, Gene_Trees_File, Supermatrix, Prefix, Threads):
-    """The IQ-TREE 2 concordance-factor command (Phase 7). Kept as a
-    separate builder so tests can assert its exact shape."""
+def _Concordance_Command(IQTree, Species_Tree, Gene_Trees_File, Prefix, Threads):
+    """The IQ-TREE 2 gene concordance (gCF) command (Phase 7). Kept as a
+    separate builder so tests can assert its exact shape.
+
+    Review fix (2026-12-17): site concordance is no longer requested
+    here. The parsimony sCF (--scf) that this command used to add is
+    the version IQ-TREE itself warns against ("You probably want the
+    --scfl option"), and IQ-TREE 2.3.6 refuses --scfl together with
+    --gcf, so the likelihood sCF runs as a separate command
+    (_Site_Concordance_Command)."""
     return [IQTree,
             "-t", Species_Tree,
             "--gcf", Gene_Trees_File,
-            "-s", Supermatrix,
-            "--scf", "100",
             "--prefix", Prefix,
             "-redo",
             "-T", str(Threads)
             ]
+
+
+def _Site_Concordance_Command(IQTree, Species_Tree, Supermatrix, Model, Prefix, Threads, Seed=None):
+    """The IQ-TREE 2 likelihood-based site concordance (sCFL) command:
+    the species tree is fixed (-te) and scored under the tree stage's
+    own model, with 100 quartets sampled per branch. The quartets are
+    random, so the run's --seed is passed for reproducible values."""
+    return [IQTree,
+            "-te", Species_Tree,
+            "-s", Supermatrix,
+            "-m", Model,
+            "--scfl", "100",
+            "--prefix", Prefix,
+            "-redo",
+            "-T", str(Threads)
+            ] + (["--seed", str(Seed)] if Seed is not None else [])
+
+
+def _Clade_Labels(Newick):
+    """For each closing parenthesis of a Newick string, in text order:
+    (set of tip names below it, its label). Tip names are taken up to
+    the next ':,()' character; quoting is not used by GLIMPS trees."""
+    Clades = []
+    Stack = [[]]
+    Index = 0
+    Length = len(Newick)
+    while Index < Length:
+        Char = Newick[Index]
+        if Char == "(":
+            Stack.append([])
+            Index += 1
+        elif Char == ")":
+            Index += 1
+            Start = Index
+            while Index < Length and Newick[Index] not in ":(),;":
+                Index += 1
+            Tips = Stack.pop()
+            Clades.append((frozenset(Tips), Newick[Start:Index]))
+            Stack[-1].extend(Tips)
+        elif Char in ",;" or Char.isspace():
+            Index += 1
+        elif Char == ":":
+            Index += 1
+            while Index < Length and Newick[Index] not in "(),;":
+                Index += 1
+        else:
+            Start = Index
+            while Index < Length and Newick[Index] not in ":(),;":
+                Index += 1
+            Stack[-1].append(Newick[Start:Index].strip())
+    return Clades
+
+
+def _Split_Key(Tips, All_Tips):
+    """An unrooted bipartition key: the side NOT holding the reference
+    (alphabetically first) tip, so a clade and its complement — the
+    same branch written under different rootings — share one key."""
+    Reference = min(All_Tips)
+    return frozenset(Tips) if Reference not in Tips else frozenset(All_Tips - Tips)
+
+
+def _Merge_Concordance_Trees(GCF_Newick, SCF_Newick):
+    """Combines the gCF tree (labels SH-aLRT/UFBoot/gCF) and the sCF
+    tree (labels SH-aLRT/UFBoot/sCF) into the gCF tree labelled
+    SH-aLRT/UFBoot/gCF/sCF. The two trees are matched by BIPARTITION,
+    not by position: the sCF run (-te) re-optimises branch lengths and
+    IQ-TREE may write it under a different rooting. A value IQ-TREE did
+    not report for a branch is written as NA, so every label has four
+    fields. Trees with different tip sets or different branch sets are
+    an error rather than a silently mismatched merge."""
+    GCF_Clades = _Clade_Labels(GCF_Newick)
+    SCF_Clades = _Clade_Labels(SCF_Newick)
+    All_Tips = max((Tips for Tips, _ in GCF_Clades), key=len, default=frozenset())
+    SCF_Tips = max((Tips for Tips, _ in SCF_Clades), key=len, default=frozenset())
+    if not All_Tips or All_Tips != SCF_Tips:
+        raise PipelineError("\nConcordance Error: the gCF and sCF trees do not share a topology. Check Logs.\n")
+
+    def Is_Branch(Tips):
+        return 1 < len(Tips) < len(All_Tips) - 1
+
+    SCF_By_Split = {}
+    for Tips, Label in SCF_Clades:
+        if Is_Branch(Tips):
+            Fields = Label.split("/") if Label else []
+            SCF_By_Split[_Split_Key(Tips, All_Tips)] = Fields[2] if len(Fields) >= 3 else "NA"
+    GCF_Splits = {_Split_Key(Tips, All_Tips) for Tips, _ in GCF_Clades if Is_Branch(Tips)}
+    if GCF_Splits != set(SCF_By_Split):
+        raise PipelineError("\nConcordance Error: the gCF and sCF trees do not share a topology. Check Logs.\n")
+    Clades = iter(GCF_Clades)
+
+    def Relabel(Match):
+        Tips, Label = next(Clades)
+        if not Label or not Is_Branch(Tips):
+            return Match.group(0)
+        Fields = Label.split("/")
+        while len(Fields) < 3:
+            Fields.append("NA")
+        return ")" + "/".join(Fields[:3] + [SCF_By_Split[_Split_Key(Tips, All_Tips)]])
+
+    return re.sub(r"\)([^:(),;]*)", Relabel, GCF_Newick)
+
+
+def _Concordance_Model(Tree_Dir):
+    """The tree stage's model for the sCF scoring: LG+F+G4 with the
+    alpha the stage 2 report states (stage 2 holds the stage 1 alpha
+    fixed), or plain LG+F+G4 when no report is available."""
+    Report = os.path.join(Tree_Dir, "IQTree.iqtree")
+    if os.path.exists(Report):
+        with open(Report, "r") as Report_File:
+            Alpha = Parse_IQTree_Gamma_Alpha(Report_File.read())
+        if Alpha is not None:
+            return "LG+F+G4{" + Alpha + "}"
+    return "LG+F+G4"
 
 
 def _Build_Gene_Tree(Job):
@@ -2775,7 +3115,7 @@ def _Build_Gene_Tree(Job):
 
 
 def Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins, Genome_Dictionary,
-                    FastTree, IQTree, Threads, Log_Dir, Output, Use_Raw=False):
+                    FastTree, IQTree, Threads, Log_Dir, Output, Use_Raw=False, Seed=None):
     """Computes gene/site concordance factors for the modern tree.
 
     Phase 7 (BJ's decision 2026-12-16), opt-in via --Concordance.
@@ -2789,14 +3129,23 @@ def Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins
     from protein IDs to genome names and the all-gap filler sequences
     Insert_Filler_Sequences added for missing genomes removed. The
     gene trees are pooled in Accepted_Proteins order and IQ-TREE 2
-    then scores the stage 2 species tree (IQTree.treefile) against
-    them and the supermatrix:
+    then scores the stage 2 species tree (IQTree.treefile) in two
+    calls (IQ-TREE 2.3.6 refuses --scfl together with --gcf):
 
-        iqtree2 -t <species tree> --gcf <gene trees> -s <supermatrix>
-                --scf 100 --prefix <Tree_Dir>/Concordance
+        iqtree2 -t <species tree> --gcf <gene trees>
+                --prefix <Tree_Dir>/Concordance
+        iqtree2 -te <species tree> -s <supermatrix> -m LG+F+G4{alpha}
+                --scfl 100 --prefix <Tree_Dir>/Concordance_sCF
+
+    The site concordance is the likelihood-based sCF (--scfl, review
+    fix 2026-12-17); the parsimony --scf used before is the version
+    IQ-TREE warns against. Concordance.cf.tree is then rewritten so
+    every internal label reads SH-aLRT/UFBoot/gCF/sCF (four fields —
+    parse accordingly). Per-branch tables: Concordance.cf.stat (gCF)
+    and Concordance_sCF.cf.stat (sCF).
 
     Outputs are ADDITIONAL files in Tree_Dir (Concordance.cf.tree,
-    Concordance.cf.branch, Concordance.cf.stat, plus the gene-tree
+    Concordance.cf.branch, Concordance.cf.stat, Concordance_sCF.*, plus the gene-tree
     collection Concordance_Gene_Trees.nwk and the per-family inputs
     under Concordance_Gene_Alignments/ and Concordance_Gene_Trees/);
     Final_Tree.nwk and its SH-aLRT/UFBoot labels are untouched.
@@ -2809,6 +3158,7 @@ def Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins
         if not os.path.exists(Directory):
             os.mkdir(Directory)
     Jobs = []
+    Genome_Names = set(Genome_Dictionary.values())
     for Family in Accepted_Proteins:
         if Use_Raw:
             Alignment_File = Family
@@ -2819,7 +3169,12 @@ def Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins
         Sequences = Parse_Fasta(os.path.join(Alignment_Dir, Alignment_File))
         By_Genome = {}
         for Protein_ID, Sequence in Sequences.items():
+            # Headers are protein IDs during a run, but genome names
+            # once the output step (GenomeID2GenomeName) has renamed the
+            # files — the state a --resume rerun of this stage meets.
             Genome_Name = Genome_Dictionary.get(Protein_ID[1:5])
+            if Genome_Name is None and Protein_ID[1:] in Genome_Names:
+                Genome_Name = Protein_ID[1:]
             if Genome_Name is None or Genome_Name in By_Genome:
                 continue
             if not Sequence.strip("-"):
@@ -2853,24 +3208,33 @@ def Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins
             with open(Gene_Tree, "r") as In_Tree:
                 Out_Trees.write(In_Tree.read().strip() + "\n")
     Prefix = os.path.join(Tree_Dir, "Concordance")
-    cmd = _Concordance_Command(IQTree, Species_Tree, Gene_Trees_File, Supermatrix, Prefix, Threads)
+    Site_Prefix = os.path.join(Tree_Dir, "Concordance_sCF")
+    Commands = [_Concordance_Command(IQTree, Species_Tree, Gene_Trees_File, Prefix, Threads),
+                _Site_Concordance_Command(IQTree, Species_Tree, Supermatrix, _Concordance_Model(Tree_Dir),
+                                          Site_Prefix, Threads, Seed=Seed)]
     Concordance_Output = ""
     try:
-        Proc = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True)
-        Concordance_Output = Proc.communicate()[0]
-        if Proc.returncode != 0:
-            raise subprocess.CalledProcessError(Proc.returncode, str(cmd), str(Concordance_Output))
-        Annotated_Tree = Prefix + ".cf.tree"
-        if not os.path.exists(Annotated_Tree) or os.path.getsize(Annotated_Tree) == 0:
-            raise subprocess.CalledProcessError(1, str(cmd), str(Concordance_Output))
-        with open(os.path.join(Log_Dir, "Concordance.txt"), "w") as Concordance_Log:
-            Concordance_Log.write(Concordance_Output)
-            Concordance_Log.write("\nConcordance command: " + " ".join(cmd) + "\n")
+        for cmd, Annotated_Tree in zip(Commands, (Prefix + ".cf.tree", Site_Prefix + ".cf.tree")):
+            Proc = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True)
+            Step_Output = Proc.communicate()[0]
+            Concordance_Output += Step_Output + "\nConcordance command: " + " ".join(cmd) + "\n"
+            if Proc.returncode != 0:
+                raise subprocess.CalledProcessError(Proc.returncode, str(cmd), str(Step_Output))
+            if not os.path.exists(Annotated_Tree) or os.path.getsize(Annotated_Tree) == 0:
+                raise subprocess.CalledProcessError(1, str(cmd), str(Step_Output))
     except (subprocess.CalledProcessError, OSError):
         with open(os.path.join(Log_Dir, "Concordance.txt"), "w") as Concordance_Log:
             Concordance_Log.write(Concordance_Output)
         raise PipelineError("\nConcordance Error. Check Logs.\n")
-    return {"Tool": "IQ-TREE concordance", "Command": " ".join(cmd), "Gene_Trees": len(Gene_Trees)}
+    with open(os.path.join(Log_Dir, "Concordance.txt"), "w") as Concordance_Log:
+        Concordance_Log.write(Concordance_Output)
+    # One tree carrying every statistic: SH-aLRT/UFBoot/gCF/sCF.
+    with open(Prefix + ".cf.tree", "r") as GCF_File, open(Site_Prefix + ".cf.tree", "r") as SCF_File:
+        Merged = _Merge_Concordance_Trees(GCF_File.read(), SCF_File.read())
+    with open(Prefix + ".cf.tree", "w") as Out_Tree:
+        Out_Tree.write(Merged)
+    return {"Tool": "IQ-TREE concordance", "Command": " ; ".join(" ".join(cmd) for cmd in Commands),
+            "Gene_Trees": len(Gene_Trees)}
 
 
 def GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary):
@@ -3119,6 +3483,11 @@ def Core_Pipeline(*args, **kwargs):
                                     "(manifest mismatch: " + ", ".join(Mismatches) + "). Refusing to "
                                     "mix runs — use another output directory, or run without "
                                     "--resume to start fresh.\n")
+            Changed_Tools = _Tool_Changes(Stored_Manifest, Manifest)
+            if Changed_Tools:
+                Output.write("WARNING (--resume): these tools changed since the interrupted attempt: " +
+                             ", ".join(Changed_Tools) + ". Stages already completed were produced with "
+                             "the earlier binaries; start a fresh run if that matters.\n")
             Resume_Active = True
         elif os.path.isdir(Genome_Dir) and os.listdir(Genome_Dir):
             raise PipelineError("\n--resume: the output directory contains data from a run with "
@@ -3157,6 +3526,7 @@ def Core_Pipeline(*args, **kwargs):
         Output.write("Initial processing of input files already complete (resume); skipping.\n")
     else:
         Output.write("Initial processing of input files...\n")
+        Tracker.Invalidate_From("input_processing")
         Genome_Dictionary = Process_Genome_Files(Input_Directory, Genome_Dir, Log_Dir, Output)
         Tracker.Mark("input_processing", {})
         Output.write("Initial processing of input files complete.\n")
@@ -3169,6 +3539,8 @@ def Core_Pipeline(*args, **kwargs):
         Accepted_Proteins = Family_State["accepted_proteins"]
         HMMer_Time = Family_State["hmmer_time"]
         Output.write("Protein family identification already complete (resume); skipping.\n")
+    if not Family_Skipped:
+        Tracker.Invalidate_From("family_identification")
     if Resume and not Family_Skipped:
         # A partial earlier attempt may have left truncated family
         # files behind (Create_Prot_Files skips existing files), so
@@ -3200,6 +3572,9 @@ def Core_Pipeline(*args, **kwargs):
             HMM_Clusters, Concat_Gen_Dict = ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, MAFFT, HMMBUILD, HMMSEARCH, Log_Dir, Threads, Output, Fast_Cluster)
         HMMer_Time = time.time() - HMMer_Start
         Filtered_Clusters = Protein_Family_Filter(Protein_Dir, Alignment_Dir, Concat_Gen_Dict, HMM_Clusters, GLIMPSe_Output_Dir, Genome_Dictionary, PAMatrix, POCP, Single_Copy, Output)
+        if POCP:
+            Output.write("Producing Percentage of Conserved Proteins (PoCP) Matrix (Qin et al. 2014 criteria, MMseqs2 search)...\n")
+            Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, Genome_Dir, MMseqs, Threads, Log_Dir, Output)
         Accepted_Proteins = Determine_Protein_Distribution(Protein_Distribution, Filtered_Clusters, Genome_Dictionary, Output)
         Output.write("All protein families identiefied.\n")
     if not Family_Skipped:
@@ -3218,6 +3593,8 @@ def Core_Pipeline(*args, **kwargs):
     if Align_Skipped:
         MAFFT_Time = Align_State["mafft_time"]
         Output.write("Protein family alignment already complete (resume); skipping.\n")
+    if not Align_Skipped:
+        Tracker.Invalidate_From("alignment")
     MAFFT_Start = time.time()
     if not Align_Skipped and AAI:
         Output.write("Performing MAFFT alignments on all putative protein families...\n")
@@ -3245,6 +3622,8 @@ def Core_Pipeline(*args, **kwargs):
     if Concat_Skipped:
         Alignment_Length = Concat_State["alignment_length"]
         Output.write("Alignment filtering and concatenation already complete (resume); skipping.\n")
+    if not Concat_Skipped:
+        Tracker.Invalidate_From("filtering_concatenation")
     if Resume and not Concat_Skipped:
         # Concatenate_Alignments APPENDS to its output file: a
         # partial earlier attempt must not be concatenated twice.
@@ -3292,9 +3671,6 @@ def Core_Pipeline(*args, **kwargs):
         else:
             Tree_Skipped = os.path.exists(os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk")) \
                 and os.path.getsize(os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk")) > 0
-            if Tree_Skipped and Concordance:
-                Tree_Skipped = os.path.exists(os.path.join(Tree_Dir, "Concordance.cf.tree")) \
-                    and os.path.getsize(os.path.join(Tree_Dir, "Concordance.cf.tree")) > 0
     else:
         Tree_Skipped = False
     if Tree_Skipped:
@@ -3303,12 +3679,18 @@ def Core_Pipeline(*args, **kwargs):
         RAxML_Info = Tree_State["raxml_info"]
         Tree_Info = Tree_State["tree_info"]
         Output.write("Phylogenetic tree construction already complete (resume); skipping.\n")
+    if not Tree_Skipped:
+        Tracker.Invalidate_From("tree")
     if Resume and not Tree_Skipped and not No_Tree:
-        # Partial tree-stage artefacts are cleared so the stage
+        # Partial FastTree/RAxML artefacts are cleared so the stage
         # re-executes cleanly (RAxML refuses to overwrite its own
-        # outputs; IQ-TREE stage files may be half-written).
+        # outputs). IQ-TREE files are NOT cleared here: Run_IQTree
+        # decides per stage what to reuse, and continues an
+        # interrupted support run from IQ-TREE's own checkpoint
+        # (review fix, 2026-12-17). Concordance files are handled by
+        # the separate concordance stage below.
         for Stale_File in os.listdir(Tree_Dir):
-            if Stale_File.startswith(("IQTree", "RAxML", "FastTree", "Concordance")):
+            if Stale_File.startswith(("RAxML", "FastTree")):
                 Stale_Path = os.path.join(Tree_Dir, Stale_File)
                 if os.path.isdir(Stale_Path):
                     shutil.rmtree(Stale_Path)
@@ -3336,14 +3718,9 @@ def Core_Pipeline(*args, **kwargs):
             Output.write("Building tree using IQ-TREE (two-stage search)...\n")
             FastTree_Time = 0
             IQTree_Start = time.time()
-            Tree_Info = Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=Seed)
+            Tree_Info = Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output,
+                                   Seed=Seed, Tracker=Tracker, Resume=Resume_Active)
             RAxML_Time = time.time() - IQTree_Start
-            if Concordance:
-                Output.write("Computing gene/site concordance factors...\n")
-                Concordance_Info = Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins,
-                                                   Genome_Dictionary, FastTree, IQTree, Threads, Log_Dir, Output,
-                                                   Use_Raw=No_Trim)
-                Output.write("Concordance factors computed from %d gene trees.\n" % Concordance_Info["Gene_Trees"])
             Output.write("Final phylogenetic tree completed.\n")
         else:
             Output.write("Building initial tree using FastTree...\n")
@@ -3359,10 +3736,42 @@ def Core_Pipeline(*args, **kwargs):
         Tracker.Mark("tree", {"fasttree_time": FastTree_Time, "raxml_time": RAxML_Time,
                               "raxml_info": RAxML_Info, "tree_info": Tree_Info})
 
+    # Concordance is its own resumable stage (review fix, 2026-12-17):
+    # previously it lived inside the tree stage, so a concordance
+    # failure discarded a finished IQ-TREE run on resume.
+    if Concordance:
+        Concordance_Tree = os.path.join(Tree_Dir, "Concordance.cf.tree")
+        Concordance_State = Tracker.Read("concordance") if Resume_Active else None
+        if Concordance_State is not None and os.path.exists(Concordance_Tree) \
+                and os.path.getsize(Concordance_Tree) > 0:
+            Output.write("Concordance factors already computed (resume); skipping.\n")
+        else:
+            Tracker.Invalidate_From("concordance")
+            for Stale_File in os.listdir(Tree_Dir):
+                if Stale_File.startswith("Concordance"):
+                    Stale_Path = os.path.join(Tree_Dir, Stale_File)
+                    if os.path.isdir(Stale_Path):
+                        shutil.rmtree(Stale_Path)
+                    else:
+                        os.remove(Stale_Path)
+            Output.write("Computing gene/site concordance factors...\n")
+            Concordance_Info = Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins,
+                                               Genome_Dictionary, FastTree, IQTree, Threads, Log_Dir, Output,
+                                               Use_Raw=No_Trim, Seed=Seed)
+            Tracker.Mark("concordance", {"gene_trees": Concordance_Info["Gene_Trees"]})
+            Output.write("Concordance factors computed from %d gene trees.\n" % Concordance_Info["Gene_Trees"])
+
     Output.write("\nWriting output files...\n")
     GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary)
     Pipeline_Time = time.time() - Pipeline_Start
     GLIMPSe_log(Alignment_Dir, Protein_Distribution, Alignment_Length, HMMer_Time, MAFFT_Time, FastTree_Time, RAxML_Time, Pipeline_Time, Alignment_Filtering, Log_Dir, RAxML_Info=RAxML_Info, Tree_Info=Tree_Info, Untrimmed=No_Trim, Accepted_Proteins=Accepted_Proteins)
+    if Resume_Active:
+        # The stage durations above come from the attempt that
+        # completed each stage; the total only covers this invocation.
+        with open(os.path.join(Log_Dir, "Pipeline Log.txt"), "a") as Resume_Log:
+            Resume_Log.write("\nResumed run: the total operational time above covers only this resumed "
+                             "invocation; each stage duration is the one recorded by the attempt that "
+                             "completed that stage.")
     Output.write("\nPipeline complete in %s seconds\nOutput files can be located in %s \n" % (str(round(Pipeline_Time, 2)), GLIMPSe_Output_Dir))
 
 

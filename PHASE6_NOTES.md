@@ -591,3 +591,117 @@ numbers agree with the completed relaunch, wall 1,897 s):
 - Suites on final code: venv 144 passed / 6 skipped; micromamba
   env 146 passed / 4 skipped (baselines 119/6 and 121/4; +25
   bugfix regression tests).
+
+# Addendum 4 (2026-12-17): second external review round adopted
+
+BJ's decision (2026-12-17): adopt all four commits of the second
+review patch (`glimps_review_fixes_2026-12-17.patch`, written against
+3a78930), with the PoCP change's concatenated all-genome search **as
+written** (the per-pair alternative was considered and not chosen),
+plus the one-line `_Merge_Record` label fix found during verification.
+Applied on top of afb7f84 (the RAxML-sanitisation fix). Commits 1, 2
+and 4 applied cleanly; commit 3 met README context drift only — the
+RAxML fix had added a sentence to the RAxML bullet that the patch's
+context predated. Resolved by keeping the current RAxML bullet
+(sanitisation sentence intact) and replacing the PoCP bullet with the
+patch's text; every other file in commit 3 applied cleanly.
+
+The four changes:
+
+1. **IQ-TREE checkpoint resume.** `--resume` no longer deletes the
+   tree stage's work: stage 1 and stage 2 have their own markers, a
+   finished stage 1 is reused (alpha/seed/command from its marker),
+   an interrupted stage 2 is continued from `IQTree.ckp.gz` by
+   rerunning IQ-TREE without `-redo`, a stage rerun invalidates every
+   later stage's marker, concordance is its own stage, and the
+   manifest records advisory tool fingerprints (path/size/mtime).
+2. **Likelihood site concordance.** sCF is computed with `--scfl 100`
+   under the tree stage's model (IQ-TREE's recommended method; it
+   warns against the parsimony `--scf` shipped in Phase 7) and merged
+   with gCF by bipartition into four-field labels
+   SH-aLRT/UFBoot/gCF/sCF. Results-changing for `--Concordance` only.
+3. **PoCP by Qin et al.'s search criteria.** Conservation is decided
+   by an all-against-all MMseqs2 search (in place of Qin's BLASTP)
+   with Qin's thresholds — e-value < 1e-5, identity > 40%, > 50% of
+   the query aligned, re-checked strictly in code — instead of by
+   family membership, which missed 40–60%-identity homologs and made
+   a pair's value depend on the other genomes in the run. Totals are
+   the full proteome counts. `--POCP` requires MMseqs2 in both
+   engines. Results-changing for the PoCP matrix in both engines.
+4. **Merge audit log.** Every accepted modern-engine merge is logged
+   to `Logs/MMseqs_Merges.tsv` with the admitting rule and the
+   representatives' identity/coverage; diagnostic only. The label
+   fix: `_Merge_Record` now classifies "completion" by disjointness
+   and union size — the same quantities `_Merge_Allowed` uses —
+   instead of the sum of set sizes, which mislabelled overlapping
+   pairs whose sizes summed to the total.
+
+Verification verdicts (independent check of the patch before
+adoption): the claimed problems were real in each case (the shipped
+`--resume` discarded the multi-hour support search; IQ-TREE itself
+warns against `--scf`; Qin et al. 2014's text specifies a search
+criterion, not family membership); the patch's new tests fail on the
+unpatched code and pass on the patched code. The brief's suite
+totals were ~4 short in every configuration; the reconciled counts
+are below.
+
+Suites on the adopted code: venv **204 passed / 9 skipped**,
+micromamba env **209 passed / 4 skipped** (baselines at afb7f84:
+180/9 and 185/4; +21 patch tests, +3 label-fix tests in each). One
+env-suite run failed 4 real-tool tests before these counts were
+recorded: the VM's /tmp tmpfs was full (leftover verification
+scratch), so MAFFT could not write temp files. After clearing /tmp
+the full env suite passed as above; the failures were environmental,
+not code.
+
+Canonical re-verification (VM, modern engine, 6-genome Phase 4
+reference set, `--PAMatrix --POCP --AAI --Concordance -t 4
+--seed 42`; artefacts in `~/workspace/glimps-phase6/verify_review2/`):
+
+- **Core families: 2,679 — unchanged.** The supermatrix is
+  byte-identical to the Phase 7 verification run (md5
+  77ea30b3b9536a73fa9ee2faeb232483), as are `PA_Matrix.tsv` and
+  `AAI_Matrix.tsv`.
+- **PoCP headline re-pinned: Sakai–MG1655 = 0.8068746694870439**
+  under Qin's search criteria, superseding 0.8076150185087255
+  (family-membership method). Max cell change across the matrix:
+  0.0142 (Sakai–Klebsiella). The moves are small on this
+  closely-related set, where families miss few 40–60% homologs.
+- **Kill-and-resume, verified end to end.** The run was SIGKILLed
+  during IQ-TREE stage 2 (checkpoint live at 10,664 bytes, no
+  stage-2/tree markers). The `--resume` relaunch skipped all four
+  completed stages, logged "IQ-TREE stage 1 already complete
+  (resume); skipping." and "Continuing IQ-TREE stage 2 from its
+  checkpoint (resume)...", left the stage 1 treefile byte-identical
+  (md5 4e30709e0f812bf7d8cd06b38e716a50 before and after), ran
+  stage 2 without `-redo`, and IQ-TREE's own log records
+  "CHECKPOINT: Resuming analysis from …/IQTree.ckp.gz". The
+  resulting `Final_Tree.nwk` is **byte-identical to the
+  uninterrupted Phase 7 verification tree** — the reviewer's
+  checkpoint-fidelity claim, previously resting on their evidence
+  alone, is now verified.
+- **`--Concordance` fails at canonical scale — latent Phase 7 bug,
+  not a regression from this patch.** The `--gcf` call aborts with
+  `ERROR: Taxon not found in full tree: __root__`: 10 of the 2,679
+  FastTreeMP gene trees have a degree-2 (bifurcating) root —
+  near-star families rooted onto a single outlier — and IQ-TREE
+  2.3.6 treats those as rooted trees, which its concordance code
+  cannot reconcile with the unrooted species tree. The `--gcf`
+  invocation and the gene-tree building are unchanged in kind from
+  Phase 7 (the pre-patch command differs only in the dropped
+  `--scf`), so the pre-patch code fails identically on this set;
+  Phase 7's verification used a 3-family synthetic set and never
+  produced a degree-2 root. Commit 2's own machinery was verified
+  separately, without code changes: with the 10 rooted trees
+  withheld from a diagnostic copy of the gene-trees file, the gCF
+  call succeeds, `_Concordance_Model` recovers `LG+F+G4{0.4103}`,
+  the `--scfl` call succeeds, and `_Merge_Concordance_Trees`
+  produces four-field labels with numeric gCF/sCF on every branch
+  (100/100/71.5/54.4, 100/100/96.5/49.7, 93.7/89/28.3/41.8;
+  artefacts in `verify_review2/concordance_diag/`). The sole
+  blocker is the rooted gene trees entering `--gcf`. A fix —
+  e.g. unrooting gene trees (collapsing the degree-2 root into a
+  trifurcation) when they are written — is BJ's decision; none is
+  applied here. Until then, `--Concordance` cannot complete on
+  this dataset, though the tree stage itself completes and the
+  concordance failure no longer discards it.

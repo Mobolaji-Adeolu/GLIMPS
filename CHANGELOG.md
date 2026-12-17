@@ -8,6 +8,57 @@ release was **v0.8**; the modernised Python 3 port is released as
 
 ## [Unreleased] — Phase 7 (2026-12-16)
 
+### Review fixes (2026-12-17)
+
+- **`--resume` keeps IQ-TREE's work.** Previously an interrupted tree
+  stage deleted every IQ-TREE file and reran both searches from
+  scratch, so the multi-hour support search was always lost. Stage 1
+  and stage 2 now have their own markers; a finished stage 1 is
+  reused (alpha, seed and command come from its marker) and an
+  interrupted stage 2 is continued from `IQTree.ckp.gz` by rerunning
+  it without `-redo`. A stage 1 rerun deletes all stage 2 files first.
+  If IQ-TREE reports the checkpointed run already finished, the
+  existing tree is accepted after the usual support-label check.
+- **Concordance is its own resumable stage**; a concordance failure no
+  longer throws away the finished tree.
+- **Rerunning a stage invalidates every later stage's marker**, so
+  artefacts built from an earlier stage's old output are never reused.
+- **Tool fingerprints** (path, size, modification time) are recorded
+  in the manifest; a changed binary is reported on resume, not refused.
+- **Resumed Pipeline Log** states that the total time covers only the
+  resumed invocation.
+- **Test hygiene:** the suite no longer writes `Run_Manifest.json` and
+  `l/Stage_Markers/` into the repository root.
+- **[RESULTS-CHANGING for `--Concordance`] Likelihood site concordance.**
+  sCF is now computed with `--scfl 100` (likelihood, under the tree
+  stage's `LG+F+G4{alpha}`) instead of the parsimony `--scf 100` that
+  IQ-TREE warns against. IQ-TREE 2.3.6 refuses `--scfl` with `--gcf`,
+  so gCF and sCF run as two calls; their labels are merged by
+  bipartition into `Concordance.cf.tree`, labelled
+  SH-aLRT/UFBoot/gCF/sCF (four fields; NA where IQ-TREE reports no
+  value). On the simulated 6-genome test the change moved one
+  branch's sCF from 58.5 to 39.6.
+- **[RESULTS-CHANGING] PoCP now uses Qin et al.'s conservation test.**
+  Phase 7 adopted Qin's formula but still decided "conserved" by family
+  membership (clustering down to 60% identity plus genome-count-limited
+  merges), so homologs at 40-60% identity, or split across families,
+  were missed and a pair's value could change with the other genomes in
+  the run. Conservation is now taken from an all-against-all MMseqs2
+  search with Qin's thresholds (e-value < 1e-5, identity > 40%, > 50%
+  of the query aligned); `--POCP` requires MMseqs2 in both engines.
+  Test with 20 shared homolog pairs at 38-51% identity (16 meeting
+  Qin's thresholds) and 30 genome-unique proteins: g1-g2 PoCP 0.774
+  (family method, all homologs missed) -> 0.881 (expected ~0.877);
+  pairs without such homologs unchanged.
+- **Merge audit log (modern engine, diagnostic only).** Every accepted
+  merge is written to `Logs/MMseqs_Merges.tsv` with the rule that
+  admitted it (`completion` = the 2026-12-16 disjoint-completion rule,
+  `below_total` = the legacy rule) and the representatives' alignment
+  identity and query/target coverage; each round prints a summary that
+  counts completion merges covering < 50% of either representative —
+  the signature of two families joined through a shared domain. Merge
+  decisions are unchanged.
+
 Five changes from BJ's decisions of 2026-12-16:
 
 - **[RESULTS-CHANGING] PoCP now follows the published method

@@ -139,6 +139,10 @@ def _check_output_router(cmd, **kwargs):
         # "alignment" is the input file's own contents.
         with open(cmd[-1]) as fh:
             return fh.read()
+    if tool == "mmseqs" and cmd[1] == "easy-search":
+        # PoCP's Qin-criteria search (2026-12-17): no qualifying hits.
+        open(cmd[4], "w").close()
+        return "mmseqs-ok"
     raise AssertionError("unexpected check_output tool: %r" % (cmd,))
 
 

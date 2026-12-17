@@ -2,6 +2,7 @@
 
 Expected matrices below were hand-computed from the fixture clusters.
 """
+from unittest import mock
 import pytest
 
 import GLIMPS_Pipeline as gp
@@ -36,18 +37,28 @@ def test_build_pa_matrix_dict_input(tmp_path, out):
     assert prot_matrix == {"0001": "1", "0002": "0", "0003": "1"}
 
 
-def test_build_pocp_hand_computed(tmp_path):
-    # Phase 7: published method (Qin et al. 2014). Proteomes: G1 has
-    # the 3 clustered proteins below plus 2 unclustered, G2 has its 2
-    # clustered plus 2 unclustered, G3 has 1 clustered plus 2
-    # unclustered (totals 5 / 4 / 3). Conserved counts from CLUSTERS:
-    # C1(2)=2, C2(1)=2 -> 4/9; C1(3)=1, C3(1)=1 -> 2/8;
-    # C2(3)=1, C3(2)=1 -> 2/7. Diagonal is 1.0.
-    concat = {pid: "ACD" for cluster in CLUSTERS for pid in cluster}
-    concat.update({">0001000004": "ACD", ">0001000005": "ACD",
-                   ">0002000003": "ACD", ">0002000004": "ACD",
-                   ">0003000002": "ACD", ">0003000003": "ACD"})
-    gp.Build_POCP(str(tmp_path), GENOMES, CLUSTERS, concat, "\tG1\tG2\tG3")
+def test_build_pocp_hand_computed(tmp_path, out):
+    # Qin et al. (2014) via a mocked MMseqs2 search. Proteomes: G1 = 5,
+    # G2 = 4, G3 = 3 proteins. Qualifying hits: two G1 proteins match
+    # G2, two G2 proteins match G1 -> PoCP(G1,G2) = 4/9; one G1 protein
+    # matches G3 and one G3 protein matches G1 -> 2/8; one G2 protein
+    # matches G3 and one G3 protein matches G2 -> 2/7.
+    genome_dir = tmp_path / "genomes"; genome_dir.mkdir()
+    proteome = ["0001%06d" % i for i in range(1, 6)] + ["0002%06d" % i for i in range(1, 5)] + \
+        ["0003%06d" % i for i in range(1, 4)]
+    (genome_dir / "ConcatenatedGenomeFiles").write_text("".join(">%s\nACD\n" % p for p in proteome))
+    hits = [("0001000001", "0002000001"), ("0001000002", "0002000002"),
+            ("0002000001", "0001000001"), ("0002000002", "0001000002"),
+            ("0001000003", "0003000001"), ("0003000001", "0001000003"),
+            ("0002000003", "0003000002"), ("0003000002", "0002000003")]
+
+    def fake_run(MMseqs, Args, Log_Dir):
+        with open(Args[3], "w") as fh:
+            for q, t in hits:
+                fh.write("%s\t%s\t1e-50\t0.9\t0.95\n" % (q, t))
+
+    with mock.patch.object(gp, "_mmseqs_run", fake_run):
+        gp.Build_POCP(str(tmp_path), GENOMES, str(genome_dir), "mmseqs", 2, str(tmp_path), out)
     assert (tmp_path / "PoCP_Matrix.tsv").read_text() == (
         "\tG1\tG2\tG3"
         "\nG1\t1.0\t0.4444444444444444\t0.25"

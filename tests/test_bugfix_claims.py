@@ -322,7 +322,7 @@ def test_gui_style_config_gets_modern_tool_defaults(tmp_path):
         return ([], {})
 
     def fake_iqtree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir,
-                    GLIMPSe_Output_Dir, Output, Seed=None):
+                    GLIMPSe_Output_Dir, Output, Seed=None, **_kwargs):
         captured["IQTree"] = IQTree
         return {"Tool": "IQ-TREE", "Seed": 1, "Command": "fake"}
 
@@ -338,7 +338,7 @@ def test_gui_style_config_gets_modern_tool_defaults(tmp_path):
             mock.patch.object(gp, "GLIMPSe_log", return_value=None):
         gp.Core_Pipeline(str(tmp_path), "", 0.8, "Trim", False, False, False,
                          False, "", False, False, False, False,
-                         "g", "p", "a", "c", "t", "l", "o", "m",
+                         *[str(tmp_path / d) for d in ("g", "p", "a", "c", "t", "l", "o", "m")],
                          "cd-hit", "jackhmmer", "hmmbuild", "hmmsearch",
                          "mafft", "trimal", "FastTreeMP", "raxmlHPC-PTHREADS",
                          1, queue.Queue(), queue.Queue())

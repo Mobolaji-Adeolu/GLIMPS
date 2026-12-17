@@ -84,41 +84,62 @@ def test_oubzjx_residues_pass_legacy_tool_preparation(tmp_path, out):
 
 # --- 1. PoCP by the published method (Qin et al. 2014) --------------------
 
-def test_pocp_unclustered_proteins_count_in_denominators(tmp_path):
-    # Totals (from the proteomes): G1 = 5 (4 clustered + 1 not),
-    # G2 = 2 (1 clustered + 1 not), G3 = 2 (1 in a singleton family
-    # + 1 not). F1 is the only cross-genome family: it holds 2 G1
-    # proteins and 1 G2 protein, so C1(2) = 2 and C2(1) = 1 and
-    # PoCP(G1, G2) = (2 + 1) / (5 + 2) = 3/7. G3 shares no family
-    # with anyone -> 0.0. The old family-based computation would
-    # have used family counts (3 / 1 / 1) and reported 1.0 for G1-G2.
-    clusters = [
-        [">0001000001", ">0001000002", ">0002000001"],
-        [">0001000003", ">0001000006"],
-        [">0003000001"],
-    ]
-    concat = {pid: "ACD" for pid in (
-        ">0001000001", ">0001000002", ">0001000003", ">0001000006", ">0001000004",
-        ">0002000001", ">0002000002",
-        ">0003000001", ">0003000002")}
-    genomes = {"0001": "G1", "0002": "G2", "0003": "G3"}
-    gp.Build_POCP(str(tmp_path), genomes, clusters, concat, "\tG1\tG2\tG3")
-    assert (tmp_path / "PoCP_Matrix.tsv").read_text() == (
-        "\tG1\tG2\tG3"
-        "\nG1\t1.0\t0.42857142857142855\t0.0"
-        "\nG2\t0.42857142857142855\t1.0\t0.0"
-        "\nG3\t0.0\t0.0\t1.0"
-    )
+def _pocp_with_hits(tmp_path, out, genomes, proteome, rows):
+    genome_dir = tmp_path / "genomes"
+    genome_dir.mkdir(exist_ok=True)
+    (genome_dir / "ConcatenatedGenomeFiles").write_text("".join(">%s\nACD\n" % p for p in proteome))
+    captured = {}
+
+    def fake_run(MMseqs, Args, Log_Dir):
+        captured["args"] = Args
+        with open(Args[3], "w") as fh:
+            fh.write("".join("\t".join(str(x) for x in row) + "\n" for row in rows))
+
+    with mock.patch.object(gp, "_mmseqs_run", fake_run):
+        gp.Build_POCP(str(tmp_path), genomes, str(genome_dir), "mmseqs", 2, str(tmp_path), out)
+    return (tmp_path / "PoCP_Matrix.tsv").read_text(), captured["args"]
 
 
-def test_pocp_no_shared_families_is_zero(tmp_path):
-    genomes = {"0001": "A", "0002": "B"}
-    clusters = [[">0001000001", ">0001000002"], [">0002000001"]]
-    concat = {">0001000001": "ACD", ">0001000002": "ACD", ">0001000003": "ACD",
-              ">0002000001": "ACD", ">0002000002": "ACD"}
-    gp.Build_POCP(str(tmp_path), genomes, clusters, concat, "\tA\tB")
-    assert (tmp_path / "PoCP_Matrix.tsv").read_text() == \
-        "\tA\tB\nA\t1.0\t0.0\nB\t0.0\t1.0"
+def test_pocp_search_uses_qin_thresholds(tmp_path, out):
+    _, args = _pocp_with_hits(tmp_path, out, {"0001": "A", "0002": "B"},
+                              ["0001000001", "0002000001"], [])
+    assert args[0] == "easy-search"
+    assert args[args.index("-e") + 1] == "1e-05"
+    assert args[args.index("--min-seq-id") + 1] == "0.4"
+    assert args[args.index("-c") + 1] == "0.5"
+    assert args[args.index("--cov-mode") + 1] == "2"  # coverage of the QUERY protein
+
+
+def test_pocp_thresholds_are_strict_and_paralogs_ignored(tmp_path, out):
+    # A has 4 proteins, B has 2. Only A1->B1 qualifies. Excluded: an
+    # identity of exactly 40%, a query coverage of exactly 50%, an
+    # e-value of exactly 1e-5, and a same-genome (paralog) hit. A
+    # second qualifying hit from A1 is not counted twice.
+    proteome = ["0001000001", "0001000002", "0001000003", "0001000004",
+                "0002000001", "0002000002"]
+    rows = [("0001000001", "0002000001", 1e-30, 0.8, 0.9),
+            ("0001000001", "0002000002", 1e-30, 0.7, 0.9),
+            ("0001000002", "0002000001", 1e-30, 0.40, 0.9),
+            ("0001000003", "0002000001", 1e-30, 0.8, 0.50),
+            ("0001000004", "0002000001", 1e-5, 0.8, 0.9),
+            ("0002000002", "0002000001", 1e-30, 0.9, 0.9)]
+    matrix, _ = _pocp_with_hits(tmp_path, out, {"0001": "A", "0002": "B"}, proteome, rows)
+    # PoCP(A, B) = (1 + 0) / (4 + 2)
+    assert matrix == "\tA\tB\nA\t1.0\t0.16666666666666666\nB\t0.16666666666666666\t1.0"
+
+
+def test_pocp_no_matches_is_zero(tmp_path, out):
+    matrix, _ = _pocp_with_hits(tmp_path, out, {"0001": "A", "0002": "B"},
+                                ["0001000001", "0002000001"], [])
+    assert matrix == "\tA\tB\nA\t1.0\t0.0\nB\t0.0\t1.0"
+
+
+def test_pocp_requires_mmseqs_in_either_engine():
+    import argparse
+    for engine in ("modern", "legacy"):
+        deps = argparse.Namespace(engine=engine, POCP=True, Alignment_Filtering="Trim",
+                                  Target_Proteins="", Marker_Proteins="", No_Tree=True)
+        assert "mmseqs" in gp.Required_Tools(deps)
 
 
 # --- 2. Engine- and mode-aware dependency checks --------------------------
@@ -240,10 +261,50 @@ from unittest import mock
 
 def test_concordance_command_shape():
     cmd = gp._Concordance_Command("iqtree2", "/t/IQTree.treefile", "/t/genes.nwk",
-                                  "/c/Concatenated_Alignment.fasta", "/t/Concordance", 4)
+                                  "/t/Concordance", 4)
     assert cmd == ["iqtree2", "-t", "/t/IQTree.treefile", "--gcf", "/t/genes.nwk",
-                   "-s", "/c/Concatenated_Alignment.fasta", "--scf", "100",
                    "--prefix", "/t/Concordance", "-redo", "-T", "4"]
+
+
+def test_site_concordance_command_is_likelihood_based():
+    cmd = gp._Site_Concordance_Command("iqtree2", "/t/IQTree.treefile",
+                                       "/c/Concatenated_Alignment.fasta", "LG+F+G4{0.5}",
+                                       "/t/Concordance_sCF", 4)
+    assert cmd == ["iqtree2", "-te", "/t/IQTree.treefile",
+                   "-s", "/c/Concatenated_Alignment.fasta", "-m", "LG+F+G4{0.5}",
+                   "--scfl", "100", "--prefix", "/t/Concordance_sCF", "-redo", "-T", "4"]
+    assert "--scf" not in cmd and "--gcf" not in cmd  # IQ-TREE 2.3.6 refuses the mix
+    seeded = gp._Site_Concordance_Command("iqtree2", "/t/IQTree.treefile",
+                                          "/c/Concatenated_Alignment.fasta", "LG+F+G4{0.5}",
+                                          "/t/Concordance_sCF", 4, Seed=42)
+    assert seeded[-2:] == ["--seed", "42"]  # quartets are random: seed for reproducibility
+
+
+def test_merge_concordance_trees_gives_four_field_labels():
+    gcf = "(A:0.1,B:0.1,(C:0.1,D:0.1)100/100/98.3:0.05);"
+    scf = "(A:0.1,B:0.1,(C:0.1,D:0.1)100/100/76:0.05);"
+    assert gp._Merge_Concordance_Trees(gcf, scf) == "(A:0.1,B:0.1,(C:0.1,D:0.1)100/100/98.3/76:0.05);"
+
+
+def test_merge_concordance_trees_matches_by_split_not_position():
+    # The sCF run re-optimises branch lengths and may be written rooted
+    # differently; values must follow the branch, not the text order.
+    gcf = "((Alpha:0.1,Beta:0.1)90/95/80:0.05,(Gamma:0.1,(Delta:0.1,Epsilon:0.1)70/75/60:0.05)90/95:0.05);"
+    scf = "(Alpha:0.13,Beta:0.11,(Gamma:0.19,(Delta:0.17,Epsilon:0.15)70/75/33:0.01)90/95/44:0.02)90/95;"
+    merged = gp._Merge_Concordance_Trees(gcf, scf)
+    assert merged == ("((Alpha:0.1,Beta:0.1)90/95/80/44:0.05,"
+                      "(Gamma:0.1,(Delta:0.1,Epsilon:0.1)70/75/60/33:0.05)90/95/NA/44:0.05);")
+
+
+def test_merge_concordance_trees_rejects_different_topologies():
+    with pytest.raises(gp.PipelineError, match="do not share a topology"):
+        gp._Merge_Concordance_Trees("(E,(A,B)1/2/3,(C,D)1/2/3);", "(E,(A,C)1/2/3,(B,D)1/2/3);")
+
+
+def test_concordance_model_uses_stage2_alpha(tmp_path):
+    (tmp_path / "IQTree.iqtree").write_text("Gamma shape alpha: 0.7611\n")
+    assert gp._Concordance_Model(str(tmp_path)) == "LG+F+G4{0.7611}"
+    assert gp._Concordance_Model(str(tmp_path / "missing")) == "LG+F+G4"
 
 
 def _manager_queues():
@@ -399,6 +460,10 @@ def test_concordance_real_small_run(tmp_path, out):
     import re
     assert re.search(r"\)\d", cf_tree)
     assert (tree_dir / "Concordance.cf.branch").exists()
+    assert (tree_dir / "Concordance_sCF.cf.stat").exists()
+    # Every labelled internal node carries SH-aLRT/UFBoot/gCF/sCF.
+    labels = [l for l in re.findall(r"\)([^:(),;]*)", cf_tree) if l]
+    assert labels and all(len(l.split("/")) == 4 for l in labels)
     assert (log_dir / "Concordance.txt").exists()
 
 
@@ -451,7 +516,7 @@ def _resume_mocks(calls):
         return 900
 
     def iqtree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir,
-               GLIMPSe_Output_Dir, Output, Seed=None):
+               GLIMPSe_Output_Dir, Output, Seed=None, **_kwargs):
         calls.append("iqtree")
         with open(os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk"), "w") as fh:
             fh.write("((Alpha,Beta)90/95,(Gamma,Delta)90/95);\n")
