@@ -76,6 +76,24 @@ Five changes from BJ's decisions of 2026-12-16:
   engine's `Run_CDHIT`, so modern outputs are unaffected; legacy
   core-family counts may shift wherever a dropped final cluster
   held a multi-genome family.
+- **Bug fix (2026-12-17): the legacy tree stage completes again
+  on U-bearing datasets.** The OUBZJX fix above restored residues
+  that RAxML 8.2.12 cannot parse — it aborts with
+  `ERROR: Bad base (U)` on any alignment containing U — so every
+  legacy run on a dataset with a selenocysteine protein failed at
+  the RAxML step, after FastTree had completed and with all
+  family-stage outputs correct (found by the legacy
+  re-validation, 2026-12-17; the modern engine was unaffected —
+  IQ-TREE accepts U). Both RAxML searches now read a copy of the
+  supermatrix, `Data/Phylogenetic Trees/Concatenated_Alignment_RAxML.fasta`,
+  in which the residues RAxML rejects are mapped to X (BJ's
+  decision, 2026-12-17: in the RAxML input only). The rejected
+  set was verified empirically against RAxML 8.2.12 (PROTCATLG):
+  of the six restored letters, **U, O and J** abort in either
+  case, while B, Z and X are accepted and pass through unchanged.
+  The canonical `Concatenated_Alignment.fasta`, the per-family
+  alignments and all matrices keep the true residues, and
+  FastTree still reads the canonical file.
 
 ## [Unreleased] — Phase 6 follow-ups (2026-12-15/16)
 

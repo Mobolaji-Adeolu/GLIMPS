@@ -2363,8 +2363,57 @@ def Run_FastTree_Full(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, GLI
             Out_Tree.write(Tree.as_string(schema='newick'))
 
 
+#: Residues RAxML 8.2.12 refuses in protein alignments. Verified
+#: empirically against raxmlHPC-PTHREADS 8.2.12 (the version GLIMPS
+#: calls, model PROTCATLG) on 2026-12-17: an alignment containing U,
+#: O or J aborts with "ERROR: Bad base (<letter>)" — in either case —
+#: while B, Z and X are accepted. U (selenocysteine) and O
+#: (pyrrolysine) reach the supermatrix because the OUBZJX fix (Phase 7)
+#: stopped deleting them from the input proteomes; J is the Leu/Ile
+#: ambiguity code some annotation pipelines emit.
+RAXML_REJECTED_RESIDUES = "UOJ"
+_RAXML_SANITIZE_TABLE = str.maketrans("UOJuoj", "XXXxxx")
+
+
+def Sanitize_RAxML_Sequence(Sequence):
+    """Returns Sequence with every residue RAxML 8.2.12 rejects
+    (RAXML_REJECTED_RESIDUES, either case) replaced by X, the fully
+    ambiguous residue RAxML accepts. All other characters — the 20
+    standard amino acids, the accepted ambiguity codes B, Z and X,
+    gaps and stop symbols — pass through unchanged."""
+    return Sequence.translate(_RAXML_SANITIZE_TABLE)
+
+
+def Write_RAxML_Alignment(Input_Alignment, Tree_Dir):
+    """Writes the copy of the concatenated alignment that RAxML reads,
+    as Tree_Dir/Concatenated_Alignment_RAxML.fasta, with
+    Sanitize_RAxML_Sequence applied to every sequence line (headers
+    are copied verbatim).
+
+    This copy exists because RAxML 8.2.12 rejects U, O and J residues
+    that the canonical supermatrix legitimately contains since the
+    OUBZJX fix (BJ's decision 2026-12-17: map them to X in the RAxML
+    input only). The canonical Concatenated_Alignment.fasta, the
+    per-family alignments and every matrix keep the true residues;
+    FastTree also keeps reading the canonical file (it accepts U).
+    Returns the path of the copy."""
+    RAxML_Alignment = os.path.join(Tree_Dir, "Concatenated_Alignment_RAxML.fasta")
+    with open(Input_Alignment, "r") as In_File, open(RAxML_Alignment, "w") as Out_File:
+        for Line in In_File:
+            if Line.startswith(">"):
+                Out_File.write(Line)
+            else:
+                Out_File.write(Sanitize_RAxML_Sequence(Line))
+    return RAxML_Alignment
+
+
 def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=None):
     """Optimizes FastTree phylogeny using RAxML
+
+    Both RAxML searches read a sanitized copy of the concatenated
+    alignment (Write_RAxML_Alignment): RAxML 8.2.12 rejects the U, O
+    and J residues the canonical supermatrix may contain, so they are
+    mapped to X in the copy only.
 
     Seed: if given, it is used for both RAxML searches (the ML search and
     the SH-support search). If None, seeds are drawn at random exactly as
@@ -2373,6 +2422,7 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
     the caller can record them in the Pipeline Log.
     """
     Input_Alignment = os.path.join(Concatenated_Dir, "Concatenated_Alignment.fasta")
+    RAxML_Alignment = Write_RAxML_Alignment(Input_Alignment, Tree_Dir)
     Input_FastTree = os.path.join(Tree_Dir, "FastTree.nwk")
     Input_RAxML = os.path.join(Tree_Dir, "RAxML_result.ML")
     RAxML_Output = ""
@@ -2397,7 +2447,7 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
             "-t",
             Input_FastTree,
             "-s",
-            Input_Alignment,
+            RAxML_Alignment,
             "-w",
             Tree_Dir
            ]
@@ -2432,7 +2482,7 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
                "-t",
                Input_RAxML,
                "-s",
-               Input_Alignment,
+               RAxML_Alignment,
                "-w",
                Tree_Dir
                ]

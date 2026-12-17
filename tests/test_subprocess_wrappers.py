@@ -219,6 +219,7 @@ def test_run_fasttree_full_copies_when_no_dendropy(tmp_path, out):
 def test_run_raxml_mocked(tmp_path, out):
     tree_dir = tmp_path / "tree"; log_dir = tmp_path / "logs"; out_dir = tmp_path / "final"
     tree_dir.mkdir(); log_dir.mkdir(); out_dir.mkdir()
+    (tmp_path / "Concatenated_Alignment.fasta").write_text(">a\nAA\n")
     (tree_dir / "RAxML_result.ML").write_text("(a,b);\n")       # skips the wait loop
     (tree_dir / "RAxML_fastTreeSH_Support.SH").write_text("(a,b):0.9;\n")
     popen_cmds = []
@@ -252,6 +253,7 @@ def test_run_raxml_with_seed_is_exact_and_logged(tmp_path, out):
     # RAxML log so the run can be reproduced.
     tree_dir = tmp_path / "tree"; log_dir = tmp_path / "logs"; out_dir = tmp_path / "final"
     tree_dir.mkdir(); log_dir.mkdir(); out_dir.mkdir()
+    (tmp_path / "Concatenated_Alignment.fasta").write_text(">a\nAA\n")
     (tree_dir / "RAxML_result.ML").write_text("(a,b);\n")
     (tree_dir / "RAxML_fastTreeSH_Support.SH").write_text("(a,b):0.9;\n")
     popen_cmds = []
