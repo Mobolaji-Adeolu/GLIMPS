@@ -183,7 +183,7 @@ Run `python3 GLIMPS_Pipeline.py -h` for the authoritative list. Summary:
 
 Notes:
 
-- **Custom tool paths:** a tool path (from the command line or the GUI's Settings screen) is accepted if it exists and is executable — GLIMPS checks this *without running the tool* (bare names are looked up on your `PATH`). If the path is missing or not executable, the run stops with an `Unable to execute <tool> dependency` error — there is no bundled fallback on this branch. (Historical notes: earlier versions probed tools by executing them with no arguments and treated a non-zero exit as "not found", which silently discarded most valid system tools, since they exit non-zero with no arguments; that behaviour was removed in Phase 2. Releases up to v0.8 also bundled per-OS binaries and fell back to them; the bundled copies were removed in Phase 3.)
+- **Custom tool paths:** a tool path (from the command line or the GUI's Tools page) is accepted if it exists and is executable — GLIMPS checks this *without running the tool* (bare names are looked up on your `PATH`). If the path is missing or not executable, the run stops with an `Unable to execute <tool> dependency` error — there is no bundled fallback on this branch. (Historical notes: earlier versions probed tools by executing them with no arguments and treated a non-zero exit as "not found", which silently discarded most valid system tools, since they exit non-zero with no arguments; that behaviour was removed in Phase 2. Releases up to v0.8 also bundled per-OS binaries and fell back to them; the bundled copies were removed in Phase 3.)
 - **How&#32;`-d`&#32;is actually applied:** in automatic core mode, families have already been de-duplicated to at most one protein per genome before the threshold is applied, so `-d` behaves as documented. In target and marker modes, the code compares the *number of proteins* in a family against `number of genomes × d` — a family with several copies in only a few genomes can therefore pass the threshold. Treat `-d` in those modes as a protein-count threshold, not a genome-distribution guarantee.
 - Neither `-p` nor `-m` given means automatic core genome identification.
 - The RAxML optimisation uses the `PROTCATLG` model, seeded from the FastTree tree, followed by an SH-like support calculation. RAxML 8.2.12 rejects the U, O and J residues the supermatrix may contain, so both RAxML searches read a copy of it (`Data/Phylogenetic Trees/Concatenated_Alignment_RAxML.fasta`) with those residues mapped to X; the canonical `Concatenated_Alignment.fasta` keeps the true residues, and FastTree reads the canonical file. By default the two RAxML searches use independent random seeds chosen at run time; the seeds and the full RAxML command lines are recorded in `Logs/Pipeline Log.txt` (and `Logs/RAxML.txt`). Pass `--seed N` to use a fixed seed for both searches and make the RAxML step reproducible.
@@ -217,24 +217,20 @@ In all three modes, `-d` then decides which of the identified families go forwar
 Start it with:
 
 ```bash
-python3 GLIMPS_UI.py
+glimps-gui            # after `pip install .`
+python3 GLIMPS_UI.py  # from a checkout
 ```
 
-(double-clicking `GLIMPS_UI.py` also works if `.py` files are associated with Python on your system.)
+The window (rewritten 2026-12-17) has five settings pages in a sidebar — **Run setup**, **Outputs**, **Tree & supports**, **Performance** and **Tools** — and a **Run** page.
 
-1. **Select Input Directory** — the folder of genome FASTA files.
-2. **Select Output Directory** — see the overwrite warning under [Quick start](#quick-start).
-3. Choose one analysis mode:
-    - **Identify Shared Protein Families in Core Genome** (automatic), or
-    - **Select Target Protein Fasta File**, or
-    - **Select PhyEco Marker Protein Family** from the drop-down list.
-4. **Settings** (optional) lets you change:
-    - Outputs: Presence/Absence Matrix, Percentage of Shared Protein Families Matrix, Average Amino Acid Identity Matrix, Phylogenetic Tree
-    - Pipeline settings: polymorphic positions only, single-copy homologs only, Fast Clustering, Fast Phylogeny, number of threads, and the core protein distribution threshold (entered here as a percentage, 1–100)
-    - Dependencies: the path to each external tool
-5. **Run Pipeline.** Progress and errors are shown in the window's output pane (errors in red). A **Close GLIMPS** button appears while the pipeline is running. On a successful run the GUI shows a completion message and automatically opens the output folder in your file manager.
+- **Every command-line option is available**, including the engine, `--resume`, `--Concordance`, `--No_UFBoot`, `--gpu`, `--seed`, `Weight` filtering and the MMseqs2/IQ-TREE paths. The form is built from the command-line parser itself, and a test fails if an option is ever missing from the GUI.
+- **Options that don't apply are greyed out with the reason** (for example "Modern engine only" for concordance factors under the legacy engine), and they are not passed to the pipeline.
+- **The Tools page shows which programs your settings need** and whether each was found (Found / Missing / Not needed). A run with a missing tool is stopped before it starts.
+- **The command line is shown at the bottom** and can be copied, so any GUI run can be repeated or scripted from a terminal.
+- **The Run page** shows the stages (preparation, protein families, alignment, supermatrix, tree and, if selected, concordance), the elapsed time and the live log, with errors in red. **Cancel run** stops the pipeline and every program it started; turn on **Resume** to continue later. **Open results folder** opens `GLIMPSe Output` when the run finishes.
+- **Settings are remembered** between sessions (`~/.config/glimps/gui_settings.json` on Linux, `~/Library/Application Support/GLIMPS/` on macOS, `%APPDATA%\GLIMPS\` on Windows).
 
-Two GUI limitations to know about: the GUI always uses `Trim` alignment filtering — the `Weight` method is only available from the command line (and under the default modern engine, `Trim` no longer trims: the trimAl stage is dropped, so GUI runs concatenate the raw alignments) — and the GUI has no separate settings file, so settings are not saved between sessions. Otherwise the GUI and the command line run the same pipeline.
+The GUI runs the same command-line pipeline in a separate process, so results, logs and error messages are identical to a terminal run.
 
 ## Output files
 
@@ -305,7 +301,7 @@ python3 GLIMPS_Pipeline.py -i genomes -o results \
 python3 GLIMPS_Pipeline.py -i genomes -o results -t 8
 ```
 
-The external tools must be installed before running (the `environment.yml` Bioconda environment is the supported route). To point GLIMPS at specific builds, enter their paths in the GUI's Settings screen or use the equivalent command line options — both are checked the same way (existence + executable, without running the tool; see [Command line reference](#command-line-reference)).
+The external tools must be installed before running (the `environment.yml` Bioconda environment is the supported route). To point GLIMPS at specific builds, enter their paths on the GUI's Tools page or use the equivalent command line options — both are checked the same way (existence + executable, without running the tool; see [Command line reference](#command-line-reference)).
 
 ## Troubleshooting
 
@@ -340,7 +336,7 @@ python3 -m pytest tests/ -q
 
 GitHub Actions runs the suite on Python 3.10, 3.11 and 3.12 for every push and pull request. Porting history and design notes are in `PORTING_NOTES.md`, `PHASE2_NOTES.md` and `PHASE3_NOTES.md`; the forward roadmap is in `ROADMAP.md`.
 
-Code layout (Phase 3): the implementation lives in the `glimps` package — `glimps/pipeline.py` (the pipeline) and `glimps/ui.py` (the GUI). The top-level `GLIMPS_Pipeline.py` and `GLIMPS_UI.py` files are thin compatibility shims, so every command shown in this README works exactly as before.
+Code layout (Phase 3): the implementation lives in the `glimps` package — `glimps/pipeline.py` (the pipeline), `glimps/gui_model.py` (the GUI's option layout, rules, validation and runner; no display needed) and `glimps/ui.py` (the Tk window). The top-level `GLIMPS_Pipeline.py` and `GLIMPS_UI.py` files are thin compatibility shims, so every command shown in this README works exactly as before.
 
 ## Version history
 

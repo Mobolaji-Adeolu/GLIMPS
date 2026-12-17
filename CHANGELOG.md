@@ -10,6 +10,38 @@ release was **v0.8**; the modernised Python 3 port is released as
 
 ### Review round 3 (2026-12-17)
 
+- **GUI rewritten.** New window: sidebar pages (Run setup, Outputs,
+  Tree & supports, Performance, Tools, Run), a flat ttk theme, live
+  tool status, a copyable command preview, a stage tracker and live
+  log, Cancel, and remembered settings. Still Tkinter only (no new
+  dependency). Design:
+  - `glimps/gui_model.py` (no display needed) builds the form from
+    `build_parser()`, holds the per-option rules (mirroring
+    `Core_Pipeline`'s refusals), validation, settings and the runner.
+    `tests/test_ui.py` fails if a CLI option is missing from the form.
+  - The GUI runs `python -m glimps.pipeline` in its own process group,
+    so validation, logs and exit codes match the CLI and Cancel stops
+    every child program (checked: no processes left after a cancelled
+    real run).
+  - Newly exposed: engine, `--resume`, `--Concordance`, `--No_UFBoot`,
+    `--gpu`, `--seed`, `Weight` filtering, MMseqs2 and IQ-TREE paths.
+  - Fixed on the way: the old GUI refused to start unless all eight
+    legacy tools were installed; never opened the results folder on
+    Linux (`sys.platform == 'linux2'` is never true on Python 3);
+    swallowed unexpected errors; and offered `--Polymorphic` where the
+    pipeline ignores it (now limited to legacy Trim mode).
+  - Removed: `AsyncTask` and `ScriptOutput` (the in-process runner).
+    `GUI` remains as an alias of the new `App`; `GLIMPS_UI.py` and
+    `main()` are unchanged entry points. New `glimps-gui` launcher.
+  - CI runs the window tests under `xvfb-run`.
+
+- **`-d` accepts every proportion from 0 to 1.** It used
+  `choices=[x * 0.01 ...]`, and 10 of the 101 percentages did not
+  match their own floating-point product, so `-d 0.7`, `-d 0.95`,
+  `-d 0.57` and seven others were rejected. Values outside 0-1 are
+  still refused. The parser is now built by `build_parser()`, which the
+  GUI reads, and the `-t` help text no longer repeats `-d`'s.
+
 - **Stage 1 no longer computes SH-aLRT.** Its labels were stripped
   before seeding stage 2 and never reported. On a simulated 48-taxon
   x 40,000-site alignment (IQ-TREE 2.3.6, 2 threads) stage 1 took

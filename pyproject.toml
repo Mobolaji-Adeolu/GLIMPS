@@ -26,6 +26,9 @@ test = ["pytest"]
 [project.scripts]
 glimps = "glimps.pipeline:main"
 
+[project.gui-scripts]
+glimps-gui = "glimps.ui:main"
+
 [tool.setuptools]
 py-modules = ["GLIMPS_Pipeline", "GLIMPS_UI"]
 packages = ["glimps"]

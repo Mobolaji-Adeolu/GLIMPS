@@ -1,587 +1,923 @@
 #!/usr/bin/env python3
 
-"""Gupta Lab Integrated Microbial Phylogenetic and Supermatrix Pipeline
-Written by Mobolaji Adeolu (Adeolum@McMaster.ca)
-Department of Biochemistry and Biomedical Sciences
-McMaster University.
-Copyright 2016.
+"""GLIMPS desktop interface (Tkinter/ttk; standard library only).
 
-Phase 3: this module is the GUI implementation inside the
-``glimps`` package. The top-level ``GLIMPS_UI.py`` is a thin
-compatibility shim that aliases its module name to this one, so
-``python GLIMPS_UI.py`` and ``import GLIMPS_UI`` behave exactly
-as before."""
+Gupta Lab Integrated Microbial Phylogeny and Supermatrix Pipeline.
+Original GUI written by Mobolaji Adeolu (Adeolum@McMaster.ca),
+Department of Biochemistry and Biomedical Sciences, McMaster University.
+
+2026-12-17 rewrite. The window is drawn from ``glimps.gui_model``,
+which holds the option layout, the rules for when each option applies,
+validation, saved settings and the subprocess runner. This module only
+draws widgets and wires them to that model:
+
+* ``Theme``    — colours, fonts and ttk styles in one place.
+* ``FieldRow`` — the widget(s) for one option, by ``Field.kind``.
+* ``App``      — window layout, navigation, run page and event handling.
+
+To add a CLI option to the GUI, add one ``Field`` to ``gui_model.PAGES``;
+no code here changes. ``python GLIMPS_UI.py`` and ``glimps-gui`` both
+start the window.
+"""
 
 import sys
+
 try:
-    import tkinter as Tkinter
-except ImportError:
-    Tkinter = None
-    sys.exit("Required python module, tkinter, is unavailable. Please install tkinter to use the GLIMPS GUI.")
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
+    from tkinter import font as tkfont
+except ImportError:  # pragma: no cover - depends on the Python build
+    sys.exit("The GLIMPS GUI needs tkinter. Install Python with Tk support (conda: `tk`).")
+
 import os
-import subprocess
-from tkinter import scrolledtext as ScrolledText
-from tkinter import filedialog as tkFileDialog
-from tkinter import messagebox as tkMessageBox
-from tkinter import ttk
-import multiprocessing
+import time
+
+from glimps import gui_model as model
 
 
-class GUI(ttk.Frame):
-    """Controls the main UI, subclasses Themed Tk Frame"""
-    def __init__(self, parent, queue_factory=None, run_mainloop=True):
-        # Phase 3 (GUI testability): queue_factory and run_mainloop are
-        # injectable so tests can construct the GUI headlessly (plain
-        # queue.Queue objects instead of multiprocessing managers, and
-        # no blocking mainloop). The defaults reproduce the legacy
-        # behaviour exactly: one multiprocessing.Manager().Queue() per
-        # queue, and mainloop() entered at the end of construction.
-        ttk.Frame.__init__(self, parent)
-        self.parent = parent
-        if queue_factory is None:
-            queue_factory = lambda: multiprocessing.Manager().Queue()
-        self.Queue = queue_factory()
-        self.title = 'Error'
-        self.text = 'The script returned an error. Check inputs/logs and try again.'
+# --- Theme -----------------------------------------------------------------------
 
-        # Variables for main UI screen
-        self.inFolder = Tkinter.StringVar()
-        self.inFolder.set('No Input Directory Selected')
-        self.outFolder = Tkinter.StringVar()
-        self.outFolder.set('No Output Directory Selected')
-        self.TargetFasta = Tkinter.StringVar()
-        self.TargetFasta.set('No Fasta File Selected')
-        self.RadioVar = Tkinter.StringVar()
-        self.RadioVar.set("core")
-        self.MarkerSet = Tkinter.StringVar()
-        self.MarkerSet.set("")
-        self.hasIn = False
-        self.hasOut = False
-        self.LenOK = False
-        self.hasFasta = False
+class Theme:
+    """Palette, fonts and every ttk style. Change the look here only."""
 
-        # Virables for STDOUT box
-        self.progBarName = ttk.Label(self, text="Running...")
-        self.progBar = ttk.Progressbar(self, mode='indeterminate')
-        self.run = ttk.Button(self, text='Run Pipeline', command=self.check_inputs)
-        self.settings = ttk.Button(self, text='Settings', command=self.SettingsUI)
-        self.stdout = ScrolledText.ScrolledText(self, width=50, height=10, bg='#ffffff', font=("Helvetica", "12"), state=Tkinter.DISABLED)
-        self.stdout.tag_config("normal", foreground="#000000")
-        self.stdout.tag_config("error", foreground="#cc0000")
-        sys.stdout = ScriptOutput(self.stdout, "normal")
-        self.stdout_messenger = queue_factory()
-        sys.stderr = ScriptOutput(self.stdout, "error")
-        self.stderr_messenger = queue_factory()
+    BG = "#F4F5F7"
+    SURFACE = "#FFFFFF"
+    BORDER = "#E3E6EB"
+    TEXT = "#1D2433"
+    MUTED = "#667085"
+    FAINT = "#98A2B3"
+    ACCENT = "#2563EB"
+    ACCENT_HOVER = "#1D4ED8"
+    ACCENT_SOFT = "#E8EFFD"
+    SIDEBAR = "#111827"
+    SIDEBAR_HOVER = "#1F2937"
+    SIDEBAR_TEXT = "#C9CED6"
+    SUCCESS = "#15803D"
+    SUCCESS_SOFT = "#DCFCE7"
+    DANGER = "#B91C1C"
+    DANGER_SOFT = "#FEE2E2"
+    NEUTRAL_SOFT = "#EEF1F5"
+    LOG_BG = "#0F172A"
+    LOG_TEXT = "#E2E8F0"
+    LOG_ERR = "#FCA5A5"
+    LOG_HEAD = "#93C5FD"
 
-        # Variables for settings screen
-        self.Protein_Distribution = Tkinter.IntVar()
-        self.Protein_Distribution.set(80)
-        self.PAMatrix = Tkinter.IntVar()
-        self.PAMatrix.set(0)
-        self.POCP = Tkinter.IntVar()
-        self.POCP.set(0)
-        self.AAI = Tkinter.IntVar()
-        self.AAI.set(0)
-        self.Phylogeny = Tkinter.IntVar()
-        self.Phylogeny.set(1)
-        self.Single_Copy = Tkinter.IntVar()
-        self.Single_Copy.set(0)
-        self.Polymorphic = Tkinter.IntVar()
-        self.Polymorphic.set(0)
-        self.Fast_Clust = Tkinter.IntVar()
-        self.Fast_Clust.set(0)
-        self.Fast_Phylo = Tkinter.IntVar()
-        self.Fast_Phylo.set(0)
-        self.Threads = Tkinter.IntVar()
-        if isinstance(multiprocessing.cpu_count(), int):
-            self.Threads.set(multiprocessing.cpu_count())
-        else:
-            self.Threads.set(1)
+    UI_FAMILIES = ("Segoe UI", "SF Pro Text", "Helvetica Neue", "Inter", "Roboto", "Open Sans",
+                   "Source Sans 3", "DejaVu Sans", "Helvetica")
+    MONO_FAMILIES = ("Cascadia Mono", "SF Mono", "Menlo", "Consolas", "JetBrains Mono",
+                     "DejaVu Sans Mono", "Liberation Mono", "Courier New")
 
-        # Identify directories for dependencies
-        import glimps.pipeline as GLIMPS_Pipeline
-        try:
-            GLIMPS_CDHIT, GLIMPS_JACKHMMER, GLIMPS_HMMBUILD, GLIMPS_HMMSEARCH, GLIMPS_MAFFT, GLIMPS_TrimAl, GLIMPS_FastTree, GLIMPS_RAxML, Threads = GLIMPS_Pipeline.Prepare_Dependencies(os.path.join(os.path.dirname(sys.argv[0]), "Dependencies"), self.stdout_messenger, self.stderr_messenger, GLIMPS_Pipeline.default_dependency_args())
-        except GLIMPS_Pipeline.PipelineError as err:
-            # Phase 2: helpers raise PipelineError instead of sys.exit();
-            # show the same message in the output window, then exit.
-            self.stderr_messenger.put(str(err))
-            sys.exit(1)
-
-        # Dependency variables
-        self.CDHIT = Tkinter.StringVar()
-        self.CDHIT.set(GLIMPS_CDHIT)
-        self.JACKHMMER = Tkinter.StringVar()
-        self.JACKHMMER.set(GLIMPS_JACKHMMER)
-        self.HMMBUILD = Tkinter.StringVar()
-        self.HMMBUILD.set(GLIMPS_HMMBUILD)
-        self.HMMSEARCH = Tkinter.StringVar()
-        self.HMMSEARCH.set(GLIMPS_HMMSEARCH)
-        self.MAFFT = Tkinter.StringVar()
-        self.MAFFT.set(GLIMPS_MAFFT)
-        self.TrimAl = Tkinter.StringVar()
-        self.TrimAl.set(GLIMPS_TrimAl)
-        self.FastTree = Tkinter.StringVar()
-        self.FastTree.set(GLIMPS_FastTree)
-        self.RAxML = Tkinter.StringVar()
-        self.RAxML.set(GLIMPS_RAxML)
-
-        # Initiation of mainloop
-        ttk.Style().configure('TLabelframe', padding=5)
-        self.grid()
-        self.createUI()
-        if run_mainloop:
-            self.parent.mainloop()
-
-    def createUI(self):
-        """Controls the main UI seen when GLIMPS is run"""
-        # Input Folder Selection
-        Input = ttk.LabelFrame(self, text="Select Input Directory")
-        Input.grid(row=0, columnspan=4, sticky="NSWE", pady=5, padx=10)
-        InputName = ttk.Entry(Input, textvariable=self.inFolder, state="readonly", width=50)
-        InputName.grid(row=0, column=0, sticky="NSWE", padx=5)
-        InputSelect = ttk.Button(Input, text='Browse...', command=self.getInputFolder)
-        InputSelect.grid(row=0, column=1, sticky='NSWE', padx=5)
-
-        # Output Folder Selection
-        Output = ttk.LabelFrame(self, text='Select Output Directory')
-        Output.grid(row=1, columnspan=4, sticky='NSWE', pady=5, padx=10)
-        OutputName = ttk.Entry(Output, textvariable=self.outFolder, state="readonly", width=50)
-        OutputName.grid(row=0, column=0, sticky='NSWE', padx=5)
-        OutputSelect = ttk.Button(Output, text='Browse...', command=self.getOutputFolder)
-        OutputSelect.grid(row=0, column=1, sticky='NSWE', padx=5)
-
-        # Core Genome Identification Selection
-        Core = ttk.LabelFrame(self, text='Identify Shared Protein Families in Core Genome')
-        Core.grid(row=2, columnspan=4, sticky='NSWE', pady=5, padx=10)
-        CoreMessage = "  Allow the GLIMPS pipeline to automatically identify all\n" \
-                      + "  shared core protein families in the input genome files."
-
-        # Target Fasta File Selection
-        Fasta = ttk.LabelFrame(self, text='Select Target Protein Fasta File')
-        Fasta.grid(row=3, columnspan=4, sticky='NSWE', pady=5, padx=10)
-        FastaName = ttk.Entry(Fasta, state="disabled", textvariable=self.TargetFasta, width=46)
-        FastaName.grid(row=0, column=1, sticky='NSWE', padx=5)
-        FastaSelect = ttk.Button(Fasta, state="disabled", text='Browse...', command=self.getFastaFile)
-        FastaSelect.grid(row=0, column=2, sticky='NSWE', padx=5)
-
-        # PhyEco Marker Selection
-        PyhEco = ttk.LabelFrame(self, text='Select PhyEco Marker Protein Family')
-        PyhEco.grid(row=4, columnspan=4, sticky='NSWE', pady=5, padx=10)
-        Markers = ("Bacteria and Archaea", "Archaea", "Bacteria", "Actinobacteria", "Alphaproteobacteria",
-                   "Bacteroidetes", "Betaproteobacteria", "Chlamydiae", "Chloroflexi", "Cyanobacteria",
-                   "Deinococcus-Thermus", "Deltaproteobacteria", "Epsilonproteobacteria", "Firmicutes",
-                   "Gammaproteobacteria", "Spirochaetes", "Thermotogae")
-        PyhEcoSelect = ttk.Combobox(PyhEco, state="disabled", values=Markers, textvariable=self.MarkerSet, width=46)
-        PyhEcoSelect.grid(row=0, column=1, sticky='NSWE', padx=5)
-
-        # Button Row
-        self.run.grid(row=8, column=0, columnspan=2, pady=5)
-        self.settings.grid(row=8, column=2, columnspan=2, pady=5)
-
-        def RadioButtons():
-            """Local function for Radio buttons"""
-            if self.RadioVar.get() == "core":
-                FastaName.configure(state="disabled")
-                self.TargetFasta.set('No Fasta File Selected')
-                FastaSelect.configure(state="disabled")
-                PyhEcoSelect.configure(state="disabled")
-                self.MarkerSet.set("")
-            elif self.RadioVar.get() == "fasta":
-                FastaName.configure(state="readonly")
-                FastaSelect.configure(state="readonly")
-                PyhEcoSelect.configure(state="disabled")
-                self.MarkerSet.set("")
-            elif self.RadioVar.get() == "marker":
-                FastaName.configure(state="disabled")
-                self.TargetFasta.set('No Fasta File Selected')
-                FastaSelect.configure(state="disabled")
-                PyhEcoSelect.configure(state="readonly")
-
-        # RadioButtons
-        R1 = ttk.Radiobutton(Core, variable=self.RadioVar, value="core", command=RadioButtons, text=CoreMessage)
-        R1.grid(row=0, column=0, sticky='NSWE', padx=5)
-        R2 = ttk.Radiobutton(Fasta, variable=self.RadioVar, value="fasta", command=RadioButtons)
-        R2.grid(row=0, column=0, sticky='NSWE', padx=5)
-        R3 = ttk.Radiobutton(PyhEco, variable=self.RadioVar, value="marker", command=RadioButtons)
-        R3.grid(row=0, column=0, sticky='NSWE', padx=5)
-
-    def SettingsUI(self):
-        """Settings UI generated using Toplevel with widgets in a Themed Tk Frame"""
-        SettingsWindow = Tkinter.Toplevel(self.parent)
-        SettingsWindow.title("GLIMPS Settings")
-        SettingsFrame = ttk.Frame(SettingsWindow)
-        SettingsFrame.grid()
-
-        # Output files produced by pipeline
-        Outputs = ttk.LabelFrame(SettingsFrame, text="Outputs")
-        Outputs.grid(row=0, columnspan=3, sticky="NSWE", padx=10, pady=5)
-        PAmat = ttk.Checkbutton(Outputs, variable=self.PAMatrix, text='Presence Absence Matrix')
-        PAmat.grid(row=0, column=0, sticky='NSW', padx=5, pady=5)
-        POCPmat = ttk.Checkbutton(Outputs, variable=self.POCP,
-                                  text='Percentage of Shared Protein Families Matrix (Only in automated clustering)')
-        POCPmat.grid(row=1, column=0, sticky='NSW', padx=5, pady=5)
-        AAImat = ttk.Checkbutton(Outputs, variable=self.AAI, text='Average Amino Acid Identity Matrix')
-        AAImat.grid(row=2, column=0, sticky='NSW', padx=5, pady=5)
-        Phylo = ttk.Checkbutton(Outputs, variable=self.Phylogeny, text='Phylogenetic Tree')
-        Phylo.grid(row=3, column=0, sticky='NSW', padx=5, pady=5)
-
-        # Pipeline algorithm settings
-        Pipeline_Settings = ttk.LabelFrame(SettingsFrame, text="Pipeline Settings")
-        Pipeline_Settings.grid(row=1, columnspan=3, sticky="NSWE", padx=10, pady=5)
-        Poly = ttk.Checkbutton(Pipeline_Settings, variable=self.Polymorphic,
-                             text='Use only polymorphic amino acid positions in phylogenetic analysis')
-        Poly.grid(row=0, columnspan=2, sticky='NSW', padx=10, pady=5)
-        SC = ttk.Checkbutton(Pipeline_Settings, variable=self.Single_Copy,
-                             text='Use only single copy homologs (Only in automated clustering)')
-        SC.grid(row=1, columnspan=2, sticky='NSW', padx=10, pady=5)
-        FC = ttk.Checkbutton(Pipeline_Settings, variable=self.Fast_Clust,
-                             text='Skip HMMer steps in automated core protein identification (Fast Clustering)')
-        FC.grid(row=2, columnspan=2, sticky='NSW', padx=10, pady=5)
-        FP = ttk.Checkbutton(Pipeline_Settings, variable=self.Fast_Phylo,
-                             text='Skip RAxML step in phylogenetic tree construction (Fast Phylogeny)')
-        FP.grid(row=3, columnspan=2, sticky='NSW', padx=10, pady=5)
-        ThreadLabel = ttk.Label(Pipeline_Settings, text='Number of threads to utilize in pipeline')
-        ThreadLabel.grid(row=4, column=0, sticky='NSE', padx=10, pady=5)
-        Num_Thread = self.Threads.get()
-        Thread = Tkinter.Spinbox(Pipeline_Settings, textvariable=self.Threads, from_=1, to=Num_Thread, width=3)
-        Thread.grid(row=4, column=1, sticky='NSW', padx=10, pady=5)
-        PDLabel = ttk.Label(Pipeline_Settings, text='Acceptnce threshold for distribution of core proteins (%)')
-        PDLabel.grid(row=5, column=0, sticky='NSE', padx=10, pady=5)
-        PD = Tkinter.Spinbox(Pipeline_Settings, textvariable=self.Protein_Distribution, from_=1, to=100, width=3)
-        PD.grid(row=5, column=1, sticky='NSW', padx=10, pady=5)
-
-        # Pipeline dependencies
-        Dependencies = ttk.LabelFrame(SettingsFrame, text='Dependencies')
-        Dependencies.grid(row=3, columnspan=3, sticky="NSWE", padx=10, pady=5)
-        CDHITname = ttk.Label(Dependencies, text='CD-Hit')
-        CDHITname.grid(row=0, column=0, sticky='E', padx=5)
-        CDHITentry = ttk.Entry(Dependencies, textvariable=self.CDHIT, width=30)
-        CDHITentry.grid(row=0, column=1, sticky='NSWE', padx=5)
-        CDHITSelect = ttk.Button(Dependencies, text='Browse...', command=self.getCDHITFile)
-        CDHITSelect.grid(row=0, column=2, sticky='E', padx=5)
-        JACKHMMERname = ttk.Label(Dependencies, text='JackHMMer')
-        JACKHMMERname.grid(row=1, column=0, sticky='E', padx=5)
-        JACKHMMERentry = ttk.Entry(Dependencies, textvariable=self.JACKHMMER, width=30)
-        JACKHMMERentry.grid(row=1, column=1, sticky='NSWE', padx=5)
-        JACKHMMERSelect = ttk.Button(Dependencies, text='Browse...', command=self.getJACKHMMERFile)
-        JACKHMMERSelect.grid(row=1, column=2, sticky='NSWE', padx=5)
-        HMMbuildname = ttk.Label(Dependencies, text='HMMbuild')
-        HMMbuildname.grid(row=2, column=0, sticky='E', padx=5)
-        HMMbuildentry = ttk.Entry(Dependencies, textvariable=self.HMMBUILD, width=30)
-        HMMbuildentry.grid(row=2, column=1, sticky='NSWE', padx=5)
-        HMMbuildSelect = ttk.Button(Dependencies, text='Browse...', command=self.getHMMBUILDFile)
-        HMMbuildSelect.grid(row=2, column=2, sticky='NSWE', padx=5)
-        HMMsearchname = ttk.Label(Dependencies, text='HMMsearch')
-        HMMsearchname.grid(row=3, column=0, sticky='E', padx=5)
-        HMMsearchentry = ttk.Entry(Dependencies, textvariable=self.HMMSEARCH, width=30)
-        HMMsearchentry.grid(row=3, column=1, sticky='NSWE', padx=5)
-        HMMsearchSelect = ttk.Button(Dependencies, text='Browse...', command=self.getHMMSEARCHFile)
-        HMMsearchSelect.grid(row=3, column=2, sticky='NSWE', padx=5)
-        MAFFTname = ttk.Label(Dependencies, text='MAFFT')
-        MAFFTname.grid(row=4, column=0, sticky='E', padx=5)
-        MAFFTentry = ttk.Entry(Dependencies, textvariable=self.MAFFT, width=30)
-        MAFFTentry.grid(row=4, column=1, sticky='NSWE', padx=5)
-        MAFFTSelect = ttk.Button(Dependencies, text='Browse...', command=self.getMAFFTFile)
-        MAFFTSelect.grid(row=4, column=2, sticky='NSWE', padx=5)
-        TrimAlname = ttk.Label(Dependencies, text='TrimAl')
-        TrimAlname.grid(row=5, column=0, sticky='E', padx=5)
-        TrimAlentry = ttk.Entry(Dependencies, textvariable=self.TrimAl, width=30)
-        TrimAlentry.grid(row=5, column=1, sticky='NSWE', padx=5)
-        TrimAlSelect = ttk.Button(Dependencies, text='Browse...', command=self.getTrimAlFile)
-        TrimAlSelect.grid(row=5, column=2, sticky='NSWE', padx=5)
-        FastTreename = ttk.Label(Dependencies, text='FastTree')
-        FastTreename.grid(row=6, column=0, sticky='E', padx=5)
-        FastTreeentry = ttk.Entry(Dependencies, textvariable=self.FastTree, width=30)
-        FastTreeentry.grid(row=6, column=1, sticky='NSWE', padx=5)
-        FastTreeSelect = ttk.Button(Dependencies, text='Browse...', command=self.getFastTreeFile)
-        FastTreeSelect.grid(row=6, column=2, sticky='NSWE', padx=5)
-        RAxMLname = ttk.Label(Dependencies, text='RAxML')
-        RAxMLname.grid(row=7, column=0, sticky='E', padx=5)
-        RAxMLentry = ttk.Entry(Dependencies, textvariable=self.RAxML, width=30)
-        RAxMLentry.grid(row=7, column=1, sticky='NSWE', padx=5)
-        RAxMLSelect = ttk.Button(Dependencies, text='Browse...', command=self.getRAxMLFile)
-        RAxMLSelect.grid(row=7, column=2, sticky='NSWE', padx=5)
-
-        # Close settings button
-        Close_Settings = ttk.Button(SettingsFrame, text='Close Settings', command=SettingsWindow.destroy)
-        Close_Settings.grid(row=4, columnspan=3, pady=5)
-
-    def progressBar_Start(self):
-        """Initiates progress bar and STDOUT box"""
-        self.progBarName.grid(row=5, columnspan=4)
-        self.progBar.grid(row=6, columnspan=4, sticky='NSWE')
-        self.progBar.start()
-        self.stdout.grid(row=7, columnspan=4, sticky='NSWE')
-        self.run.grid_remove()
-        self.settings.grid_remove()
-        Close = ttk.Button(self, text='Close GLIMPS', command=self.Quit)
-        Close.grid(row=8, columnspan=4, pady=5)
-
-    def progressBar_Stop(self):
-        """Stops progress bar"""
-        self.progBar.stop()
-        self.progBarName.grid_remove()
-        self.progBar.grid_remove()
-
-    def Quit(self):
-        """Closes/destroys UI and quits pipeline"""
-        self.parent.destroy()
-        sys.exit()
-
-    def process_queue(self):
-        """Checks queue for the output of the Pipeline, runs recursively until pipeline completes"""
-        try:
-            Result = self.Queue.get(0)
-            self.progressBar_Stop()
-            if Result == "Success":
-                self.Messenger()
-                sys.stdout.write("\nPipeline successfully completed.\n\n")
-                self.title = "Success"
-                self.text = 'Program completed successfully.\n\nOutput files located at ' + self.outFolder.get()
-                if sys.platform == 'darwin':
-                    subprocess.check_call(['open', '--', self.outFolder.get()])
-                elif sys.platform == 'linux2':
-                    subprocess.check_call(['xdg-open', '--', self.outFolder.get()])
-                elif sys.platform == 'win32':
-                    subprocess.check_call(['explorer', self.outFolder.get()])
-            elif Result == "Fail":
-                self.Messenger()
-                self.title = "Error"
-                self.text = "Pipeline failure.\nCheck Logs."
-                sys.stderr.write("\nPipeline failure.\nCheck Logs.\n\n")
-            self.Popup()
-        except Exception:
-            self.Messenger()
-            self.parent.after(100, self.process_queue)
-
-    def Messenger(self):
-        """Local function which checks messenger queue for any STDOUT output from the pipeline"""
-        for x in range(5):
+    def __init__(self, root):
+        self.root = root
+        available = set(tkfont.families(root))
+        ui = next((f for f in self.UI_FAMILIES if f in available), "TkDefaultFont")
+        mono = next((f for f in self.MONO_FAMILIES if f in available), "TkFixedFont")
+        self.font = (ui, 10)
+        self.font_bold = (ui, 10, "bold")
+        self.font_small = (ui, 9)
+        self.font_title = (ui, 17, "bold")
+        self.font_h2 = (ui, 11, "bold")
+        self.font_brand = (ui, 15, "bold")
+        self.font_mono = (mono, 9)
+        for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont"):
             try:
-                sys.stdout.write(self.stdout_messenger.get_nowait())
-            except Exception:
-                break
-        for x in range(5):
-            try:
-                sys.stderr.write(self.stderr_messenger.get_nowait())
-            except Exception:
-                break
+                tkfont.nametofont(name).configure(family=ui, size=10)
+            except tk.TclError:
+                pass
+        root.configure(background=self.BG)
+        self.images = {}
+        root.option_add("*TCombobox*Listbox.font", self.font)
+        root.option_add("*TCombobox*Listbox.selectBackground", self.ACCENT)
+        self._styles()
 
-    def Popup(self):
-        """Generates Info/Warning message boxes"""
-        if self.title == "Error":
-            tkMessageBox.showerror(self.title, self.text, parent=self)
-        elif self.title == "Warning":
-            if tkMessageBox.askokcancel(self.title, self.text, parent=self):
-                self.LenOK = True
-                self.check_inputs()
+    def _styles(self):
+        s = ttk.Style(self.root)
+        s.theme_use("clam")
+        s.configure(".", background=self.BG, foreground=self.TEXT, font=self.font,
+                    bordercolor=self.BORDER, lightcolor=self.BORDER, darkcolor=self.BORDER,
+                    focuscolor=self.ACCENT, troughcolor=self.NEUTRAL_SOFT, selectbackground=self.ACCENT)
+        s.configure("TFrame", background=self.BG)
+        s.configure("Card.TFrame", background=self.SURFACE, relief="solid", borderwidth=1)
+        s.configure("Surface.TFrame", background=self.SURFACE)
+        s.configure("Sidebar.TFrame", background=self.SIDEBAR)
+        s.configure("Footer.TFrame", background=self.SURFACE, relief="solid", borderwidth=1)
+        for name, bg in (("TLabel", self.BG), ("Surface.TLabel", self.SURFACE)):
+            s.configure(name, background=bg, foreground=self.TEXT)
+        s.configure("Title.TLabel", font=self.font_title)
+        s.configure("Subtitle.TLabel", foreground=self.MUTED)
+        s.configure("H2.TLabel", background=self.SURFACE, font=self.font_h2)
+        s.configure("Field.TLabel", background=self.SURFACE, font=self.font_bold)
+        s.configure("Note.TLabel", background=self.SURFACE, foreground=self.MUTED, font=self.font_small)
+        s.configure("Reason.TLabel", background=self.SURFACE, foreground=self.FAINT,
+                    font=(self.font_small[0], self.font_small[1], "italic"))
+        s.configure("Brand.TLabel", background=self.SIDEBAR, foreground="#FFFFFF", font=self.font_brand)
+        s.configure("BrandSub.TLabel", background=self.SIDEBAR, foreground=self.SIDEBAR_TEXT,
+                    font=self.font_small)
+        s.configure("FooterLabel.TLabel", background=self.SURFACE, foreground=self.MUTED, font=self.font_small)
+        for name, bg, fg in (("ChipOk.TLabel", self.SUCCESS_SOFT, self.SUCCESS),
+                             ("ChipBad.TLabel", self.DANGER_SOFT, self.DANGER),
+                             ("ChipOff.TLabel", self.NEUTRAL_SOFT, self.MUTED),
+                             ("ChipRun.TLabel", self.ACCENT_SOFT, self.ACCENT)):
+            s.configure(name, background=bg, foreground=fg, font=self.font_small, padding=(8, 2))
+        for name, fg in (("StepDone.TLabel", self.SUCCESS), ("StepActive.TLabel", self.ACCENT),
+                         ("StepTodo.TLabel", self.FAINT), ("StepFail.TLabel", self.DANGER)):
+            s.configure(name, background=self.SURFACE, foreground=fg, font=self.font_bold)
+        s.configure("Banner.TLabel", background=self.SURFACE, font=self.font_h2)
+
+        # Navigation
+        s.configure("Nav.TButton", background=self.SIDEBAR, foreground=self.SIDEBAR_TEXT, anchor="w",
+                    padding=(18, 9), borderwidth=0, relief="flat", font=self.font)
+        s.map("Nav.TButton", background=[("active", self.SIDEBAR_HOVER)], foreground=[("active", "#FFFFFF")])
+        s.configure("NavActive.TButton", background=self.SIDEBAR_HOVER, foreground="#FFFFFF", anchor="w",
+                    padding=(18, 9), borderwidth=0, relief="flat", font=self.font_bold)
+        s.map("NavActive.TButton", background=[("active", self.SIDEBAR_HOVER)])
+
+        # Buttons
+        s.configure("TButton", background=self.SURFACE, foreground=self.TEXT, padding=(12, 5),
+                    borderwidth=1, relief="solid", bordercolor=self.BORDER)
+        s.map("TButton", background=[("disabled", self.NEUTRAL_SOFT), ("active", self.NEUTRAL_SOFT)],
+              foreground=[("disabled", self.FAINT)])
+        s.configure("Accent.TButton", background=self.ACCENT, foreground="#FFFFFF", padding=(20, 7),
+                    borderwidth=0, font=self.font_bold)
+        s.map("Accent.TButton", background=[("disabled", "#93B4F5"), ("active", self.ACCENT_HOVER)],
+              foreground=[("disabled", "#F8FAFC")])
+        s.configure("Danger.TButton", background=self.SURFACE, foreground=self.DANGER, padding=(16, 6),
+                    bordercolor="#F3B4B4", borderwidth=1, relief="solid")
+        s.map("Danger.TButton", background=[("active", self.DANGER_SOFT), ("disabled", self.NEUTRAL_SOFT)],
+              foreground=[("disabled", self.FAINT)])
+
+        # Inputs
+        s.configure("TEntry", fieldbackground=self.SURFACE, padding=(6, 4), bordercolor=self.BORDER)
+        s.map("TEntry", bordercolor=[("focus", self.ACCENT)], fieldbackground=[("disabled", self.NEUTRAL_SOFT)],
+              foreground=[("disabled", self.FAINT)])
+        s.configure("Mono.TEntry", font=self.font_mono)
+        s.configure("TCombobox", fieldbackground=self.SURFACE, background=self.SURFACE, padding=(6, 4),
+                    arrowcolor=self.MUTED)
+        s.map("TCombobox", fieldbackground=[("readonly", self.SURFACE), ("disabled", self.NEUTRAL_SOFT)],
+              foreground=[("disabled", self.FAINT)], bordercolor=[("focus", self.ACCENT)])
+        s.configure("TSpinbox", fieldbackground=self.SURFACE, padding=(6, 4), arrowcolor=self.MUTED)
+        s.map("TSpinbox", fieldbackground=[("disabled", self.NEUTRAL_SOFT)], foreground=[("disabled", self.FAINT)])
+        self._indicators(s)
+        for name in ("TCheckbutton", "TRadiobutton"):
+            s.configure(name, background=self.SURFACE, foreground=self.TEXT, padding=(0, 3), font=self.font_bold)
+            s.map(name, foreground=[("disabled", self.FAINT)], background=[("active", self.SURFACE)])
+        s.configure("Plain.TRadiobutton", font=self.font)
+        s.configure("Segment.TRadiobutton", background=self.SURFACE, foreground=self.MUTED, padding=(16, 5),
+                    borderwidth=1, relief="solid", bordercolor=self.BORDER, anchor="center", font=self.font)
+        s.layout("Segment.TRadiobutton", s.layout("Toolbutton"))
+        s.map("Segment.TRadiobutton", background=[("selected", self.ACCENT), ("active", self.NEUTRAL_SOFT)],
+              foreground=[("selected", "#FFFFFF"), ("disabled", self.FAINT)],
+              bordercolor=[("selected", self.ACCENT)])
+        s.configure("TProgressbar", background=self.ACCENT, troughcolor=self.NEUTRAL_SOFT, borderwidth=0,
+                    thickness=6)
+        s.configure("Vertical.TScrollbar", background=self.BG, troughcolor=self.BG, borderwidth=0,
+                    arrowcolor=self.MUTED)
+
+
+    # Check box and radio indicators ------------------------------------------------
+    def _indicators(self, style):
+        """Anti-aliased indicator images drawn in Tk (no image files):
+        a rounded box with a white tick, and a ring with a filled centre."""
+        size = max(14, int(round(16 * float(self.root.tk.call("tk", "scaling")) / 1.3333)))
+        gap = int(round(size * 0.5))
+        strong = "#C3C9D2"
+        variants = {
+            "check_off": ("box", False, self.SURFACE, strong), "check_on": ("box", True, self.ACCENT, self.ACCENT),
+            "check_off_dis": ("box", False, self.NEUTRAL_SOFT, self.BORDER),
+            "check_on_dis": ("box", True, "#AFC4F2", "#AFC4F2"),
+            "radio_off": ("ring", False, self.SURFACE, strong), "radio_on": ("ring", True, self.ACCENT, self.ACCENT),
+            "radio_off_dis": ("ring", False, self.NEUTRAL_SOFT, self.BORDER),
+            "radio_on_dis": ("ring", True, "#AFC4F2", "#AFC4F2"),
+        }
+        for name, (shape, on, fill, edge) in variants.items():
+            self.images[name] = _draw_indicator(self.root, size, gap, shape, on, fill, edge, self.SURFACE)
+        i = self.images
+        style.element_create("Glimps.Checkbutton.indicator", "image", i["check_off"],
+                             ("disabled", "selected", i["check_on_dis"]), ("disabled", i["check_off_dis"]),
+                             ("selected", i["check_on"]))
+        style.element_create("Glimps.Radiobutton.indicator", "image", i["radio_off"],
+                             ("disabled", "selected", i["radio_on_dis"]), ("disabled", i["radio_off_dis"]),
+                             ("selected", i["radio_on"]))
+        for widget in ("Checkbutton", "Radiobutton"):
+            style.layout("T" + widget, [(widget + ".padding", {"sticky": "nswe", "children": [
+                ("Glimps." + widget + ".indicator", {"side": "left", "sticky": ""}),
+                (widget + ".focus", {"side": "left", "sticky": "w", "children": [
+                    (widget + ".label", {"sticky": "nswe"})]})]})])
+        style.layout("Plain.TRadiobutton", style.layout("TRadiobutton"))
+
+
+def _blend(colours):
+    r = sum(int(c[1:3], 16) for c in colours) / len(colours)
+    g = sum(int(c[3:5], 16) for c in colours) / len(colours)
+    b = sum(int(c[5:7], 16) for c in colours) / len(colours)
+    return "#%02x%02x%02x" % (int(round(r)), int(round(g)), int(round(b)))
+
+
+def _segment_distance(px, py, ax, ay, bx, by):
+    dx, dy = bx - ax, by - ay
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / float(dx * dx + dy * dy)))
+    return ((px - ax - t * dx) ** 2 + (py - ay - t * dy) ** 2) ** 0.5
+
+
+def _draw_indicator(root, size, gap, shape, on, fill, edge, background):
+    """One indicator image, supersampled 4x4 per pixel. ``gap`` pixels of
+    background on the right separate it from the label."""
+    image = tk.PhotoImage(master=root, width=size + gap, height=size)
+    centre = (size - 1) / 2.0
+    radius = size / 2.0 - 0.5
+    border = max(1.0, size / 16.0)
+    tick = [(0.27 * size, 0.53 * size), (0.43 * size, 0.69 * size), (0.74 * size, 0.33 * size)]
+    rows = []
+    for y in range(size):
+        row = []
+        for x in range(size):
+            samples = []
+            for sy in range(4):
+                for sx in range(4):
+                    px, py = x + (sx + 0.5) / 4.0 - 0.5, y + (sy + 0.5) / 4.0 - 0.5
+                    if shape == "ring":
+                        d = ((px - centre) ** 2 + (py - centre) ** 2) ** 0.5 - radius
+                    else:
+                        q = max(abs(px - centre) - (radius - 3), 0), max(abs(py - centre) - (radius - 3), 0)
+                        d = (q[0] ** 2 + q[1] ** 2) ** 0.5 - 3 + min(max(abs(px - centre), abs(py - centre))
+                                                                     - (radius - 3), 0)
+                    if d > 0:
+                        samples.append(background)
+                    elif on and shape == "ring" and ((px - centre) ** 2 + (py - centre) ** 2) ** 0.5 < size * 0.2:
+                        samples.append("#FFFFFF")
+                    elif on and shape == "box" and min(_segment_distance(px, py, *tick[0], *tick[1]),
+                                                       _segment_distance(px, py, *tick[1], *tick[2])) < size * 0.075:
+                        samples.append("#FFFFFF")
+                    elif d > -border:
+                        samples.append(edge)
+                    else:
+                        samples.append(fill)
+            row.append(_blend(samples))
+        row += [background] * gap
+        rows.append("{" + " ".join(row) + "}")
+    image.put(" ".join(rows))
+    return image
+
+
+# --- Form rows -----------------------------------------------------------------
+
+class FieldRow:
+    """The widgets for one ``gui_model.Field`` inside a card.
+
+    Reads and writes the value through Tk variables; ``set_enabled``
+    greys the row out and shows the model's reason."""
+
+    LABEL_WIDTH = 200
+
+    def __init__(self, app, parent, row, spec):
+        self.app, self.spec = app, spec
+        self.widgets = []
+        self.reason = ttk.Label(parent, style="Reason.TLabel")
+        note = spec.note or ""
+        kind = spec.kind
+        if kind in ("check",):
+            self.var = tk.BooleanVar()
+            box = ttk.Checkbutton(parent, text=spec.label, variable=self.var)
+            box.grid(row=row, column=0, columnspan=3, sticky="w", pady=(6, 0))
+            self.widgets.append(box)
+            self._note(parent, row + 1, note, column=0, padx=(28, 0))
+            self.reason.grid(row=row, column=2, sticky="e")
+            return
+        label = ttk.Label(parent, text=spec.label, style="Field.TLabel")
+        label.grid(row=row, column=0, sticky="nw", pady=(9, 0), padx=(0, 16))
+        holder = ttk.Frame(parent, style="Surface.TFrame")
+        holder.grid(row=row, column=1, sticky="ew", pady=(6, 0))
+        holder.columnconfigure(0, weight=1)
+        self.reason.grid(row=row, column=2, sticky="ne", pady=(9, 0))
+        builder = getattr(self, "_build_" + kind)
+        builder(holder)
+        self._note(parent, row + 1, note, column=1)
+
+    def _note(self, parent, row, text, column, padx=(0, 0)):
+        if text:
+            label = ttk.Label(parent, text=text, style="Note.TLabel", wraplength=560, justify="left")
+            label.grid(row=row, column=column, columnspan=3 - column, sticky="w", padx=padx, pady=(0, 4))
+
+    # Builders, one per Field.kind ------------------------------------------------
+    def _build_folder(self, holder, dialog="folder"):
+        self.var = tk.StringVar()
+        entry = ttk.Entry(holder, textvariable=self.var)
+        entry.grid(row=0, column=0, sticky="ew")
+        button = ttk.Button(holder, text="Browse…", command=lambda: self.app.browse(self.var, dialog,
+                                                                                 self.spec.label))
+        button.grid(row=0, column=1, padx=(8, 0))
+        self.widgets += [entry, button]
+
+    def _build_file(self, holder):
+        self._build_folder(holder, dialog="file")
+
+    def _build_choice(self, holder):
+        self.var = tk.StringVar()
+        self.labels = dict(self.spec.choices)
+        combo = ttk.Combobox(holder, state="readonly", values=[label for _, label in self.spec.choices],
+                             width=22)
+        combo.grid(row=0, column=0, sticky="w")
+        combo.bind("<<ComboboxSelected>>", lambda _e: self.var.set(
+            next(k for k, v in self.spec.choices if v == combo.get())))
+        self.var.trace_add("write", lambda *_: combo.set(self.labels.get(self.var.get(), "")))
+        self.widgets.append(combo)
+
+    def _build_segmented(self, holder):
+        self.var = tk.StringVar()
+        bar = ttk.Frame(holder, style="Surface.TFrame")
+        bar.grid(row=0, column=0, sticky="w")
+        for column, (key, label) in enumerate(self.spec.choices):
+            button = ttk.Radiobutton(bar, text=label, value=key, variable=self.var, style="Segment.TRadiobutton",
+                                     width=10)
+            button.grid(row=0, column=column)
+            self.widgets.append(button)
+
+    def _build_percent(self, holder):
+        self.var = tk.StringVar()
+        frame = ttk.Frame(holder, style="Surface.TFrame")
+        frame.grid(row=0, column=0, sticky="w")
+        spin = ttk.Spinbox(frame, from_=1, to=100, increment=1, textvariable=self.var, width=6)
+        spin.grid(row=0, column=0)
+        ttk.Label(frame, text="% of genomes", style="Surface.TLabel").grid(row=0, column=1, padx=(8, 0))
+        self.widgets.append(spin)
+
+    def _build_number(self, holder):
+        self.var = tk.StringVar()
+        frame = ttk.Frame(holder, style="Surface.TFrame")
+        frame.grid(row=0, column=0, sticky="w")
+        spin = ttk.Spinbox(frame, from_=1, to=max(512, model.cpu_count()), increment=1, textvariable=self.var,
+                           width=6)
+        spin.grid(row=0, column=0)
+        ttk.Label(frame, text="of %d available" % model.cpu_count(), style="Note.TLabel").grid(
+            row=0, column=1, padx=(8, 0))
+        self.widgets.append(spin)
+
+    def _build_seed(self, holder):
+        self.var = tk.StringVar()
+        entry = ttk.Entry(holder, textvariable=self.var, width=14)
+        entry.grid(row=0, column=0, sticky="w")
+        self.widgets.append(entry)
+
+    def _build_mode(self, holder):
+        self.var = tk.StringVar()
+        self.target = tk.StringVar()
+        self.marker = tk.StringVar()
+        options = ((model.CORE, "Core genome", "Find the families shared by your genomes automatically."),
+                   (model.TARGET, "Target proteins", "Use families matching proteins in a FASTA file."),
+                   (model.MARKER, "PhyEco marker set", "Use a predefined set of marker protein families."))
+        self.mode_widgets = {}
+        row = 0
+        for key, label, note in options:
+            radio = ttk.Radiobutton(holder, text=label, value=key, variable=self.var)
+            radio.grid(row=row, column=0, sticky="w", pady=(0 if row == 0 else 8, 0))
+            ttk.Label(holder, text=note, style="Note.TLabel").grid(row=row + 1, column=0, sticky="w",
+                                                                   padx=(28, 0))
+            self.widgets.append(radio)
+            row += 2
+            if key == model.TARGET:
+                frame = ttk.Frame(holder, style="Surface.TFrame")
+                frame.grid(row=row, column=0, sticky="ew", padx=(28, 0), pady=(4, 0))
+                frame.columnconfigure(0, weight=1)
+                entry = ttk.Entry(frame, textvariable=self.target)
+                entry.grid(row=0, column=0, sticky="ew")
+                button = ttk.Button(frame, text="Browse…",
+                                    command=lambda: self.app.browse(self.target, "file", "Target proteins"))
+                button.grid(row=0, column=1, padx=(8, 0))
+                self.mode_widgets[key] = [entry, button]
+                row += 1
+            elif key == model.MARKER:
+                labels = [model.MARKER_LABELS[c] for c in model.ACTIONS["Marker_Proteins"].choices]
+                combo = ttk.Combobox(holder, state="readonly", values=labels, width=30)
+                combo.grid(row=row, column=0, sticky="w", padx=(28, 0), pady=(4, 0))
+                combo.bind("<<ComboboxSelected>>", lambda _e, c=combo: self.marker.set(
+                    next(k for k, v in model.MARKER_LABELS.items() if v == c.get())))
+                self.marker.trace_add("write", lambda *_, c=combo: c.set(
+                    model.MARKER_LABELS.get(self.marker.get(), "")))
+                self.mode_widgets[key] = [combo]
+                row += 1
+
+    # Values -------------------------------------------------------------------------
+    def get(self, values):
+        kind, dest = self.spec.kind, self.spec.dest
+        raw = self.var.get()
+        if kind == "check":
+            values[dest] = (not raw) if self.spec.invert else bool(raw)
+        elif kind == "percent":
+            values[dest] = _clamp_int(raw, 1, 100, values.get(dest, 80))
+        elif kind == "number":
+            values[dest] = _clamp_int(raw, 1, 4096, values.get(dest, model.cpu_count()))
+        elif kind == "seed":
+            text = str(raw).strip()
+            values[dest] = int(text) if text.lstrip("-").isdigit() else None
+        elif kind == "mode":
+            values["mode"] = raw or model.CORE
+            values["Target_Proteins"] = self.target.get().strip()
+            values["Marker_Proteins"] = self.marker.get()
         else:
-            tkMessageBox.showinfo(self.title, self.text, parent=self)
+            values[dest] = str(raw).strip()
 
-    def check_inputs(self):
-        """Checks for input/output folder selection"""
-        if not self.hasIn:
-            self.title = 'Error'
-            self.text = 'Please select an input folder.'
-            self.Popup()
-        elif not self.hasOut:
-            self.title = 'Error'
-            self.text = 'Please select an output folder.'
-            self.Popup()
-        elif not self.LenOK and sys.platform.startswith("win32") and len(self.outFolder.get()) > 100:
-            self.title = 'Warning'
-            self.text = 'Path to output directory is ' + str(len(self.outFolder.get())) + ' characters long. Paths in Windows are limited to 260 characters. This output directory may produce pipeline errors.'
-            self.Popup()
-        elif not self.hasFasta:
-            self.TargetFasta.set('')
-            self.runPipeline()
+    def set(self, values):
+        kind, dest = self.spec.kind, self.spec.dest
+        if kind == "check":
+            value = bool(values.get(dest))
+            self.var.set((not value) if self.spec.invert else value)
+        elif kind == "mode":
+            self.var.set(values.get("mode", model.CORE))
+            self.target.set(values.get("Target_Proteins", "") or "")
+            self.marker.set(values.get("Marker_Proteins", "") or "")
         else:
-            self.runPipeline()
+            value = values.get(dest)
+            self.var.set("" if value is None else str(value))
 
-    def runPipeline(self):
-        """Passes variables to AsyncTask class and initiates Pipeline"""
-        MarkerSet = self.MarkerSet.get().lower().replace(" ", "_")
-        AsyncTask(self.Queue, self.inFolder.get(), self.outFolder.get(), self.TargetFasta.get(), MarkerSet,
-                  self.Threads.get(), self.Protein_Distribution.get(), self.PAMatrix.get(), self.POCP.get(),
-                  self.AAI.get(), self.Phylogeny.get(), self.Polymorphic.get(),
-                  self.Single_Copy.get(), self.Fast_Clust.get(), self.Fast_Phylo.get(), self.CDHIT.get(),
-                  self.JACKHMMER.get(), self.HMMBUILD.get(), self.HMMSEARCH.get(), self.MAFFT.get(),
-                  self.TrimAl.get(), self.FastTree.get(), self.RAxML.get(), self.stdout_messenger,
-                  self.stderr_messenger).start()
-        self.progressBar_Start()
-        self.parent.after(100, self.process_queue)
-
-    # File/Folder Selection functions
-    def getInputFolder(self):
-        fname = tkFileDialog.askdirectory(title='Select Input Folder', parent=self)
-        if fname:
-            self.inFolder.set(os.path.normpath(fname))
-            self.hasIn = True
-
-    def getOutputFolder(self):
-        fname = tkFileDialog.askdirectory(title='Select Input Folder', parent=self)
-        if fname:
-            self.outFolder.set(os.path.normpath(fname))
-            self.hasOut = True
-
-    def getFastaFile(self):
-        fname = tkFileDialog.askopenfilename(title='Select File', parent=self)
-        if fname:
-            self.TargetFasta.set(os.path.normpath(fname))
-            self.hasFasta = True
-
-    def getCDHITFile(self):
-        fname = tkFileDialog.askopenfilename(title='Select Dependency File', parent=self)
-        if fname:
-            self.CDHIT.set(os.path.normpath(fname))
-
-    def getJACKHMMERFile(self):
-        fname = tkFileDialog.askopenfilename(title='Select Dependency File', parent=self)
-        if fname:
-            self.JACKHMMER.set(os.path.normpath(fname))
-
-    def getHMMBUILDFile(self):
-        fname = tkFileDialog.askopenfilename(title='Select Dependency File', parent=self)
-        if fname:
-            self.HMMBUILD.set(os.path.normpath(fname))
-
-    def getHMMSEARCHFile(self):
-        fname = tkFileDialog.askopenfilename(title='Select Dependency File', parent=self)
-        if fname:
-            self.HMMSEARCH.set(os.path.normpath(fname))
-
-    def getMAFFTFile(self):
-        fname = tkFileDialog.askopenfilename(title='Select Dependency File', parent=self)
-        if fname:
-            self.MAFFT.set(os.path.normpath(fname))
-
-    def getTrimAlFile(self):
-        fname = tkFileDialog.askopenfilename(title='Select Dependency File', parent=self)
-        if fname:
-            self.TrimAl.set(os.path.normpath(fname))
-
-    def getFastTreeFile(self):
-        fname = tkFileDialog.askopenfilename(title='Select Dependency File', parent=self)
-        if fname:
-            self.FastTree.set(os.path.normpath(fname))
-
-    def getRAxMLFile(self):
-        fname = tkFileDialog.askopenfilename(title='Select Dependency File', parent=self)
-        if fname:
-            self.RAxML.set(os.path.normpath(fname))
+    def set_enabled(self, reason):
+        state = ["disabled"] if reason else ["!disabled"]
+        for widget in self.widgets:
+            if isinstance(widget, ttk.Combobox):
+                widget.configure(state="disabled" if reason else "readonly")
+            else:
+                widget.state(state)
+        self.reason.configure(text=reason or "")
+        if self.spec.kind == "mode":
+            for key, widgets in self.mode_widgets.items():
+                on = self.var.get() == key
+                for widget in widgets:
+                    if isinstance(widget, ttk.Combobox):
+                        widget.configure(state="readonly" if on else "disabled")
+                    else:
+                        widget.state(["!disabled"] if on else ["disabled"])
 
 
-class AsyncTask(multiprocessing.Process):
-    """Class for running the Pipeline in a seperate thread, subclasses multiprocessing"""
+def _clamp_int(raw, low, high, fallback):
+    try:
+        return max(low, min(high, int(float(str(raw).strip()))))
+    except ValueError:
+        return fallback
 
-    def __init__(self, Queue, Input_Directory, Output_Directory, Target_Proteins, MarkerSet, Threads,
-                 Protein_Distribution, PAMatrix, POCP, AAI, Phylogeny, Polymorphic, Single_Copy, Fast_Clust, Fast_Phylo, CDHIT,
-                 JACKHMMER, HMMBUILD, HMMSEARCH, MAFFT, TrimAl, FastTree, RAxML, stdout_messenger,
-                 stderr_messenger):
-        multiprocessing.Process.__init__(self)
-        self.Queue = Queue
-        self.Input_Directory = Input_Directory
-        self.Output_Directory = Output_Directory
-        self.Threads = Threads
-        self.Target_Proteins = Target_Proteins
-        self.Marker_Proteins = MarkerSet
-        self.Protein_Distribution = Protein_Distribution * 0.01
-        self.Alignment_Filtering = "Trim"
-        if PAMatrix == 1:
-            self.PAMatrix = True
+
+class ToolRow:
+    """One row of the Tools page: path, Browse, and a live status chip."""
+
+    def __init__(self, app, parent, row, spec):
+        self.app, self.spec = app, spec
+        self.var = tk.StringVar()
+        ttk.Label(parent, text=spec.label, style="Field.TLabel").grid(row=row, column=0, sticky="w",
+                                                                      pady=(8, 2), padx=(0, 16))
+        entry = ttk.Entry(parent, textvariable=self.var, style="Mono.TEntry")
+        entry.grid(row=row, column=1, sticky="ew", pady=(8, 2))
+        ttk.Button(parent, text="Browse…", command=lambda: app.browse(self.var, "file", spec.label)).grid(
+            row=row, column=2, padx=8)
+        self.chip = ttk.Label(parent, style="ChipOff.TLabel", width=11, anchor="center")
+        self.chip.grid(row=row, column=3, sticky="w")
+        ttk.Label(parent, text=spec.note, style="Note.TLabel").grid(row=row + 1, column=1, columnspan=3,
+                                                                    sticky="w", pady=(0, 6))
+
+    def get(self, values):
+        values[self.spec.dest] = self.var.get().strip()
+
+    def set(self, values):
+        self.var.set(values.get(self.spec.dest, "") or "")
+
+    def show_status(self, needed, resolved):
+        if resolved and needed:
+            self.chip.configure(text="Found", style="ChipOk.TLabel")
+        elif needed:
+            self.chip.configure(text="Missing", style="ChipBad.TLabel")
+        elif resolved:
+            self.chip.configure(text="Not needed", style="ChipOff.TLabel")
         else:
-            self.PAMatrix = False
-        if POCP == 1:
-            self.POCP = True
-        else:
-            self.POCP = False
-        if AAI == 1:
-            self.AAI = True
-        else:
-            self.AAI = False
-        if Phylogeny == 1:
-            self.Phylogeny = False
-        else:
-            self.Phylogeny = True
-        if Polymorphic == 1:
-            self.Polymorphic = True
-        else:
-            self.Polymorphic = False
-        if Single_Copy == 1:
-            self.Single_Copy = True
-        else:
-            self.Single_Copy = False
-        if Fast_Clust == 1:
-            self.Fast_Clust = True
-        else:
-            self.Fast_Clust = False
-        if Fast_Phylo == 1:
-            self.Fast_Phylo = True
-        else:
-            self.Fast_Phylo = False
-        self.CDHIT = CDHIT
-        self.JACKHMMER = JACKHMMER
-        self.HMMBUILD = HMMBUILD
-        self.HMMSEARCH = HMMSEARCH
-        self.MAFFT = MAFFT
-        self.TrimAl = TrimAl
-        self.FastTree = FastTree
-        self.RAxML = RAxML
-        self.stdout_messenger = stdout_messenger
-        self.stderr_messenger = stderr_messenger
+            self.chip.configure(text="Not needed", style="ChipOff.TLabel")
 
-    def run(self):
-        """Runs pipeline in a seperate process and reports success or failure, overwrites run in multiprocessing"""
-        try:
-            import glimps.pipeline as GLIMPS_Pipeline
-            Genome_Dir, Protein_Dir, Alignment_Dir, Concatenated_Dir, Tree_Dir, Log_Dir, GLIMPSe_Output_Dir, Dependency_Dir, Marker_Dir = GLIMPS_Pipeline.Build_Output_Dirs(self.Output_Directory, self.stdout_messenger, self.stderr_messenger)
-            GLIMPS_Pipeline.Core_Pipeline(self.Input_Directory, self.Target_Proteins, self.Protein_Distribution,
-                                          self.Alignment_Filtering, self.PAMatrix, self.POCP, self.AAI, self.Single_Copy,
-                                          self.Marker_Proteins, self.Fast_Clust, self.Fast_Phylo, self.Phylogeny, self.Polymorphic,
-                                          Genome_Dir, Protein_Dir, Alignment_Dir, Concatenated_Dir, Tree_Dir, Log_Dir,
-                                          GLIMPSe_Output_Dir, Marker_Dir, self.CDHIT, self.JACKHMMER, self.HMMBUILD,
-                                          self.HMMSEARCH,
-                                          self.MAFFT, self.TrimAl, self.FastTree, self.RAxML, self.Threads,
-                                          self.stdout_messenger, self.stderr_messenger)
-            self.Queue.put("Success")
-        except GLIMPS_Pipeline.PipelineError as err:
-            # Phase 2: show the same error message legacy sys.exit()
-            # paths printed, then report failure as before.
-            self.stderr_messenger.put(str(err))
-            self.Queue.put("Fail")
-        except Exception:
-            self.Queue.put("Fail")
-
-
-class ScriptOutput(object):
-    """Class for redirecting STDOUT/STDERR to STDOUT box"""
-
-    def __init__(self, Output_Window, tag):
-        self.output = Output_Window
-        self.tag = tag
-
-    def write(self, string):
-        if self.output.yview()[1] == 1:
-            self.output.config(state=Tkinter.NORMAL)
-            self.output.insert("end", string, self.tag)
-            self.output.see("end")
-            self.output.config(state=Tkinter.DISABLED)
-        elif not self.output.yview()[1] == 1:
-            self.output.config(state=Tkinter.NORMAL)
-            self.output.insert("end", string, self.tag)
-            self.output.config(state=Tkinter.DISABLED)
-
-    def flush(self):
+    def set_enabled(self, reason):
         pass
 
 
+# --- Scrollable page -------------------------------------------------------------
+
+class ScrollPage(ttk.Frame):
+    """A vertically scrolling page whose content fills the width."""
+
+    def __init__(self, parent, theme):
+        super().__init__(parent)
+        self.canvas = tk.Canvas(self, background=theme.BG, highlightthickness=0, borderwidth=0)
+        self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.inner = ttk.Frame(self.canvas, padding=(32, 26, 32, 32))
+        self._window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self.scrollbar.grid(row=0, column=1, sticky="ns")
+        self.rowconfigure(0, weight=1)
+        self.columnconfigure(0, weight=1)
+        self.inner.bind("<Configure>", lambda _e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._window, width=e.width))
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.bind_all(sequence, self._wheel, add="+")
+
+    def _wheel(self, event):
+        if not self.winfo_ismapped():
+            return
+        widget = self.winfo_containing(event.x_root, event.y_root)
+        if widget is None or not str(widget).startswith(str(self)):
+            return
+        if event.num == 4:
+            delta = -1
+        elif event.num == 5:
+            delta = 1
+        else:
+            delta = -1 if event.delta > 0 else 1
+        self.canvas.yview_scroll(delta * 3, "units")
+
+
+# --- Application -------------------------------------------------------------------
+
+class App(ttk.Frame):
+    """The GLIMPS window."""
+
+    POLL_MS = 100
+
+    def __init__(self, root, run_mainloop=True, settings_path=None, command=None):
+        super().__init__(root)
+        self.root = root
+        self.settings_path = settings_path
+        self.command = command
+        self.theme = Theme(root)
+        self.values = model.load_settings(settings_path)
+        self.rows = {}
+        self.run = None
+        self.run_state = "idle"
+        self.run_stages = []
+        self.stage_index = None
+        self._carry = ""
+        self._refreshing = False
+
+        root.title("GLIMPS")
+        root.geometry("1120x780")
+        root.minsize(940, 640)
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        self.grid(row=0, column=0, sticky="nsew")
+        root.rowconfigure(0, weight=1)
+        root.columnconfigure(0, weight=1)
+        self.columnconfigure(1, weight=1)
+        self.rowconfigure(0, weight=1)
+
+        self._build_sidebar()
+        self.content = ttk.Frame(self)
+        self.content.grid(row=0, column=1, sticky="nsew")
+        self.content.rowconfigure(0, weight=1)
+        self.content.columnconfigure(0, weight=1)
+        self.pages = {}
+        for page in model.PAGES:
+            self.pages[page.key] = self._build_form_page(page)
+        self.pages["run"] = self._build_run_page()
+        self._build_footer()
+
+        for row in self.rows.values():
+            row.set(self.values)
+            row.var.trace_add("write", self._on_change)
+            for extra in ("target", "marker"):
+                if hasattr(row, extra):
+                    getattr(row, extra).trace_add("write", self._on_change)
+        self.show_page("setup")
+        self.refresh()
+        if run_mainloop:
+            root.mainloop()
+
+    # Layout ---------------------------------------------------------------------------
+    def _build_sidebar(self):
+        bar = ttk.Frame(self, style="Sidebar.TFrame", width=220)
+        bar.grid(row=0, column=0, rowspan=2, sticky="nsw")
+        bar.grid_propagate(False)
+        bar.columnconfigure(0, weight=1)
+        ttk.Label(bar, text="GLIMPS", style="Brand.TLabel").grid(row=0, column=0, sticky="w", padx=18,
+                                                                  pady=(22, 0))
+        ttk.Label(bar, text="Core-genome phylogenomics", style="BrandSub.TLabel").grid(
+            row=1, column=0, sticky="w", padx=18, pady=(0, 22))
+        self.nav = {}
+        for index, page in enumerate(model.PAGES):
+            button = ttk.Button(bar, text=page.title, style="Nav.TButton",
+                                command=lambda key=page.key: self.show_page(key))
+            button.grid(row=2 + index, column=0, sticky="ew")
+            self.nav[page.key] = button
+        bar.rowconfigure(2 + len(model.PAGES), weight=1)
+        run_button = ttk.Button(bar, text="Run", style="Nav.TButton", command=lambda: self.show_page("run"))
+        run_button.grid(row=3 + len(model.PAGES), column=0, sticky="ew", pady=(0, 18))
+        self.nav["run"] = run_button
+
+    def _card(self, parent, title, description=""):
+        card = ttk.Frame(parent, style="Card.TFrame", padding=(22, 16, 22, 18))
+        card.pack(fill="x", pady=(0, 16))
+        ttk.Label(card, text=title, style="H2.TLabel").grid(row=0, column=0, columnspan=3, sticky="w")
+        if description:
+            ttk.Label(card, text=description, style="Note.TLabel").grid(row=1, column=0, columnspan=3,
+                                                                        sticky="w", pady=(2, 0))
+        card.columnconfigure(1, weight=1)
+        card.columnconfigure(0, minsize=FieldRow.LABEL_WIDTH)
+        return card
+
+    def _page_header(self, parent, title, subtitle):
+        ttk.Label(parent, text=title, style="Title.TLabel").pack(anchor="w")
+        ttk.Label(parent, text=subtitle, style="Subtitle.TLabel").pack(anchor="w", pady=(2, 20))
+
+    def _build_form_page(self, page):
+        frame = ScrollPage(self.content, self.theme)
+        frame.grid(row=0, column=0, sticky="nsew")
+        self._page_header(frame.inner, page.title, page.subtitle)
+        for section in page.sections:
+            card = self._card(frame.inner, section.title, section.description)
+            if page.key == "tools":
+                card.columnconfigure(0, minsize=0)
+                card.columnconfigure(1, weight=1, minsize=260)
+                for index, spec in enumerate(section.fields):
+                    self.rows[spec.dest] = ToolRow(self, card, 2 + index * 2, spec)
+                continue
+            row = 2
+            for spec in section.fields:
+                self.rows[spec.dest] = FieldRow(self, card, row, spec)
+                row += 2
+        return frame
+
+    def _build_run_page(self):
+        page = ttk.Frame(self.content, padding=(32, 26, 32, 24))
+        page.grid(row=0, column=0, sticky="nsew")
+        page.columnconfigure(0, weight=1)
+        page.rowconfigure(3, weight=1)
+        header = ttk.Frame(page)
+        header.grid(row=0, column=0, sticky="ew")
+        header.columnconfigure(0, weight=1)
+        ttk.Label(header, text="Run", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        self.status_chip = ttk.Label(header, text="Not started", style="ChipOff.TLabel")
+        self.status_chip.grid(row=0, column=1, sticky="e")
+        self.elapsed = ttk.Label(header, text="", style="Subtitle.TLabel")
+        self.elapsed.grid(row=1, column=0, sticky="w", pady=(2, 16))
+
+        card = ttk.Frame(page, style="Card.TFrame", padding=(20, 14, 20, 16))
+        card.grid(row=1, column=0, sticky="ew")
+        card.columnconfigure(0, weight=1)
+        self.banner = ttk.Label(card, text="Set up the run, then press Run pipeline.", style="Banner.TLabel")
+        self.banner.grid(row=0, column=0, sticky="w")
+        self.stepper = ttk.Frame(card, style="Surface.TFrame")
+        self.stepper.grid(row=1, column=0, sticky="w", pady=(12, 10))
+        self.progress = ttk.Progressbar(card, mode="indeterminate")
+        self.progress.grid(row=2, column=0, sticky="ew")
+
+        actions = ttk.Frame(page)
+        actions.grid(row=2, column=0, sticky="ew", pady=(14, 10))
+        self.cancel_button = ttk.Button(actions, text="Cancel run", style="Danger.TButton", command=self.cancel)
+        self.cancel_button.grid(row=0, column=0)
+        self.open_button = ttk.Button(actions, text="Open results folder", command=self.open_results)
+        self.open_button.grid(row=0, column=1, padx=8)
+        self.copy_log_button = ttk.Button(actions, text="Copy log", command=self.copy_log)
+        self.copy_log_button.grid(row=0, column=2)
+
+        log_frame = ttk.Frame(page, style="Card.TFrame")
+        log_frame.grid(row=3, column=0, sticky="nsew")
+        log_frame.rowconfigure(0, weight=1)
+        log_frame.columnconfigure(0, weight=1)
+        self.log = tk.Text(log_frame, wrap="word", state="disabled", background=self.theme.LOG_BG,
+                           foreground=self.theme.LOG_TEXT, insertbackground=self.theme.LOG_TEXT,
+                           font=self.theme.font_mono, borderwidth=0, highlightthickness=0, padx=14, pady=12)
+        self.log.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(log_frame, orient="vertical", command=self.log.yview)
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.log.configure(yscrollcommand=scroll.set)
+        self.log.tag_configure("err", foreground=self.theme.LOG_ERR)
+        self.log.tag_configure("head", foreground=self.theme.LOG_HEAD,
+                               font=(self.theme.font_mono[0], self.theme.font_mono[1], "bold"))
+        self.log.tag_configure("cmd", foreground="#A5B4FC")
+        self._set_run_controls()
+        return page
+
+    def _build_footer(self):
+        bar = ttk.Frame(self, style="Footer.TFrame", padding=(24, 12))
+        bar.grid(row=1, column=1, sticky="ew")
+        bar.columnconfigure(1, weight=1)
+        ttk.Label(bar, text="Command", style="FooterLabel.TLabel").grid(row=0, column=0, padx=(0, 10))
+        self.command_var = tk.StringVar()
+        entry = ttk.Entry(bar, textvariable=self.command_var, state="readonly", style="Mono.TEntry")
+        entry.grid(row=0, column=1, sticky="ew")
+        ttk.Button(bar, text="Copy", command=self.copy_command).grid(row=0, column=2, padx=(8, 16))
+        self.run_button = ttk.Button(bar, text="Run pipeline", style="Accent.TButton", command=self.start_run)
+        self.run_button.grid(row=0, column=3)
+
+    # Navigation and state -----------------------------------------------------------
+    def show_page(self, key):
+        self.pages[key].tkraise()
+        for name, button in self.nav.items():
+            button.configure(style="NavActive.TButton" if name == key else "Nav.TButton")
+        self.current_page = key
+
+    def _on_change(self, *_):
+        if not self._refreshing:
+            self.after_idle(self.refresh)
+
+    def read_values(self):
+        values = dict(self.values)
+        for row in self.rows.values():
+            row.get(values)
+        return values
+
+    def refresh(self):
+        """Re-reads the form, applies the model's rules and updates the
+        tool chips and the command preview."""
+        if self._refreshing:
+            return
+        self._refreshing = True
+        try:
+            self.values = self.read_values()
+            for dest, row in self.rows.items():
+                row.set_enabled(model.disabled_reason(dest, self.values))
+            for dest, (needed, resolved) in model.tool_status(self.values).items():
+                self.rows[dest].show_status(needed, resolved)
+            self.command_var.set(model.format_command(model.build_argv(self.values)))
+        finally:
+            self._refreshing = False
+
+    def browse(self, variable, dialog, title):
+        current = variable.get()
+        start = current if os.path.isdir(current) else (os.path.dirname(current) or os.path.expanduser("~"))
+        if dialog == "folder":
+            path = filedialog.askdirectory(title=title, initialdir=start, parent=self.root)
+        else:
+            path = filedialog.askopenfilename(title=title, initialdir=start, parent=self.root)
+        if path:
+            variable.set(os.path.normpath(path))
+
+    def copy_command(self):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self.command_var.get())
+
+    def copy_log(self):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self.log.get("1.0", "end-1c"))
+
+    # Running --------------------------------------------------------------------------
+    def start_run(self):
+        if self.run_state == "running":
+            self.show_page("run")
+            return
+        self.refresh()
+        errors, warnings = model.validate(self.values)
+        if errors:
+            messagebox.showerror("Check the settings", "\n\n".join(errors), parent=self.root)
+            return
+        if warnings and not messagebox.askokcancel("Before you run", "\n\n".join(warnings) + "\n\nRun anyway?",
+                                                   parent=self.root):
+            return
+        model.save_settings(self.values, self.settings_path)
+        argv = model.build_argv(self.values)
+        self._clear_log()
+        self._append("$ " + model.format_command(argv) + "\n\n", "cmd")
+        self.run_stages = model.stages_for(self.values)
+        self.stage_index = None
+        self._carry = ""
+        self._draw_stepper()
+        try:
+            self.run = model.PipelineRun(argv, command=self.command)
+        except OSError as err:
+            messagebox.showerror("Could not start GLIMPS", str(err), parent=self.root)
+            return
+        self.run_state = "running"
+        self.started = time.time()
+        self.progress.configure(mode="indeterminate", value=0)
+        self.progress.start(12)
+        self.banner.configure(text="Running…", foreground=self.theme.TEXT)
+        self.status_chip.configure(text="Running", style="ChipRun.TLabel")
+        self._set_run_controls()
+        self.show_page("run")
+        self.after(self.POLL_MS, self._poll)
+
+    def _poll(self):
+        if self.run is None:
+            return
+        for tag, text in self.run.events():
+            self._consume(tag, text)
+        self.elapsed.configure(text="Elapsed " + _duration(time.time() - self.started))
+        code = self.run.returncode
+        if code is None:
+            self.after(self.POLL_MS, self._poll)
+        else:
+            self._finish(code)
+
+    def _consume(self, tag, text):
+        window = self._carry + text
+        index = model.stage_in(window, self.run_stages)
+        if index is not None and (self.stage_index is None or index > self.stage_index):
+            self.stage_index = index
+            self._draw_stepper()
+        self._carry = window[-200:]
+        for line in text.splitlines(True):
+            style = "err" if tag == "err" else ("head" if line.strip().startswith(":::") else None)
+            self._append(line, style)
+
+    def _finish(self, code):
+        self.progress.stop()
+        self.progress.configure(mode="determinate", maximum=100)
+        cancelled = self.run.cancelled
+        self.run_state = "cancelled" if cancelled else ("done" if code == 0 else "failed")
+        self.progress["value"] = 100 if (code == 0 and not cancelled) else 0
+        if self.run_state == "done":
+            self.stage_index = len(self.run_stages) - 1
+            self.banner.configure(text="Finished. Results are in " + self.values["Output_Directory"],
+                                  foreground=self.theme.SUCCESS)
+            self.status_chip.configure(text="Finished", style="ChipOk.TLabel")
+        elif cancelled:
+            self.banner.configure(text="Cancelled. Turn on Resume in Run setup to continue later.",
+                                  foreground=self.theme.MUTED)
+            self.status_chip.configure(text="Cancelled", style="ChipOff.TLabel")
+        else:
+            self.banner.configure(text="The run stopped with an error. See the log below and Logs/ in the "
+                                       "output folder.", foreground=self.theme.DANGER)
+            self.status_chip.configure(text="Failed", style="ChipBad.TLabel")
+        self._draw_stepper()
+        self._set_run_controls()
+
+    def cancel(self):
+        if self.run_state != "running":
+            return
+        if messagebox.askyesno("Cancel run", "Stop the pipeline? You can resume it later.", parent=self.root):
+            self.banner.configure(text="Stopping…")
+            self.run.cancel()
+
+    def open_results(self):
+        target = os.path.join(self.values.get("Output_Directory", ""), "GLIMPSe Output")
+        if not os.path.isdir(target):
+            target = self.values.get("Output_Directory", "")
+        if not model.open_folder(target):
+            messagebox.showinfo("Results", "Results are in:\n" + target, parent=self.root)
+
+    def _set_run_controls(self):
+        running = self.run_state == "running"
+        self.cancel_button.state(["!disabled"] if running else ["disabled"])
+        self.open_button.state(["!disabled"] if self.run_state == "done" else ["disabled"])
+        if hasattr(self, "run_button"):
+            self.run_button.configure(text="View run" if running else "Run pipeline")
+        self.nav["run"].configure(text="Run  •" if running else "Run")
+
+    def _draw_stepper(self):
+        for child in self.stepper.winfo_children():
+            child.destroy()
+        failed = self.run_state == "failed"
+        for index, (_, label, _) in enumerate(self.run_stages):
+            if self.stage_index is None or index > self.stage_index:
+                mark, style = "○", "StepTodo.TLabel"
+            elif index < self.stage_index or self.run_state == "done":
+                mark, style = "✓", "StepDone.TLabel"
+            elif failed:
+                mark, style = "✕", "StepFail.TLabel"
+            else:
+                mark, style = "●", "StepActive.TLabel"
+            ttk.Label(self.stepper, text="%s  %s" % (mark, label), style=style).grid(
+                row=0, column=index * 2, sticky="w")
+            if index < len(self.run_stages) - 1:
+                ttk.Label(self.stepper, text="  —  ", style="Reason.TLabel").grid(row=0, column=index * 2 + 1)
+
+    def _clear_log(self):
+        self.log.configure(state="normal")
+        self.log.delete("1.0", "end")
+        self.log.configure(state="disabled")
+
+    def _append(self, text, tag=None):
+        at_end = self.log.yview()[1] >= 0.999
+        self.log.configure(state="normal")
+        self.log.insert("end", text, tag or ())
+        self.log.configure(state="disabled")
+        if at_end:
+            self.log.see("end")
+
+    def close(self):
+        if self.run_state == "running":
+            if not messagebox.askyesno("Quit GLIMPS", "A run is in progress. Stop it and quit?", parent=self.root):
+                return
+            self.run.cancel()
+        self.refresh()
+        model.save_settings(self.values, self.settings_path)
+        self.root.destroy()
+
+
+def _duration(seconds):
+    seconds = int(seconds)
+    hours, rest = divmod(seconds, 3600)
+    minutes, seconds = divmod(rest, 60)
+    return "%d:%02d:%02d" % (hours, minutes, seconds) if hours else "%d:%02d" % (minutes, seconds)
+
+
+# Name kept for scripts that imported the old class.
+GUI = App
+
+
+def _enable_high_dpi():
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except (AttributeError, OSError):
+            pass
+
+
 def main():
-    root = Tkinter.Tk()
-    root.wm_title("GLIMPS Pipeline")
-    GUI(root)
+    _enable_high_dpi()
+    root = tk.Tk()
+    App(root)
 
 
-if __name__ == '__main__':
-    multiprocessing.freeze_support()
+if __name__ == "__main__":
     main()

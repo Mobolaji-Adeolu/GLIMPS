@@ -865,3 +865,65 @@ PoCP_Matrix.tsv byte-identical to the Addendum 4 run (PoCP
 headline Sakai-MG1655 = 0.8068746694870439); AAI_Matrix.tsv
 Sakai-MG1655 = 0.9818742014251008 (max cell change 0.0034 vs the
 pre-round-3 matrix).
+
+## Addendum 7 — GUI rewrite adoption (2026-12-17)
+
+Claude's GUI rewrite patch (2 commits, commissioned by BJ and
+sequenced after review round 3) was verified claim-by-claim
+(2026-12-17) and adopted as-is. Applied with
+`git am --keep-cr` onto `dc58f1b` (the old `glimps/ui.py` had
+CRLF line endings; the only application warning was the
+expected quoted-CRLF notice, no hand-repair).
+
+**Commit 1 — `-d` accepts every proportion; `build_parser()`.**
+The `-d` choices list was built as float products
+(`x * 0.01`), and ten of the 101 values did not equal their own
+parsed text, so argparse rejected them outright: **0.35, 0.41,
+0.47, 0.57, 0.69, 0.70, 0.82, 0.83, 0.94, 0.95**.
+`check_proportion` now validates any number in [0, 1].
+`build_parser()` returns the parser and `check_arguments()`
+uses it, giving the CLI and GUI one source for defaults,
+choices and option names; CLI behaviour is otherwise identical
+(the only `--help` difference is the corrected `-t` text, which
+previously repeated the `-d` proportion text). All ten values
+verified parsing on the shipped tree.
+
+**Commit 2 — GUI rewrite.** New `glimps/gui_model.py` holds
+everything testable without a display: the form is generated
+from `build_parser()`, `PAGES` adds only page/section/label/help
+and applicability rules mirroring `Core_Pipeline`'s refusals,
+plus validation, saved settings, stage detection and a
+subprocess runner that launches the CLI in its own process
+group (Cancel terminates the whole group). `glimps/ui.py` only
+draws widgets (Theme, one row class per field kind, App; `GUI`
+kept as an alias, `glimps-gui` console launcher added). Every
+CLI option is exposed — engine, `--resume`, `--Concordance`,
+`--No_UFBoot`, `--gpu`, `--seed`, Weight filtering, MMseqs2 and
+IQ-TREE paths newly included; inapplicable options are greyed
+out with the reason and never passed. The Tools page calls
+`Required_Tools` directly (verified in agreement with the
+pipeline on 14/14 configurations). `tests/test_ui.py` carries
+123 tests including a form-coverage test proven by mutation to
+fail when a CLI option is missing from the form; a cancelled
+run leaves zero live or zombie processes. Old-GUI bugs fixed
+en route: the eight-legacy-tool startup refusal, the results
+folder never opening on Linux (`'linux2'` check), swallowed
+errors, and `--Polymorphic` offered where the pipeline ignores
+it (now legacy-Trim only).
+
+**Suites (patched tree).** Baselines at `dc58f1b`: venv
+237 passed / 11 skipped, env 244 / 4, 248 tests collected.
+Patched: 471 collected — venv headless 458 passed / 13 skipped,
+venv under xvfb 461 / 10, micromamba env headless 465 / 6,
+env under xvfb 468 / 3 — exactly the verification counts in
+all four configurations.
+
+**Smoke checks (shipped tree).** `--help` shows the corrected
+`-t` text; `-d 0.70` (and all ten formerly rejected values)
+parses; the `glimps-gui` entry point (`glimps.ui:main`)
+resolves.
+
+**Outstanding (BJ only, unverified by design).** The GUI has
+been exercised only on Linux (headless and under Xvfb). BJ
+still needs to open it once on Windows — appearance and the
+Cancel path (`taskkill /T`) there have never been run.

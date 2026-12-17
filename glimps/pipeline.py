@@ -77,8 +77,31 @@ def check_negative(value):
     return int_value
 
 
+def check_proportion(value):
+    """Protein distribution: any number from 0 to 1.
+
+    2026-12-17 fix: the option used choices=[x * 0.01 for x in
+    range(0, 101)], and floating-point products do not equal the parsed
+    text for 10 of the 101 values (0.35, 0.41, 0.47, 0.57, 0.69, 0.70,
+    0.82, 0.83, 0.94, 0.95), so `-d 0.7` and `-d 0.95` were rejected."""
+    try:
+        proportion = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("%s is not a number between 0 and 1." % value)
+    if not 0.0 <= proportion <= 1.0:
+        raise argparse.ArgumentTypeError("%s is outside 0-1. Use a proportion, e.g. 0.8 for 80%%." % value)
+    return proportion
+
+
 def check_arguments():
     """Reads command line arguments and generates help text"""
+    return build_parser().parse_args()
+
+
+def build_parser():
+    """The command-line parser. Separated from parsing (2026-12-17) so
+    the GUI builds its form from these same definitions: every option,
+    default, choice list and help text has one source."""
     arguments = argparse.ArgumentParser(
         description="Gupta Lab Integrated Microbial Phylogeny and Supermatrix Pipeline",
         epilog="Written by Mobolaji Adeolu (Adeolum@McMaster.ca), Department of Biochemistry and Biomedical Sciences, McMaster University. Copyright 2016.")
@@ -104,10 +127,9 @@ def check_arguments():
     arguments.add_argument(
         "-d", "--Protein_Distribution",
         action="store",
-        type=float,
+        type=check_proportion,
         default=0.8,
         required=False,
-        choices=[x * 0.01 for x in range(0, 101)],
         metavar="Protein Distribution",
         help="The minimum proportion of the input genomes in which a protein family must be present",
     )
@@ -117,7 +139,7 @@ def check_arguments():
         type=check_negative,
         default=0,
         metavar="Number of Threads",
-        help="The minimum proportion of the input genomes in which a protein family must be present",
+        help="The number of threads to use (0, the default, uses every available CPU)",
     )
     Gene_Select.add_argument(
         "-p", "--Target_Proteins",
@@ -362,8 +384,7 @@ def check_arguments():
              "inputs or the run stops. Without --resume the output directory "
              "is wiped and the run starts fresh, as before",
     )
-    args = arguments.parse_args()
-    return args
+    return arguments
 
 
 def make_dir(dir_name, Output):
