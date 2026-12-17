@@ -6,8 +6,28 @@ release was **v0.8**; the modernised Python 3 port is released as
 `PHASE2_NOTES.md`, `PHASE3_NOTES.md`, `PHASE4_NOTES.md` and
 `PHASE5_NOTES.md`.
 
-## [Unreleased] — Phase 6 follow-ups (2026-12-15)
+## [Unreleased] — Phase 6 follow-ups (2026-12-15/16)
 
+- **Modern engine:** the tree stage is now a **two-stage IQ-TREE 2
+  search**, replacing the single FastTree-seeded search. Stage 1:
+  `--fast` search, model `LG+F+G4`, `--alrt 1000`, no starting
+  tree. Stage 2: seeded from the stage 1 tree with support labels
+  stripped (a labelled seed corrupts the output labels), the
+  stage 1 fitted gamma alpha held fixed (`LG+F+G4{alpha}`),
+  `-B 1000 --alrt 1000`, IQ-TREE's default stopping. Validated by
+  the Phase 6 IQ-TREE scaling study: identical tree and likelihood
+  to a full search at 25 taxa (RF 0, ΔlogL 0), and supports
+  indistinguishable from full-search seed-to-seed noise on
+  subsampled testbeds (42 pooled contested branches, zero
+  promotions/demotions across the UFBoot 95 threshold). Capped
+  ("lean") search variants were tested and rejected — their
+  UFBoot values run systematically high and they saved no time at
+  full-matrix scale. The FastTree starting tree is dropped from
+  the modern engine (its topology itself cost likelihood); it
+  remains in the legacy engine and `--Fast_Phylogeny` runs. This
+  also supersedes the `LG+F+I+G4` model below: the `+I` component
+  cost roughly half the single-search runtime with no likelihood
+  or topology change.
 - **Sorted genome intake:** genome IDs are assigned in sorted
   file-name order (was raw `os.listdir` order), making runs
   byte-reproducible across machines/filesystems.
@@ -19,6 +39,7 @@ release was **v0.8**; the modernised Python 3 port is released as
 - **Modern engine:** dropping the FastTree starting tree was
   evaluated and held pending a completed at-scale confirmation
   (25–150 taxa is GLIMPS's target range); FastTreeMP stays.
+  (Resolved 2026-12-16 by the two-stage change above.)
 - Detail: `PHASE6_NOTES.md` addendum and `PHASE6_REASSESSMENT.md`.
 
 ## [1.0.0] — 2026-12-14

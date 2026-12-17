@@ -2041,26 +2041,107 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
     return RAxML_Info
 
 
-def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=None):
-    """Optimizes FastTree phylogeny using IQ-TREE 2 (Phase 4 modern engine).
+def Strip_Newick_Support_Labels(Newick):
+    """Returns a Newick string with every internal-node label removed.
 
-    Deliberate counterparts of the legacy Run_RAxML choices, documented
-    in PHASE4_NOTES.md: the model was LG+G in Phase 4 (the legacy
-    PROTCATLG does not exist in IQ-TREE — as Phase 3 found for
-    RAxML-NG); since the Phase 6 reassessment (recommendation 8, BJ's
-    decision 2026-12-15) it is LG+F+I+G4, the ModelFinder winner on
-    the test supermatrix (224 models scanned, ΔBIC ≈ 28,900 over
-    LG+G4, driven mostly by the +F empirical frequencies; identical
-    splits, materially better fit). Branch
-    supports are SH-aLRT / ultrafast-bootstrap pairs (--alrt 1000,
-    -B 1000) in place of RAxML's -f J SH-like values — related in
-    purpose, not the same statistic, and Final_Tree.nwk internal-node
-    labels therefore carry "SH-aLRT/UFBoot" pairs in modern runs.
-    Seed maps directly to IQ-TREE's --seed; if None, a seed is drawn
-    at random and logged, mirroring the Run_RAxML contract. Returns an
-    info dict for the Pipeline Log."""
+    An internal-node label is the text immediately following a ")"
+    (an SH-aLRT value such as "40", a bootstrap value, or an
+    "SH-aLRT/UFBoot" pair) up to the next structural character
+    (":(),;"). Tip labels, branch lengths and the tree structure are
+    copied verbatim, so unlabelled and partially labelled trees pass
+    through unchanged apart from the labels actually present.
+
+    This exists for the modern engine's two-stage IQ-TREE run: a seed
+    tree that still carries support labels makes IQ-TREE emit
+    three-field labels (stale value / new SH-aLRT / new UFBoot) with
+    the stale values potentially attached to the wrong branches, so
+    the stage 1 tree is stripped before it seeds stage 2. Verified
+    behaviour from the Phase 6 IQ-TREE scaling study (label check on
+    the 25-taxon confirmation, 2026-12-16)."""
+    Stripped = []
+    Index = 0
+    Length = len(Newick)
+    while Index < Length:
+        Char = Newick[Index]
+        Stripped.append(Char)
+        Index += 1
+        if Char == ")":
+            while Index < Length and Newick[Index] not in ":(),;":
+                Index += 1
+    return "".join(Stripped)
+
+
+def Parse_IQTree_Gamma_Alpha(Report_Text):
+    """Extracts the fitted gamma shape alpha from an IQ-TREE .iqtree
+    report, as the exact string IQ-TREE printed (e.g. "0.3557" from
+    the line "Gamma shape alpha: 0.3557"). Returns None when no valid
+    value is present. The report value is used rather than the .log
+    value because the log rounds alpha to fewer digits."""
+    for Line in Report_Text.splitlines():
+        Match = re.search(r"Gamma shape alpha:\s*(\S+)", Line)
+        if Match:
+            try:
+                Alpha = float(Match.group(1))
+            except ValueError:
+                return None
+            if Alpha > 0:
+                return Match.group(1)
+            return None
+    return None
+
+
+def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=None):
+    """Builds the modern-engine tree with a two-stage IQ-TREE 2 run.
+
+    Phase 4 introduced Run_IQTree as a single full search seeded from
+    the FastTree tree; the Phase 6 IQ-TREE scaling study (benchmark,
+    25-taxon confirmation and subsampled-testbed fidelity runs,
+    2026-12-15/16; BJ's decision 2026-12-16) replaced it with the
+    validated two-stage configuration below and dropped the FastTree
+    start from the modern path — the FastTree topology itself cost
+    likelihood at 15 taxa, and the stage 1 search below matched the
+    full reference search exactly at 25 taxa (RF 0, ΔlogL 0):
+
+    Stage 1: a fast search with NO starting tree,
+        iqtree2 -s <supermatrix> -m LG+F+G4 --fast --alrt 1000
+    which also yields the fitted gamma shape alpha. The model is
+    LG+F+G4, superseding the Phase 6 reassessment's LG+F+I+G4: the
+    scaling study's fixed-tree probes showed the +I component cost
+    roughly half the single-search runtime with no likelihood or
+    topology change (the benchmark's A2 arm), and LG+F+G4 was the
+    common model every candidate was scored under.
+
+    Stage 2: the support run, seeded from the stage 1 tree with all
+    internal-node support labels stripped (see
+    Strip_Newick_Support_Labels) and the stage 1 alpha passed as a
+    fixed LG+F+G4{alpha}, so neither is re-estimated:
+        iqtree2 -s <supermatrix> -m LG+F+G4{alpha} -t <stripped tree>
+                -B 1000 --alrt 1000
+    Stage 2 deliberately uses IQ-TREE's DEFAULT stopping behaviour —
+    no --ninit/--nstop/--nstep/--nmax caps. Capped ("lean") searches
+    were falsified by the fidelity study: their UFBoot values run
+    systematically high against full searches, and at full-matrix
+    scale they saved no time. The two-stage run's supports were
+    indistinguishable from full-search seed-to-seed noise on 42
+    pooled contested branches (bias +0.33 vs noise +0.20, zero
+    promotions/demotions across the UFBoot 95 threshold).
+
+    Branch supports are SH-aLRT / ultrafast-bootstrap pairs
+    (--alrt 1000, -B 1000) in place of RAxML's -f J SH-like values —
+    related in purpose, not the same statistic, and Final_Tree.nwk
+    internal-node labels therefore carry "SH-aLRT/UFBoot" pairs in
+    modern runs. Both stage prefixes live in Tree_Dir: stage 1 under
+    "IQTree_stage1" (its label-stripped tree is written to
+    IQTree_stage1_stripped.nwk) and stage 2 under "IQTree", so the
+    final tree keeps its established path IQTree.treefile. Seed maps
+    directly to IQ-TREE's --seed for BOTH stages; if None, a seed is
+    drawn at random and logged, mirroring the Run_RAxML contract.
+    Returns an info dict for the Pipeline Log."""
     Input_Alignment = os.path.join(Concatenated_Dir, "Concatenated_Alignment.fasta")
-    Input_FastTree = os.path.join(Tree_Dir, "FastTree.nwk")
+    Stage1_Prefix = os.path.join(Tree_Dir, "IQTree_stage1")
+    Stage1_Tree = Stage1_Prefix + ".treefile"
+    Stage1_Report = Stage1_Prefix + ".iqtree"
+    Stripped_Tree = os.path.join(Tree_Dir, "IQTree_stage1_stripped.nwk")
     Prefix = os.path.join(Tree_Dir, "IQTree")
     Output_Tree = Prefix + ".treefile"
     IQTree_Output = ""
@@ -2068,10 +2149,44 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
         Seed_IQ = Seed
     else:
         Seed_IQ = random.randrange(1, 100000)
+    cmd_stage1 = [IQTree,
+           "-s", Input_Alignment,
+           "-m", "LG+F+G4",
+           "--fast",
+           "--alrt", "1000",
+           "--seed", str(Seed_IQ),
+           "-T", str(Threads),
+           "--prefix", Stage1_Prefix,
+           "-redo"
+           ]
+    try:
+        IQTree_Output = subprocess.Popen(cmd_stage1, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True).communicate()[0]
+        if not os.path.exists(Stage1_Tree) or os.path.getsize(Stage1_Tree) == 0:
+            raise subprocess.CalledProcessError(1, str(cmd_stage1), str(IQTree_Output))
+        with open(os.path.join(Log_Dir, "IQTree.txt"), "w") as IQTree_Log:
+            IQTree_Log.write(IQTree_Output)
+            IQTree_Log.write("\nIQ-TREE stage 1 command: " + " ".join(cmd_stage1) + "\n")
+    except (subprocess.CalledProcessError, OSError):
+        with open(os.path.join(Log_Dir, "IQTree.txt"), "w") as IQTree_Log:
+            IQTree_Log.write(IQTree_Output)
+        raise PipelineError("\nIQ-TREE Error. Check Logs.\n")
+    # The fixed stage 1 alpha is part of the validated configuration:
+    # if it cannot be read back, stop rather than silently running a
+    # different (re-optimised) stage 2.
+    Alpha = None
+    if os.path.exists(Stage1_Report):
+        with open(Stage1_Report, "r") as Report:
+            Alpha = Parse_IQTree_Gamma_Alpha(Report.read())
+    if Alpha is None:
+        raise PipelineError("\nIQ-TREE Error: could not parse the fitted gamma shape alpha from the stage 1 report (" + Stage1_Report + "). Check Logs.\n")
+    with open(Stage1_Tree, "r") as In_Tree:
+        Stage1_Newick = In_Tree.read()
+    with open(Stripped_Tree, "w") as Out_Tree:
+        Out_Tree.write(Strip_Newick_Support_Labels(Stage1_Newick))
     cmd = [IQTree,
            "-s", Input_Alignment,
-           "-m", "LG+F+I+G4",
-           "-t", Input_FastTree,
+           "-m", "LG+F+G4{" + Alpha + "}",
+           "-t", Stripped_Tree,
            "-B", "1000",
            "--alrt", "1000",
            "--seed", str(Seed_IQ),
@@ -2083,14 +2198,15 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
         IQTree_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True).communicate()[0]
         if not os.path.exists(Output_Tree) or os.path.getsize(Output_Tree) == 0:
             raise subprocess.CalledProcessError(1, str(cmd), str(IQTree_Output))
-        with open(os.path.join(Log_Dir, "IQTree.txt"), "w") as IQTree_Log:
+        with open(os.path.join(Log_Dir, "IQTree.txt"), "a") as IQTree_Log:
             IQTree_Log.write(IQTree_Output)
-            IQTree_Log.write("\nIQ-TREE command: " + " ".join(cmd) + "\n")
+            IQTree_Log.write("\nIQ-TREE stage 2 command: " + " ".join(cmd) + "\n")
     except (subprocess.CalledProcessError, OSError):
-        with open(os.path.join(Log_Dir, "IQTree.txt"), "w") as IQTree_Log:
+        with open(os.path.join(Log_Dir, "IQTree.txt"), "a") as IQTree_Log:
             IQTree_Log.write(IQTree_Output)
         raise PipelineError("\nIQ-TREE Error. Check Logs.\n")
-    IQTree_Info = {"Tool": "IQ-TREE", "Seed": Seed_IQ, "Command": " ".join(cmd)}
+    IQTree_Info = {"Tool": "IQ-TREE", "Seed": Seed_IQ,
+                   "Command": "Stage 1: " + " ".join(cmd_stage1) + "; Stage 2: " + " ".join(cmd)}
     try:
         import dendropy
     except ImportError:
@@ -2423,11 +2539,14 @@ def Core_Pipeline(*args, **kwargs):
             RAxML_Time = 0
             Output.write("Phylogenetic tree completed.\n")
         elif Engine == "modern":
-            Output.write("Building initial tree using FastTree...\n")
-            FastTree_Start = time.time()
-            Run_FastTree(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, Threads=Threads)
-            FastTree_Time = time.time() - FastTree_Start
-            Output.write("Using IQ-TREE to optimize tree...\n")
+            # Phase 6 follow-up (BJ's decision 2026-12-16): the
+            # modern tree stage no longer builds a FastTree starting
+            # tree — Run_IQTree's validated two-stage search starts
+            # from its own --fast stage. FastTree still runs in the
+            # legacy branch below and in the Fast_Phylogeny branch
+            # above (both engines), so it remains a dependency.
+            Output.write("Building tree using IQ-TREE (two-stage search)...\n")
+            FastTree_Time = 0
             IQTree_Start = time.time()
             Tree_Info = Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=Seed)
             RAxML_Time = time.time() - IQTree_Start

@@ -487,13 +487,24 @@ def test_cuda_available():
 
 # --- IQ-TREE ---------------------------------------------------------------------
 class _FakeIQTreePopen:
+    """Two-stage fake: a --fast invocation (stage 1) writes a labelled
+    treefile plus an .iqtree report carrying a fitted alpha; any other
+    invocation (stage 2) writes a two-field-labelled treefile."""
+
     def __init__(self, cmd, **kwargs):
         self.cmd = cmd
 
     def communicate(self):
         prefix = self.cmd[self.cmd.index("--prefix") + 1]
-        with open(prefix + ".treefile", "w") as fh:
-            fh.write("((0001:0.1,0002:0.2)98/100:0.3,(0003:0.1,0004:0.2)95/99:0.3);\n")
+        if "--fast" in self.cmd:
+            with open(prefix + ".treefile", "w") as fh:
+                fh.write("((0001:0.1,0002:0.2)98:0.3,(0003:0.1,0004:0.2)95:0.3);\n")
+            with open(prefix + ".iqtree", "w") as fh:
+                fh.write("Model of rate heterogeneity: Gamma with 4 categories\n"
+                         "Gamma shape alpha: 0.3557\n")
+        else:
+            with open(prefix + ".treefile", "w") as fh:
+                fh.write("((0001:0.1,0002:0.2)98/100:0.3,(0003:0.1,0004:0.2)95/99:0.3);\n")
         return ("iqtree-out", None)
 
 
@@ -507,11 +518,17 @@ def test_run_iqtree_command_and_output(tmp_path, out):
         info = gp.Run_IQTree(tree_dir, concat_dir, "iqtree2", 2, str(tmp_path),
                              out_dir, out, Seed=42)
     assert info["Tool"] == "IQ-TREE" and info["Seed"] == 42
-    cmd = info["Command"].split()
-    assert cmd[cmd.index("-m") + 1] == "LG+F+I+G4"
+    stage1, stage2 = info["Command"].split("; Stage 2: ")
+    cmd1 = stage1.split()
+    assert cmd1[cmd1.index("-m") + 1] == "LG+F+G4"
+    assert "--fast" in cmd1 and "-t" not in cmd1
+    cmd = stage2.split()
+    assert cmd[cmd.index("-m") + 1] == "LG+F+G4{0.3557}"
     assert cmd[cmd.index("--seed") + 1] == "42"
     assert cmd[cmd.index("-B") + 1] == "1000"
     assert cmd[cmd.index("--alrt") + 1] == "1000"
+    stripped = (tmp_path / "tree" / "IQTree_stage1_stripped.nwk").read_text()
+    assert stripped == "((0001:0.1,0002:0.2):0.3,(0003:0.1,0004:0.2):0.3);\n"
     final = (tmp_path / "out" / "Final_Tree.nwk").read_text()
     assert "0001" in final and "0004" in final
     assert (tmp_path / "IQTree.txt").exists()
