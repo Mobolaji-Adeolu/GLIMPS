@@ -8,6 +8,57 @@ release was **v0.8**; the modernised Python 3 port is released as
 
 ## [Unreleased] — Phase 7 (2026-12-16)
 
+### Review round 3 (2026-12-17)
+
+- **Stage 1 no longer computes SH-aLRT.** Its labels were stripped
+  before seeding stage 2 and never reported. On a simulated 48-taxon
+  x 40,000-site alignment (IQ-TREE 2.3.6, 2 threads) stage 1 took
+  95 s instead of 140 s, with an identical tree and likelihood. Stage
+  2 dominates the tree stage, so the total saving is small.
+- **`--gpu` now covers the PoCP search** (modern engine). The search
+  runs on a padded MMseqs2 database with `--gpu 1`, with the same
+  thresholds, and falls back to the CPU `easy-search` if the GPU
+  search fails. The GPU uses MMseqs2's ungapped prefilter, which the
+  MMseqs2-GPU paper reports as at least as sensitive as the CPU k-mer
+  prefilter, so GPU and CPU runs can differ slightly. Not run on a GPU
+  here (no device available); covered by mocked tests.
+- **MMseqs2 pinned to release 20 (`mmseqs2=20.ae60e`)** in
+  `environment.yml`. It was unpinned, so clustering, merge-round and
+  PoCP results could shift between installs. Release 20 is the one the
+  review rounds were tested with, and is current on Bioconda.
+- **[RESULTS-CHANGING, both engines] Paralog choice.** When a genome
+  has several copies in a family (default core mode, not
+  `--Single_Copy`), the copy kept is now the one with the highest mean
+  3-mer Jaccard similarity to the other genomes' members (their
+  single-copy members when any exist; at most 50 references), instead
+  of the first-listed copy. Ties keep the first copy. Test: g1 given a
+  divergent paralog (~65% identity) of 20 genes and a 45% fragment of
+  10 more, each listed before the true copy. The old rule put the
+  paralog into the alignment for 17 of the 30 genes; the new rule used
+  the true ortholog for all 30. Known failure mode: in clusters that
+  mix paralogous subfamilies, each genome's copy is picked
+  independently, so different genomes' best picks can come from
+  different subfamilies, producing a chimera family. Measured on the
+  canonical 6-genome set, the rule changed the kept copy in 285
+  families; within-family coherence improved in 209 of them and
+  worsened in 21.
+- **New `--No_UFBoot` flag (modern engine, off by default).** Skips
+  UFBoot and the second search: stage 2 becomes `-te <stage 1 tree>
+  --alrt 1000`, so SH-aLRT is scored on the stage 1 tree. Measured on
+  simulated sets (IQ-TREE 2.3.6, 2 threads): dropping `-B` alone saved
+  0-5% (24 taxa 98->99 s; 48 taxa 226->215 s), because the second
+  search's 100 unsuccessful iterations are the cost; scoring the
+  stage 1 tree took 1-2 s instead of 70-240 s. The stage 1 tree
+  equalled the full-search tree in 7 of 7 sets (24-48 taxa; logL
+  within 0.001); not yet checked on large real data.
+  `Final_Tree.nwk` labels become single SH-aLRT values; the
+  interrupted-run guard checks for that label form; `--Concordance`
+  labels become SH-aLRT/gCF/sCF. Refused with the legacy engine,
+  `--No_Tree` or `--Fast_Phylogeny`. Recorded in the run manifest
+  (older manifests without the field resume as "off"). This departs
+  from the rule that IQ-TREE runs report both statistics, so it is
+  opt-in only.
+
 ### Review fixes (2026-12-17)
 
 - **`--resume` keeps IQ-TREE's work.** Previously an interrupted tree

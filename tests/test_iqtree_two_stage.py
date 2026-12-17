@@ -146,8 +146,10 @@ def test_stage1_command(tmp_path, out):
     assert cmd[cmd.index("-m") + 1] == "LG+F+G4"
     assert "--fast" in cmd
     assert "-t" not in cmd  # no starting tree: the validated runs used none
-    assert "-B" not in cmd  # --fast cannot produce UFBoot; stage 1 is SH-aLRT only
-    assert cmd[cmd.index("--alrt") + 1] == "1000"
+    assert "-B" not in cmd  # --fast cannot produce UFBoot
+    # No SH-aLRT either: stage 1 labels are stripped and never reported,
+    # and computing them cost 32% of stage 1's time (2026-12-17).
+    assert "--alrt" not in cmd
     assert cmd[cmd.index("--seed") + 1] == "42"
     assert cmd[cmd.index("-T") + 1] == "4"
     for flag in LEAN_FLAGS:

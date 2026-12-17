@@ -788,3 +788,80 @@ SH-aLRT, UFBoot and sCF are identical to the diagnostic run; gCF
 moves by 0.1–0.4 points, exactly the effect of restoring the 10
 previously withheld trees to the gCF denominators (2,679 instead
 of 2,669 gene trees).
+
+
+# Addendum 6 (2026-12-17): third external review round adopted
+
+BJ's decisions: adoption approved before verification (2026-12-17
+02:57 / 06:49); verification completed the same morning with all
+five commits verified; BJ confirmed adoption on 2026-12-17 with
+"adopt all five — no guard", i.e. the optional paralog chimera
+guard suggested by verification was explicitly declined. The five
+commits were applied as written (local 2bbc6e5, 812aab3, 6933688,
+7bc27eb, 1516240), plus two documentation touches from the
+verification report (local c409084): the paralog CHANGELOG/README
+text now also discloses the known chimera failure mode, and the
+Run_IQTree docstring's stage 1 line no longer shows the dropped
+--alrt 1000.
+
+**Commit 1 — stage 1 drops --alrt.** Stage 1's support labels were
+stripped before stage 2 seeding and never reported. Verification
+on the canonical supermatrix: identical log-likelihood, alpha and
+label-stripped tree, stage 1 ~41% faster.
+
+**Commit 2 — PoCP --gpu (modern engine, off by default).** The
+Qin-criteria PoCP search can run on MMseqs2-GPU, falling back
+loudly to the CPU search on failure. The CPU path is unchanged:
+the canonical PoCP matrix is byte-identical to Addendum 4's.
+**GPU toolchain caveat:** on BJ-Desktop the GPU path never
+actually executes — the Bioconda MMseqs2 20.ae60e build ships no
+CUDA kernels for the RTX 5070 Ti (Blackwell), so every GPU search
+fails in the prefilter ("no kernel image is available") and the
+fallback runs. This is a toolchain limitation, not a code defect
+(the same limitation applies to the merge rounds' pre-existing
+GPU mode), and it is why CPU-vs-GPU numerical equality of the
+PoCP search remains unverified: no GPU result exists to compare
+against. If a future MMseqs2 build adds Blackwell kernels, the
+flag works as written.
+
+**Commit 3 — MMseqs2 pinned to release 20 (20.ae60e)** in
+environment.yml. Both the VM and desktop environments already ran
+exactly that build, so the pin preserves the verified toolchain
+rather than changing it.
+
+**Commit 4 — paralog choice [RESULTS-CHANGING, both engines].**
+_Keep_Best_Paralogs keeps, per genome, the copy with the highest
+mean 3-mer Jaccard similarity to the other genomes' members
+instead of the first-listed copy. Canonical impact (modern run
+below): core families unchanged at 2,679; the kept copy changed
+in 285 families; supermatrix 908,522 -> 907,850 sites (-672);
+PA and PoCP matrices byte-identical; AAI shifts slightly upward
+(Sakai-MG1655 0.9787 -> 0.9819, max cell change 0.0034).
+Verification's coherence check: within-family coherence improved
+in 209 of the 285 changed families and worsened in 21 — the
+worsened cases are the disclosed chimera failure mode (mixed
+paralogous subfamilies whose per-genome picks land in different
+subfamilies), now stated in the CHANGELOG and README.
+
+**Commit 5 — --No_UFBoot (modern engine, off by default).** Stage
+2 becomes a fixed-tree SH-aLRT scoring (-te <stage 1 tree>
+--alrt 1000) with no second search and no UFBoot, for large
+trees where the support search dominates runtime. Combinations
+with the legacy engine, --No_Tree and --Fast_Phylogeny are
+refused; the flag is recorded in the run manifest and changing
+it on --resume is refused. Under --Concordance the labels are
+three-field SH-aLRT/gCF/sCF. -te holds the stage 1 topology
+fixed; branch lengths are re-optimised on it.
+
+**Suites.** venv 237 passed / 11 skipped, micromamba env
+244 passed / 4 skipped — exactly the verification counts (the
+two documentation touches change no test outcomes).
+
+**Canonical re-verification (shipped tree).** Modern engine,
+canonical 6-genome RefSeq set, --PAMatrix --POCP --AAI -t 4
+--seed 42, output in ~/workspace/glimps-phase6/verify_round3_adopt/:
+core families 2,679; supermatrix 907,850 sites; PA_Matrix.tsv and
+PoCP_Matrix.tsv byte-identical to the Addendum 4 run (PoCP
+headline Sakai-MG1655 = 0.8068746694870439); AAI_Matrix.tsv
+Sakai-MG1655 = 0.9818742014251008 (max cell change 0.0034 vs the
+pre-round-3 matrix).

@@ -523,7 +523,7 @@ def test_run_iqtree_command_and_output(tmp_path, out):
     stage1, stage2 = info["Command"].split("; Stage 2: ")
     cmd1 = stage1.split()
     assert cmd1[cmd1.index("-m") + 1] == "LG+F+G4"
-    assert "--fast" in cmd1 and "-t" not in cmd1
+    assert "--fast" in cmd1 and "-t" not in cmd1 and "--alrt" not in cmd1
     cmd = stage2.split()
     assert cmd[cmd.index("-m") + 1] == "LG+F+G4{0.3557}"
     assert cmd[cmd.index("--seed") + 1] == "42"
