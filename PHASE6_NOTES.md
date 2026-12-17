@@ -705,3 +705,86 @@ reference set, `--PAMatrix --POCP --AAI --Concordance -t 4
   applied here. Until then, `--Concordance` cannot complete on
   this dataset, though the tree stage itself completes and the
   concordance failure no longer discards it.
+
+
+# Addendum 5 (2026-12-17): concordance gene-tree unrooting fix
+
+BJ's instruction (2026-12-17): "Push now, and fix the concordance
+gene-tree rooting too." The round-2 adoption (Addendum 4) was
+pushed first — remote head `393f3ca` on `python3-port` (all 10
+files read back byte-identical) — then the fix below was applied
+on top.
+
+**The fix.** `Run_Concordance` writes the pooled gene-trees file
+(`Concordance_Gene_Trees.nwk`, the file the `--gcf` call consumes)
+through a new helper, `_Unroot_Gene_Tree`. A tree whose root has
+exactly two children (a degree-2 root) is rewritten as the
+unrooted trifurcation it represents: one child subtree is promoted
+to root and the other is re-attached to it on an edge whose length
+is the SUM of the two dissolved edges, so every pairwise distance
+between taxa is preserved. Every other tree is written
+byte-identical; the per-family files under
+`Concordance_Gene_Trees/` stay exactly as FastTreeMP wrote them,
+and `Final_Tree.nwk` is untouched.
+
+**Evidence for the shape and the label rule.** Inspected all 2,679
+canonical per-family trees: exactly 10 have degree-2 roots, all of
+the form `((subtree):L, outlier:L);` (FastTreeMP splits the root
+edge evenly between a near-star subtree and a single outlier; one
+of the 10 joins two subtrees). Because the gene trees are built
+with `FastTreeMP -nosupport`, **no tree carries an internal-node
+label** (0 of 2,679) and none has a root suffix — so no label
+handling arises in practice. The rule implemented for a labelled
+tree, stated in the helper's docstring: the promoted child's node
+label is dropped with its dissolved edge (an unrooted root carries
+no label), the re-attached child keeps its label, and any root
+label/length after the closing paren is dropped (the root stem
+lies on no path between two taxa, so no distance changes). A
+missing edge length counts as 0 in the sum; when neither dissolved
+edge has a length, the merged edge gets none. The sum is rounded
+to 10 decimal places before printing (FastTreeMP prints at most
+9, so this removes binary float noise without touching input
+precision). A two-taxon tree is returned unchanged — it has no
+trifurcation to rewrite to, and gene trees here always have
+>= 4 taxa.
+
+**Tests.** New `tests/test_concordance_unroot.py` (16 tests):
+degree-2 roots with leaf/subtree and subtree/subtree children, the
+leaf-first orientation, verbatim splicing of the promoted
+subtree's children, the real Protein_Family_1452 tree, degree-3
+roots and fully bifurcating trees unchanged byte-for-byte, the
+label cases above, a root-suffix case, 3-taxon and 2-taxon
+degenerates, absent root edge lengths (neither / one), non-tree
+input, and an integration test in which `Run_Concordance` (stand-in
+FastTree executable emitting the rooted near-star shape, real
+IQ-TREE) completes with the pooled file unrooted and the
+per-family file untouched. Suites: venv **219 passed / 10
+skipped**, micromamba env **225 passed / 4 skipped** (baselines
+204/9 and 209/4; the new file adds 15 pure tests plus the
+integration test, which skips only where IQ-TREE is off PATH).
+
+**Canonical end-to-end proof.** The `verify_review2` output
+directory was copied to `~/workspace/glimps-phase6/verify_unroot/`
+and rerun with `--resume` and the identical configuration (modern
+engine, `--PAMatrix --POCP --AAI --Concordance -t 4 --seed 42`);
+every earlier stage skipped from its marker and only the
+concordance stage executed (131 s). The stage **completed**:
+"Concordance factors computed from 2679 gene trees", with the run
+logging "unrooted 10 gene tree(s)". The pooled file contains zero
+degree-2 roots; exactly 10 of its lines are rewrites, each matched
+to one rooted per-family tree (families 391, 487, 772, 1452, 1469,
+1490, 1527, 1658, 1689, 1877 — the diagnosed set), and
+`Final_Tree.nwk` is byte-identical to the pre-fix run (md5
+fe04d5f98d05606aaa623b8602e8092a). `Concordance.cf.tree` carries
+four-field SH-aLRT/UFBoot/gCF/sCF labels on every internal branch:
+
+| Branch (split) | Label | Diagnostic (10 trees withheld) |
+|---|---|---|
+| Klebsiella+Yersinia | 100/100/71.2/54.4 | 100/100/71.5/54.4 |
+| that clade + Salmonella | 100/100/96.1/49.7 | 100/100/96.5/49.7 |
+| Sakai + that clade | 93.7/89/28.2/41.8 | 93.7/89/28.3/41.8 |
+
+SH-aLRT, UFBoot and sCF are identical to the diagnostic run; gCF
+moves by 0.1–0.4 points, exactly the effect of restoring the 10
+previously withheld trees to the gCF denominators (2,679 instead
+of 2,669 gene trees).

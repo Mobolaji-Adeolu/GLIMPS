@@ -145,6 +145,24 @@ Five changes from BJ's decisions of 2026-12-16:
   The canonical `Concatenated_Alignment.fasta`, the per-family
   alignments and all matrices keep the true residues, and
   FastTree still reads the canonical file.
+- **Bug fix (2026-12-17): `--Concordance` completes on the
+  canonical dataset.** Latent Phase 7 bug: FastTreeMP roots some
+  near-star gene trees onto a single outlier, leaving a root with
+  two children (a degree-2 root) where the unrooted tree has a
+  trifurcation. IQ-TREE 2.3.6 reads such a tree as rooted, and its
+  `--gcf` aborts with `ERROR: Taxon not found in full tree:
+  __root__`. On the canonical 6-genome set 10 of the 2,679 gene
+  trees are affected, so `--Concordance` could never complete
+  there; Phase 7's verification used a 3-family synthetic set that
+  never produced a degree-2 root. The pooled gene-trees file
+  (`Concordance_Gene_Trees.nwk`) is now written through
+  `_Unroot_Gene_Tree`, which dissolves a degree-2 root: one child
+  subtree is promoted to root and the other re-attached on an edge
+  whose length is the sum of the two dissolved edges, preserving
+  every pairwise taxon distance. Only degree-2-rooted trees
+  change; all others are written byte-identical, the per-family
+  files stay as FastTreeMP wrote them, and `Final_Tree.nwk` is
+  untouched. (BJ's instruction, 2026-12-17.)
 
 ## [Unreleased] — Phase 6 follow-ups (2026-12-15/16)
 

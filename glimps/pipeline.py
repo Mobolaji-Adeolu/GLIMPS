@@ -3114,6 +3114,126 @@ def _Build_Gene_Tree(Job):
     return Proc.returncode == 0 and os.path.exists(Output_Tree) and os.path.getsize(Output_Tree) > 0
 
 
+def _Newick_Root(Text):
+    """(children, suffix) of a Newick string's root node, or None when
+    the string is not a parenthesised tree. children are the verbatim
+    top-level child strings; suffix is whatever follows the root's
+    closing paren (a label and/or ':length'), '' when absent."""
+    Text = Text.strip()
+    if Text.endswith(";"):
+        Text = Text[:-1].rstrip()
+    if not Text.startswith("("):
+        return None
+    Depth = 0
+    for Index, Char in enumerate(Text):
+        if Char == "(":
+            Depth += 1
+        elif Char == ")":
+            Depth -= 1
+            if Depth == 0:
+                return _Split_Top_Level(Text[1:Index]), Text[Index + 1:]
+    return None
+
+
+def _Split_Top_Level(Inner):
+    """Splits a Newick child list at its depth-0 commas, returning the
+    verbatim child strings."""
+    Parts, Depth, Current = [], 0, ""
+    for Char in Inner:
+        if Char == "(":
+            Depth += 1
+        elif Char == ")":
+            Depth -= 1
+        if Char == "," and Depth == 0:
+            Parts.append(Current)
+            Current = ""
+        else:
+            Current += Char
+    Parts.append(Current)
+    return Parts
+
+
+def _Parse_Newick_Child(Child):
+    """Parses one Newick child into (head, label, length, children).
+
+    head is the child's text up to its suffix (a leaf's name, or an
+    internal node's parenthesised child list including the closing
+    paren); label is the node label after the head ('' when absent —
+    for a leaf the name is part of head, not the label); length is the
+    float after ':', or None when there is no ':'; children is the
+    internal node's top-level child list, or None for a leaf. Returns
+    None when a ':' suffix is present but not a number — the caller
+    then leaves the tree untouched rather than guess."""
+    if Child.startswith("("):
+        Root = _Newick_Root(Child)
+        if Root is None:
+            return None
+        Children, Suffix = Root
+        Head = Child[:len(Child) - len(Suffix)] if Suffix else Child
+    else:
+        Children, Head = None, Child.partition(":")[0]
+        Suffix = Child[len(Head):]
+    if ":" in Suffix:
+        Label, _, Length_Text = Suffix.partition(":")
+        try:
+            Length = float(Length_Text)
+        except ValueError:
+            return None
+    else:
+        Label, Length = Suffix, None
+    return Head, Label, Length, Children
+
+
+def _Unroot_Gene_Tree(Newick):
+    """Rewrites a gene tree whose root is degree-2 (bifurcating) as
+    the unrooted trifurcation it represents; any other tree is
+    returned byte-identical.
+
+    FastTreeMP roots some near-star gene trees onto a single outlier,
+    leaving a root with two children where the unrooted tree has a
+    trifurcation. IQ-TREE 2.3.6 reads such a tree as rooted and its
+    --gcf aborts ('Taxon not found in full tree: __root__') — latent
+    Phase 7 bug, found at canonical scale in the 2026-12-17 review
+    adoption (10 of 2,679 canonical gene trees). The rewrite
+    dissolves the degree-2 root: one child subtree is promoted to
+    root and the other is re-attached to it on an edge whose length
+    is the SUM of the two dissolved edges, so every pairwise distance
+    between taxa is preserved.
+
+    Label rule: the gene trees are built with FastTreeMP -nosupport
+    and carry no internal labels (verified: 0 of the 2,679 canonical
+    trees has one, and none has a root suffix). Should a labelled
+    tree ever be passed, the promoted child's node label is dropped
+    with its dissolved edge (a root carries no label in an unrooted
+    tree), the re-attached child keeps its label, and any root
+    label/length after the closing paren is dropped — the root stem
+    lies on no path between two taxa, so no distance changes. A
+    missing edge length counts as 0 in the sum; when neither
+    dissolved edge has a length, the merged edge gets none either.
+    A two-taxon tree is returned unchanged: it has no trifurcation
+    to rewrite to (and gene trees here always have >= 4 taxa)."""
+    Root = _Newick_Root(Newick)
+    if Root is None or len(Root[0]) != 2:
+        return Newick
+    Parsed = [_Parse_Newick_Child(Child) for Child in Root[0]]
+    if any(Part is None for Part in Parsed):
+        return Newick
+    First, Second = Parsed
+    if First[3] is None and Second[3] is None:
+        return Newick
+    Base, Other = (First, Second) if First[3] is not None else (Second, First)
+    if First[2] is None and Second[2] is None:
+        Other_Text = Other[0] + Other[1]
+    else:
+        # FastTreeMP prints at most 9 decimal places, so the exact
+        # decimal sum has at most 9 too; rounding to 10 decimals
+        # removes binary float noise (0.3 + 0.6 -> 0.8999999999999999)
+        # without touching the inputs' own precision.
+        Merged = round((First[2] or 0.0) + (Second[2] or 0.0), 10)
+        Other_Text = Other[0] + Other[1] + ":" + repr(Merged)
+    return "(" + ",".join(Base[3] + [Other_Text]) + ");"
+
+
 def Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins, Genome_Dictionary,
                     FastTree, IQTree, Threads, Log_Dir, Output, Use_Raw=False, Seed=None):
     """Computes gene/site concordance factors for the modern tree.
@@ -3130,7 +3250,10 @@ def Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins
     Insert_Filler_Sequences added for missing genomes removed. The
     gene trees are pooled in Accepted_Proteins order and IQ-TREE 2
     then scores the stage 2 species tree (IQTree.treefile) in two
-    calls (IQ-TREE 2.3.6 refuses --scfl together with --gcf):
+    calls (IQ-TREE 2.3.6 refuses --scfl together with --gcf). Gene
+    trees whose FastTreeMP root is bifurcating (degree-2) are written
+    to the pooled file unrooted (_Unroot_Gene_Tree): IQ-TREE reads a
+    degree-2 root as a rooted tree and its --gcf aborts on it.
 
         iqtree2 -t <species tree> --gcf <gene trees>
                 --prefix <Tree_Dir>/Concordance
@@ -3203,10 +3326,23 @@ def Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins
         Output.write("Concordance: %d of %d gene tree builds failed and were skipped.\n"
                      % (len(Jobs) - len(Gene_Trees), len(Jobs)))
     Gene_Trees_File = os.path.join(Tree_Dir, "Concordance_Gene_Trees.nwk")
+    Unrooted = 0
     with open(Gene_Trees_File, "w") as Out_Trees:
         for Gene_Tree in Gene_Trees:
             with open(Gene_Tree, "r") as In_Tree:
-                Out_Trees.write(In_Tree.read().strip() + "\n")
+                Raw_Tree = In_Tree.read().strip()
+            # FastTreeMP can root a near-star gene tree onto a single
+            # outlier, leaving a degree-2 root that IQ-TREE reads as
+            # rooted and --gcf rejects; the collection file is written
+            # with such roots dissolved (_Unroot_Gene_Tree). The
+            # per-family files stay as FastTreeMP wrote them.
+            Fixed_Tree = _Unroot_Gene_Tree(Raw_Tree)
+            if Fixed_Tree != Raw_Tree:
+                Unrooted += 1
+            Out_Trees.write(Fixed_Tree + "\n")
+    if Unrooted:
+        Output.write("Concordance: unrooted %d gene tree(s) whose FastTreeMP root was "
+                     "bifurcating, so IQ-TREE reads every gene tree as unrooted.\n" % Unrooted)
     Prefix = os.path.join(Tree_Dir, "Concordance")
     Site_Prefix = os.path.join(Tree_Dir, "Concordance_sCF")
     Commands = [_Concordance_Command(IQTree, Species_Tree, Gene_Trees_File, Prefix, Threads),
