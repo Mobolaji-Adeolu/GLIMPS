@@ -512,3 +512,82 @@ artefacts in `~/workspace/glimps-phase6/verify_final/`):
 - Suites on final code: venv 106 passed / 6 skipped; micromamba
   env 108 passed / 4 skipped (baseline 103/6 and 105/4; +3 tests:
   sorted intake, raw concatenation, untrimmed log branch).
+
+# Addendum 3 (2026-12-16): seven verified bug fixes
+
+An external code review (Claude) raised seven claims against the
+branch; each was verified against the code with reproductions
+before fixing (verification artefacts:
+`~/workspace/glimps-phase6/claude_verify/`). BJ's decisions of
+2026-12-16: fix claims 1–7, merge fix in both engines, with the
+merge predicate in Claude's disjoint-completion form. Regression
+tests: `tests/test_bugfix_claims.py` (25 tests).
+
+1. **Merge predicate (both engines, RESULTS-CHANGING).** The rule
+   `combined distinct-genome count < Genome_Num` refused every
+   family-completing merge, silently costing divergent genomes core
+   families that were still reported as core (simulation: 18/60
+   families lost at ~63% identity, 60/60 at ~50%, both engines).
+   Now `_Merge_Allowed`: combined < total, or combined == total
+   with disjoint genome sets. Priced in replay of the canonical
+   run (control reproduced 2,683 exactly): disjoint variant
+   2,680 core / 732 five-of-six families; plain `<= total` 2,719 /
+   805 (not adopted — 332 of its 578 boundary admissions had
+   overlapping genome sets); baseline 2,683 / 1,015.
+2. **Tree-tool exit codes (IQ-TREE both stages, FastTree, RAxML)**
+   are checked, and the modern stage verifies the final tree
+   carries SH-aLRT/UFBoot labels — IQ-TREE writes its treefile
+   before the support analyses, so an interrupted run previously
+   produced a "successful" supportless final tree.
+3. **GUI** configurations (no Phase 4 fields) fall back to the
+   CLI's `mmseqs`/`iqtree2` defaults instead of empty tool paths.
+4. **MAFFT failures are fatal** and name the failed family files
+   (previously logged only — partial failure silently dropped
+   families from the supermatrix).
+5. **AAI (RESULTS-CHANGING):** paralog pairs are skipped and the
+   best-matching cross-genome pair represents a family (previously
+   a paralog value could overwrite the cross-genome value — the
+   Phase 6 legacy-semantics preservation, reversed by BJ's
+   decision).
+6. **PA matrix labels (RESULTS-CHANGING for file correspondence):**
+   filter drops are blanked, not deleted, so PA row N matches file
+   N. Row contents and PoCP values are unchanged.
+7. **`-d` comparison is epsilon-tolerant** (25 × 0.56 =
+   14.000000000000002 no longer excludes a 14-of-25 family).
+
+Not touched (BJ's scope): engine-blind dependency demands (8a),
+the PoCP denominator definition (8b, a methods question), and the
+output-directory wipe on re-run (8c). Also flagged, untouched: the
+`-d` expression counts proteins, not distinct genomes.
+
+## Verification run — post-bugfix modern baseline
+
+Full modern-engine run, fixed code, VM, 6-genome Phase 4 reference
+set, `--PAMatrix --POCP --AAI -t 4 --seed 42` (artefacts in
+`~/workspace/glimps-phase6/verify_bugfix/`; the first attempt was
+killed by a VM restart during IQ-TREE stage 2 — its harvested
+numbers agree with the completed relaunch, wall 1,897 s):
+
+- **Core families: 2,679** (was 2,683). The replay predicted 2,680
+  for the disjoint variant; the −1 is round-2 feedback — round 1's
+  new merges change round 2's search inputs, which the replay
+  (reusing preserved round-2 hits) cannot model.
+- **PoCP headline (Sakai–MG1655): 0.9277546777546778** —
+  byte-identical to canonical, as designed (fix 6 preserves PoCP;
+  the headline pair's shared-family count is merge-insensitive).
+  Other cells moved with the family set (e.g. MG1655–Yersinia
+  0.6749 → 0.7248 — the divergent genome regaining families).
+- **Supermatrix: 908,521 sites** (was 899,472; +9,049 from
+  completed families contributing real sequence).
+- **AAI:** all off-diagonal pairs moved (fixes 1+5); max abs diff
+  0.0316 (Shigella–Yersinia).
+- **Final tree: RF = 2 vs the previous canonical tree.** The two
+  deep splits ({Klebsiella,Yersinia}, {K,Y,Salmonella}) are
+  unchanged at 100/100; the changed split is inside the
+  E. coli/Shigella complex (old: {Sakai,Shigella} at 100/100; new:
+  the complex sits near-polytomy with {MG1655,Shigella} at
+  92.6/93) — the complex the Phase 6 reassessment already
+  identified as contested. All internal labels two-field.
+- Suites on final code: venv 144 passed / 6 skipped; micromamba
+  env 146 passed / 4 skipped (baselines 119/6 and 121/4; +25
+  bugfix regression tests).

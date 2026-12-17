@@ -8,6 +8,52 @@ release was **v0.8**; the modernised Python 3 port is released as
 
 ## [Unreleased] — Phase 6 follow-ups (2026-12-15/16)
 
+- **Bug fixes (2026-12-16, external-review findings, each verified
+  against the code before fixing; BJ's decisions of 2026-12-16):**
+  - **[RESULTS-CHANGING] Family merge rule (both engines):** the
+    merge predicate no longer refuses family-completing merges.
+    A primary cluster now absorbs a secondary when their combined
+    distinct-genome count is below the genome total, or exactly the
+    total with disjoint genome sets (a clean completion). The old
+    strict `< total` rule silently cost divergent genomes core
+    families that were still reported as core. Replay of the
+    canonical 6-genome run: core families 2,683 → 2,680, and
+    families covering only 5 of 6 genomes (gap-filled rows in the
+    supermatrix) 1,015 → 732. (The plain `<= total` variant was
+    priced at 2,719 in the same replay and not adopted — it also
+    admits overlapping exact-total merges.)
+  - **[RESULTS-CHANGING] AAI:** same-genome (paralog) pairs no
+    longer feed the AAI matrix, and the best-matching cross-genome
+    pair now represents a family for a genome pair. Previously a
+    paralog comparison could overwrite the cross-genome value
+    (a 1.0 ortholog comparison was reported as 0.0); worst under
+    `--Single_Copy`. This reverses the Phase 6 note that preserved
+    the legacy mapping deliberately.
+  - **[RESULTS-CHANGING] PA matrix labels:** dropped families are
+    now blanked rather than deleted during filtering, so PA row
+    `Protein_Family_N` always corresponds to file
+    `Protein_Family_N.fasta`. Previously any filter drop shifted
+    every later family's label by one. (Row contents and PoCP
+    values are unchanged.)
+  - **Tree-stage failure handling:** IQ-TREE (both stages),
+    FastTree and RAxML exit codes are now checked — a failed or
+    killed run raises instead of being accepted on the presence of
+    an output file. The modern stage additionally verifies the
+    final tree carries SH-aLRT/UFBoot labels, because IQ-TREE
+    writes its treefile before the support analyses: an interrupted
+    run previously produced a "successful" supportless final tree.
+  - **MAFFT failures are fatal:** a failed alignment job raises,
+    naming the affected family files. Previously failures were
+    only logged — a family could silently vanish from the
+    supermatrix, or the run crashed later with an unrelated error.
+  - **GUI:** runs now reach the modern engine — configurations
+    built without the Phase 4 fields (the GUI's legacy positional
+    call) fall back to the CLI's default `mmseqs`/`iqtree2` names
+    instead of empty tool paths ("MMseqs Error").
+  - **`-d` threshold:** the distribution comparison is
+    epsilon-tolerant; a family in exactly 14 of 25 genomes no
+    longer fails `-d 0.56` to floating-point rounding
+    (25 × 0.56 = 14.000000000000002).
 - **Modern engine:** the tree stage is now a **two-stage IQ-TREE 2
   search**, replacing the single FastTree-seeded search. Stage 1:
   `--fast` search, model `LG+F+G4`, `--alrt 1000`, no starting

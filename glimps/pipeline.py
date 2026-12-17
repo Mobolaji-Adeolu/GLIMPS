@@ -664,8 +664,15 @@ def Parse_HMM(HMM):
 
 
 def Create_Prot_Files(Protein_Dir, Concat_Gen_Dict, Clusters):
-    """Generates fasta file from fasta dictionary"""
+    """Generates fasta file from fasta dictionary
+
+    Empty clusters are skipped (no file written): since 2026-12-16
+    Protein_Family_Filter blanks dropped clusters instead of
+    deleting them, so an empty entry is a tombstone that must keep
+    its numbering slot without producing a file."""
     for index, item in enumerate(Clusters, 1):
+        if not item:
+            continue
         if not os.path.exists(os.path.join(Protein_Dir, "Protein_Family_" + str(index) + ".fasta")):
             with open(os.path.join(Protein_Dir, "Protein_Family_" + str(index) + ".fasta"), "w") as ProtFile:
                 for sub_item in item:
@@ -778,8 +785,42 @@ def _hmmer_hit_target_id(line):
     return None
 
 
+def _Merge_Allowed(Primary_Genomes, Secondary_Genomes, Genome_Num):
+    """The family-merge rule shared by both engines (legacy
+    HMM_Clustering and modern MMseqs_Merge_Round): a primary cluster
+    may absorb a secondary cluster when their combined distinct-genome
+    count is less than the genome total, OR when it is exactly the
+    genome total AND the two genome sets are disjoint — a clean
+    completion, where the merged family covers every genome exactly
+    once. Combined counts above the total, and exact-total merges
+    whose genome sets overlap (the merged family would carry two
+    proteins from a shared genome while still missing another), are
+    refused.
+
+    History: until 2026-12-16 both engines used the stricter legacy
+    form (combined count strictly less than the total), which refused
+    every family-completing merge — a divergent genome silently lost
+    core families that were still reported as core (external review
+    finding, verified by simulation and by replay of the canonical
+    6-genome run). The disjoint-completion form above is BJ's
+    decision of 2026-12-16, applied to BOTH engines; it changes
+    results (canonical 6-genome core count 2,683 -> 2,680 in replay,
+    with 5-of-6-genome families falling 1,015 -> 732). The plain
+    combined <= total variant was priced in the same replay (2,719)
+    and NOT adopted: it also admits overlapping exact-total merges.
+    Genome sets are passed as sets of genome-ID prefixes."""
+    Combined = len(Primary_Genomes) + len(Secondary_Genomes)
+    if Combined < Genome_Num:
+        return True
+    return Combined == Genome_Num and Primary_Genomes.isdisjoint(Secondary_Genomes)
+
+
 def HMM_Clustering(Genome_Dir, Alignment_Dir, HMMBUILD, HMMSEARCH, CDHIT_Clusters, CDHIT_Clusters_Only_Multi, Log_Dir, Representative_File, Threads, Output):
-    """Runs HMMBuild and HMMSearch on all proteins in input directory and parses output"""
+    """Runs HMMBuild and HMMSearch on all proteins in input directory and parses output
+
+    Cross-cluster merges follow _Merge_Allowed (the disjoint-
+    completion rule, BJ's decision 2026-12-16 — see its docstring;
+    this replaces the legacy strict combined < total form)."""
     Accepted_Filetypes = [".fasta", ".fsa", ".faa", ".fas"]
     Alignments = []
     Profiles = []
@@ -842,7 +883,7 @@ def HMM_Clustering(Genome_Dir, Alignment_Dir, HMMBUILD, HMMSEARCH, CDHIT_Cluster
                             if Secondary_Genomes.count(ID) > 1:
                                 Secondary_Genomes.remove(ID)
                         Secondary_Len = len(Secondary_Genomes)
-                        if Primary_Len + Secondary_Len < Genome_Num:
+                        if _Merge_Allowed(set(Primary_Genomes), set(Secondary_Genomes), Genome_Num):
                             HMM_Clusters[Primary_Index].extend(HMM_Clusters[Secondary_Index])
                             del HMM_Clusters[Secondary_Index]
                             del HMM_Cluster_Reps[Secondary_Index]
@@ -907,9 +948,13 @@ def ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, MAFFT, HMMBU
 #   * two merge rounds (the analogue of the two HMM_Clustering rounds),
 #     driven by MMseqs2 iterative profile search (reps vs reps,
 #     --num-iterations 2) instead of hmmbuild/hmmsearch, applying the
-#     legacy merge rule verbatim: a primary cluster merges the first
-#     qualifying secondary cluster only when the two clusters' combined
-#     distinct-genome count is strictly less than the genome total.
+#     merge rule both engines share (_Merge_Allowed): a primary
+#     cluster merges the first qualifying secondary cluster when their
+#     combined distinct-genome count is less than the genome total,
+#     or exactly the total with disjoint genome sets (a clean
+#     completion). The rule was the legacy strict combined < total
+#     form, applied verbatim, until BJ's 2026-12-16 decision — see
+#     _Merge_Allowed.
 # Deliberate mechanism differences (threshold/coverage semantics, the
 # profile content of an iterative search vs a cluster-MSA HMM, and
 # MMseqs e-values vs HMMER e-values) are enumerated in PHASE4_NOTES.md.
@@ -1046,11 +1091,13 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
     legacy HMM_Clustering round. An MMseqs2 iterative profile search
     (--num-iterations 2) of the multi-protein clusters' representatives
     against all clusters' representatives finds cross-cluster homologs;
-    the legacy merge rule is then applied verbatim (see the section
-    comment above): per primary cluster, the first hit (in search
-    output order) whose cluster is different, not already consumed,
-    and whose combined distinct-genome count with the primary is
-    strictly less than Genome_Num is merged, and the scan stops.
+    the shared merge rule (_Merge_Allowed, see the section comment
+    above) is then applied: per primary cluster, the first hit (in
+    search output order) whose cluster is different, not already
+    consumed, and which _Merge_Allowed admits against the primary
+    (combined distinct-genome count below Genome_Num, or exactly
+    Genome_Num with disjoint genome sets) is merged, and the scan
+    stops.
     Only hits with e-value <= 1e-20 are considered, mirroring the
     legacy hmmsearch --incE inclusion threshold.
 
@@ -1165,7 +1212,7 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
             if not Secondary:
                 continue
             Secondary_Genomes = set(ID[1:5] for ID in Secondary)
-            if len(Primary_Genomes) + len(Secondary_Genomes) < Genome_Num:
+            if _Merge_Allowed(Primary_Genomes, Secondary_Genomes, Genome_Num):
                 Primary.extend(Secondary)
                 Merged[Secondary_Index] = []
                 break
@@ -1459,7 +1506,16 @@ def Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, ProtMatrix, OutHeader):
 
 def Protein_Family_Filter(Protein_Dir, Alignment_Dir, Concat_Gen_Dict, HMM_Clusters, GLIMPSe_Output_Dir,
                           Genome_Dictionary, PAMatrix, POCP, Single_Copy, Output):
-    """Generates protein matricies and filters paralogs/single copy"""
+    """Generates protein matricies and filters paralogs/single copy
+
+    Numbering invariant (2026-12-16 fix): the PA matrix is built from
+    HMM_Clusters before filtering, so family numbering must never
+    shift during filtering — dropped clusters are BLANKED, not
+    deleted (the Single_Copy branch already worked this way), keeping
+    row Protein_Family_N aligned with file Protein_Family_N.fasta.
+    Previously the non-Single_Copy branch deleted singleton entries,
+    shifting every later family's file one position against its PA
+    row (verified 2026-12-16)."""
     Accepted_Clusters = [x[:] for x in HMM_Clusters]
     ProtMatrix, OutHeader = {}, ""
     if PAMatrix:
@@ -1492,7 +1548,10 @@ def Protein_Family_Filter(Protein_Dir, Alignment_Dir, Concat_Gen_Dict, HMM_Clust
                     Removed_IDs.append(ID)
             for ID in Removed_IDs:
                 item.remove(ID)
-        Accepted_Clusters = Remove_Singletons(Accepted_Clusters)
+        # Blank (do not delete) clusters the dedup reduced to
+        # singletons: deleting them would renumber every later
+        # family against the PA matrix built above.
+        Accepted_Clusters = [cluster if len(cluster) > 1 else [] for cluster in Accepted_Clusters]
         Remove_Changed_Clusters(Protein_Dir, HMM_Clusters, Accepted_Clusters)
         Remove_Changed_Clusters(Alignment_Dir, HMM_Clusters, Accepted_Clusters)
         Create_Prot_Files(Protein_Dir, Concat_Gen_Dict, Accepted_Clusters)
@@ -1500,7 +1559,13 @@ def Protein_Family_Filter(Protein_Dir, Alignment_Dir, Concat_Gen_Dict, HMM_Clust
 
 
 def Determine_Protein_Distribution(Protein_Distribution, Protein_Clusters, Genome_Dictionary, Output):
-    """Assesses the distribution of protein families among genomes"""
+    """Assesses the distribution of protein families among genomes
+
+    The threshold comparison is epsilon-tolerant (2026-12-16 fix):
+    Genome_Number * Protein_Distribution is not always exact in
+    floating point (25 * 0.56 = 14.000000000000002), which silently
+    excluded families sitting exactly on the requested distribution
+    (a family in exactly 14 of 25 genomes failed -d 0.56)."""
     Accepted_Proteins = []
     Genome_Number = len(Genome_Dictionary.keys())
     if isinstance(Protein_Clusters, list):
@@ -1513,7 +1578,7 @@ def Determine_Protein_Distribution(Protein_Distribution, Protein_Clusters, Genom
         raise PipelineError("\nGLIMPSe pipeline Error. Check Logs.\n")
     Protein_Names = Cluster_Dict.keys()
     for Protein_Name in Protein_Names:
-        if len(Cluster_Dict[Protein_Name]) >= Genome_Number * Protein_Distribution:
+        if len(Cluster_Dict[Protein_Name]) >= Genome_Number * Protein_Distribution - 1e-9:
             Accepted_Proteins.append(str(Protein_Name) + ".fasta")
     if len(Accepted_Proteins) < 1:
         raise PipelineError("\nNo identified proteins meet protein distribution threshold\n")
@@ -1527,38 +1592,41 @@ def Determine_Protein_Distribution(Protein_Distribution, Protein_Clusters, Genom
 def Calculate_AIs(Alignment_Dir, Alignment, AIs):
     """Calculates Aamino Acid Identity for a given amino acid alignment
 
-    Phase 6: the pair-to-matrix-key lookup is precomputed once per
-    alignment instead of scanning AIs.keys() for every sequence pair,
-    and identities are counted with a generator sum. The lookup table
-    reproduces the legacy scan semantics exactly: a cross-genome pair
-    maps to the unique AIs key holding both genome IDs; a same-genome
-    (paralog) pair maps to the first key in AIs insertion order that
-    contains the genome ID — which is what the legacy scan finds.
-    Results are identical for every input (fuzz-verified, see
-    PHASE6_NOTES.md); only the speed changes."""
+    Pair semantics (2026-12-16 fix, BJ's decision): a cross-genome
+    pair maps to the unique AIs key holding both genome IDs;
+    same-genome (paralog) pairs are SKIPPED entirely; and when
+    several cross-genome pairs in one alignment map to the same key,
+    the maximum identity is kept — the best-matching pair represents
+    the family for that genome pair.
+
+    This replaces the legacy mapping, under which a paralog pair was
+    stored under the first AIs key containing its genome and the
+    last-processed pair won the key. That let a paralog comparison
+    overwrite the cross-genome value (verified 2026-12-16: cross
+    pairs 0.8/0.0 with a 0.2 paralog pair stored 0.2; elsewhere a 1.0
+    ortholog comparison surfaced as 0.0) — worst under --Single_Copy,
+    where multi-copy families still fed AAI. The Phase 6 version of
+    this docstring documented the legacy mapping as a deliberate
+    legacy-semantics preservation (fuzz-verified identical to legacy,
+    PHASE6_NOTES.md); BJ's 2026-12-16 decision reverses that
+    preservation. AAI values therefore change for any family carrying
+    multiple proteins from one genome."""
     AI_Dict = {}
     Percent_ID = 0.0
     Aligned_Seqs = Parse_Fasta(os.path.join(Alignment_Dir, Alignment))
     Sorted_Seqs = sorted(Aligned_Seqs.keys())
-    First_Key_With = {}
-    for key in AIs.keys():
-        for genome_id in key:
-            if genome_id not in First_Key_With:
-                First_Key_With[genome_id] = key
     for index_1, key_1 in enumerate(Sorted_Seqs):
         for index_2 in range(index_1 + 1,len(Sorted_Seqs)):
             key_2 = Sorted_Seqs[index_2]
             genome_1 = key_1[1:5]
             genome_2 = key_2[1:5]
             if genome_1 == genome_2:
-                key = First_Key_With.get(genome_1)
+                continue
             elif (genome_1, genome_2) in AIs:
                 key = (genome_1, genome_2)
             elif (genome_2, genome_1) in AIs:
                 key = (genome_2, genome_1)
             else:
-                key = None
-            if key is None:
                 continue
             seq_1 = Aligned_Seqs[key_1]
             seq_2 = Aligned_Seqs[key_2]
@@ -1567,7 +1635,8 @@ def Calculate_AIs(Alignment_Dir, Alignment, AIs):
             length_1 = len(seq_1) - seq_1.count("-")
             length_2 = len(seq_2) - seq_2.count("-")
             Percent_ID = float(identical) / float(min(length_1, length_2))
-            AI_Dict[key] = Percent_ID
+            if key not in AI_Dict or Percent_ID > AI_Dict[key]:
+                AI_Dict[key] = Percent_ID
     Return_List = [Alignment, AI_Dict]
     return Return_List
 
@@ -1636,8 +1705,28 @@ def Calculate_AAI(Alignment_Dir, Genome_Dictionary, Log_Dir, GLIMPSe_Output_Dir,
         Out.writelines(AAI_Matrix)
 
 
+def _Check_Alignments(ClustalOut, Protein_Files):
+    """Raises PipelineError when any parallel MAFFT job failed.
+
+    Align_Proteins returns a non-empty string only on failure (the
+    error text destined for Logs/MAFFT.txt); an empty string means
+    success. Until 2026-12-16 the results were only written to the
+    log and never checked, so a failed alignment silently dropped
+    its family from every downstream stage (or crashed the run much
+    later with an unrelated error). Failures are now fatal and name
+    the affected family files."""
+    Failed = [name for name, result in zip(Protein_Files, ClustalOut) if result]
+    if Failed:
+        raise PipelineError("\nMAFFT Error: alignment failed for " + str(len(Failed)) +
+                            " protein family file(s): " + ", ".join(Failed) + ". Check Logs.\n")
+
+
 def Align_Proteins(Protein_Dir, Protein_File, Alignment_Dir, MAFFT, Count, First_Run, Output):
     """Runs MAFFT
+
+    Return contract: the returned string is empty on success and
+    carries the error text on failure; ParallelAlignment treats any
+    non-empty return as a failed job (see _Check_Alignments).
 
     Phase 3 item 5b: MAFFT replaced Clustal Omega as the aligner
     (baseline diff in PHASE3_NOTES.md). MAFFT writes the alignment to
@@ -1683,6 +1772,7 @@ def ParallelAlignment(Protein_Dir, Alignment_Dir, MAFFT, Log_Dir, Threads, First
         AlignPool.join()
         with open(os.path.join(Log_Dir, "MAFFT.txt"), "a") as Clustal_Log:
             Clustal_Log.writelines(ClustalOut)
+        _Check_Alignments(ClustalOut, Accepted_Proteins)
     else:
         Accepted_Filetypes = [".fasta", ".fsa", ".faa", ".fas"]
         Accepted_Proteins_Files = []
@@ -1696,6 +1786,7 @@ def ParallelAlignment(Protein_Dir, Alignment_Dir, MAFFT, Log_Dir, Threads, First
         AlignPool.join()
         with open(os.path.join(Log_Dir, "MAFFT.txt"), "a") as Clustal_Log:
             Clustal_Log.writelines(ClustalOut)
+        _Check_Alignments(ClustalOut, Accepted_Proteins_Files)
 
 
 # Not used. Based on the weighted TrimAl algorithm described in Chang, Di Tommaso, & Notredame (2014).
@@ -1895,7 +1986,10 @@ def Run_FastTree(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, Threads=
            Input_Alignment
            ]
     try:
-        FastTree_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True, env=_FastTree_Env(Threads)).communicate()[0]
+        FastTree_Proc = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True, env=_FastTree_Env(Threads))
+        FastTree_Output = FastTree_Proc.communicate()[0]
+        if FastTree_Proc.returncode != 0:
+            raise subprocess.CalledProcessError(FastTree_Proc.returncode, str(cmd), str(FastTree_Output))
         if os.path.getsize(Output_Tree) == 0:
             raise subprocess.CalledProcessError(1, str(cmd), str(FastTree_Output))
         else:
@@ -1924,7 +2018,10 @@ def Run_FastTree_Full(Tree_Dir, Concatenated_Dir, FastTree, Log_Dir, Output, GLI
            Input_Alignment
            ]
     try:
-        FastTree_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True, env=_FastTree_Env(Threads)).communicate()[0]
+        FastTree_Proc = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True, env=_FastTree_Env(Threads))
+        FastTree_Output = FastTree_Proc.communicate()[0]
+        if FastTree_Proc.returncode != 0:
+            raise subprocess.CalledProcessError(FastTree_Proc.returncode, str(cmd), str(FastTree_Output))
         if os.path.getsize(Output_Tree) == 0:
             raise subprocess.CalledProcessError(1, str(cmd), str(FastTree_Output))
         else:
@@ -1988,7 +2085,10 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
            ]
     cmd_ML = cmd
     try:
-        RAxML_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True).communicate()[0]
+        RAxML_Proc = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True)
+        RAxML_Output = RAxML_Proc.communicate()[0]
+        if RAxML_Proc.returncode != 0:
+            raise subprocess.CalledProcessError(RAxML_Proc.returncode, str(cmd), str(RAxML_Output))
         count = 0
         while not os.path.exists(Input_RAxML) and count < 15:
                 count += 1
@@ -2071,6 +2171,38 @@ def Strip_Newick_Support_Labels(Newick):
     return "".join(Stripped)
 
 
+def _Tree_Has_Support_Labels(Newick):
+    """True when a Newick tree's internal nodes carry SH-aLRT/UFBoot
+    pair labels: at least one internal-node label is present and every
+    internal-node label contains "/".
+
+    This guards the modern tree stage against a subtle false success
+    (verified 2026-12-16): IQ-TREE writes its .treefile immediately
+    after the ML search, BEFORE the support analyses, so a run killed
+    during bootstrapping (timeout, OOM, Ctrl-C) leaves a complete,
+    non-empty treefile with no support labels — and a killed process
+    can even exit 0 when the wrapper is what gets signalled. File
+    existence and the return code therefore cannot certify that the
+    supports were computed; the labels themselves are checked."""
+    Index = 0
+    Length = len(Newick)
+    Found = False
+    while Index < Length:
+        if Newick[Index] == ")":
+            Index += 1
+            Start = Index
+            while Index < Length and Newick[Index] not in ":(),;":
+                Index += 1
+            Label = Newick[Start:Index]
+            if Label:
+                if "/" not in Label:
+                    return False
+                Found = True
+        else:
+            Index += 1
+    return Found
+
+
 def Parse_IQTree_Gamma_Alpha(Report_Text):
     """Extracts the fitted gamma shape alpha from an IQ-TREE .iqtree
     report, as the exact string IQ-TREE printed (e.g. "0.3557" from
@@ -2136,6 +2268,12 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
     final tree keeps its established path IQTree.treefile. Seed maps
     directly to IQ-TREE's --seed for BOTH stages; if None, a seed is
     drawn at random and logged, mirroring the Run_RAxML contract.
+
+    Failure handling (2026-12-16 fix): both stages' exit codes are
+    checked (previously ignored — a failed or killed run was accepted
+    whenever a treefile existed), and the stage 2 treefile must carry
+    SH-aLRT/UFBoot labels before success is declared, because IQ-TREE
+    writes the treefile before the support analyses run.
     Returns an info dict for the Pipeline Log."""
     Input_Alignment = os.path.join(Concatenated_Dir, "Concatenated_Alignment.fasta")
     Stage1_Prefix = os.path.join(Tree_Dir, "IQTree_stage1")
@@ -2160,7 +2298,10 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
            "-redo"
            ]
     try:
-        IQTree_Output = subprocess.Popen(cmd_stage1, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True).communicate()[0]
+        Stage1_Proc = subprocess.Popen(cmd_stage1, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True)
+        IQTree_Output = Stage1_Proc.communicate()[0]
+        if Stage1_Proc.returncode != 0:
+            raise subprocess.CalledProcessError(Stage1_Proc.returncode, str(cmd_stage1), str(IQTree_Output))
         if not os.path.exists(Stage1_Tree) or os.path.getsize(Stage1_Tree) == 0:
             raise subprocess.CalledProcessError(1, str(cmd_stage1), str(IQTree_Output))
         with open(os.path.join(Log_Dir, "IQTree.txt"), "w") as IQTree_Log:
@@ -2195,7 +2336,10 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
            "-redo"
            ]
     try:
-        IQTree_Output = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True).communicate()[0]
+        Stage2_Proc = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True)
+        IQTree_Output = Stage2_Proc.communicate()[0]
+        if Stage2_Proc.returncode != 0:
+            raise subprocess.CalledProcessError(Stage2_Proc.returncode, str(cmd), str(IQTree_Output))
         if not os.path.exists(Output_Tree) or os.path.getsize(Output_Tree) == 0:
             raise subprocess.CalledProcessError(1, str(cmd), str(IQTree_Output))
         with open(os.path.join(Log_Dir, "IQTree.txt"), "a") as IQTree_Log:
@@ -2205,6 +2349,15 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
         with open(os.path.join(Log_Dir, "IQTree.txt"), "a") as IQTree_Log:
             IQTree_Log.write(IQTree_Output)
         raise PipelineError("\nIQ-TREE Error. Check Logs.\n")
+    # A treefile that exists and is non-empty is NOT proof the support
+    # analyses ran: IQ-TREE writes the treefile before bootstrapping,
+    # so an interrupted stage 2 leaves a complete supportless tree
+    # (see _Tree_Has_Support_Labels). Refuse to declare success
+    # without SH-aLRT/UFBoot labels on the final tree.
+    with open(Output_Tree, "r") as In_Tree:
+        Final_Newick = In_Tree.read()
+    if not _Tree_Has_Support_Labels(Final_Newick):
+        raise PipelineError("\nIQ-TREE Error: the stage 2 treefile carries no SH-aLRT/UFBoot support labels — the support run did not complete (interrupted?). Check Logs.\n")
     IQTree_Info = {"Tool": "IQ-TREE", "Seed": Seed_IQ,
                    "Command": "Stage 1: " + " ".join(cmd_stage1) + "; Stage 2: " + " ".join(cmd)}
     try:
@@ -2418,8 +2571,16 @@ def Core_Pipeline(*args, **kwargs):
     stderr_messenger = config.stderr_messenger
     Seed = config.Seed
     Engine = config.Engine
-    MMseqs = config.MMseqs
-    IQTree = config.IQTree
+    # Callers that never set the Phase 4 fields (the GUI, which builds
+    # its call from the legacy positional arguments) get the CLI's own
+    # argparse defaults, resolved on PATH — otherwise a GUI run took
+    # Engine="modern" with empty tool paths and died at the first
+    # MMseqs step ("MMseqs Error"). The CLI is unaffected: main()
+    # always passes its resolved values, and the empty values it can
+    # pass (legacy engine, or IQ-TREE when no tree will be built) are
+    # for configurations that never invoke these tools.
+    MMseqs = config.MMseqs or "mmseqs"
+    IQTree = config.IQTree or "iqtree2"
     GPU = config.GPU
     Output = GLIMPS_Writer(stdout_messenger, stderr_messenger)
     Pipeline_Start = time.time()

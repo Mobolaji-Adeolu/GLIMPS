@@ -491,6 +491,8 @@ class _FakeIQTreePopen:
     treefile plus an .iqtree report carrying a fitted alpha; any other
     invocation (stage 2) writes a two-field-labelled treefile."""
 
+    returncode = 0  # Run_IQTree inspects it since the 2026-12-16 fix
+
     def __init__(self, cmd, **kwargs):
         self.cmd = cmd
 
@@ -536,6 +538,8 @@ def test_run_iqtree_command_and_output(tmp_path, out):
 
 def test_run_iqtree_failure_raises(tmp_path, out):
     class _FailingPopen:
+        returncode = 0  # exits cleanly but produces no treefile
+
         def __init__(self, cmd, **kwargs):
             self.cmd = cmd
 

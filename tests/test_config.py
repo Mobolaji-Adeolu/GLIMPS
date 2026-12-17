@@ -176,6 +176,8 @@ def _serial_parallel_alignment(Protein_Dir, Alignment_Dir, MAFFT,
 
 
 class _FakePopen:
+    returncode = 0  # the tree wrappers inspect it since the 2026-12-16 fix
+
     def __init__(self, cmd, **kwargs):
         self.cmd = cmd
 

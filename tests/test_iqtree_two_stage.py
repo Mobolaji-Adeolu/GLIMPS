@@ -101,6 +101,8 @@ class _CapturingIQTreePopen:
 
     commands = []
     alpha_line = "Gamma shape alpha: 0.42\n"
+    # Run_IQTree inspects the exit code since the 2026-12-16 fix.
+    returncode = 0
 
     def __init__(self, cmd, **kwargs):
         type(self).commands.append(list(cmd))

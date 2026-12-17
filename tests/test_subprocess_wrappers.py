@@ -149,6 +149,10 @@ def test_create_weighted_alignments_mocked(tmp_path, out):
 
 # --- FastTree ---------------------------------------------------------------
 class FakePopen:
+    # returncode included since the 2026-12-16 fix: the tree wrappers
+    # inspect it, so the double must model a successful process fully.
+    returncode = 0
+
     def __init__(self, cmd, **kwargs):
         self.cmd = cmd
         self.kwargs = kwargs
