@@ -28,5 +28,5 @@ Phase 4: complete (see PHASE4_NOTES.md) — MMseqs2 modern engine and IQ-TREE 2 
 - Only if desktop users become a real audience: ttk refresh, CLI feature parity (seed, tool detection), pre-run validation, stage progress + cancel, in-window results view, PyInstaller launcher.
 
 ## Standing decisions
-- The OUBZJX ambiguous-character quirk and other preserved legacy quirks remain untouched pending BJ's scientific decision.
+- The OUBZJX ambiguous-character quirk was decided and fixed in Phase 7 (2026-12-16): the residues are retained end-to-end in the shared input processing (both engines) — see the CHANGELOG. Other preserved legacy quirks remain untouched pending BJ's scientific decision.
 - Standing rules: run the unit tests after every modification; never execute the bundled binaries (Phase 3 removes them from the branch); no silent behaviour changes — every deliberate change is documented in its phase notes.

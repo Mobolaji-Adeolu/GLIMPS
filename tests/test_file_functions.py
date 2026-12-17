@@ -66,8 +66,9 @@ def test_process_genome_files_ids_wrapping_and_ambiguous_chars(tmp_path, out):
         ">prot3\n"
         "bzjx\n"                  # legacy: lower-case b/z/j/x are upper-cased too
         ">prot4\n"
-        "AOUBZJXK\n"              # legacy quirk: UPPER-case O/U/B/Z/J/X are
-                                  # replaced by '-' and then dropped (non-alpha)
+        "AOUBZJXK\n"              # Phase 7 fix (BJ 2026-12-16): UPPER-case
+                                  # O/U/B/Z/J/X are valid residue codes and
+                                  # are retained (the legacy drop is gone)
     )
     (in_dir / "notes.txt").write_text("not a genome\n")
 
@@ -82,7 +83,7 @@ def test_process_genome_files_ids_wrapping_and_ambiguous_chars(tmp_path, out):
         + "\n>0001000003\n"
         "BZJX"
         + "\n>0001000004\n"
-        "AK"
+        "AOUBZJXK"
     )
     assert (genome_dir / "genome_one.fasta").read_text() == expected
     # Concatenated file is the (single) processed genome, unchanged.

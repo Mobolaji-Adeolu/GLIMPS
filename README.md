@@ -41,7 +41,7 @@ Given a folder of protein sequence files — one per genome — GLIMPS will:
 4. Build a **phylogenetic tree** from that supermatrix.
 5. Optionally produce comparative genomic matrices:
     - **Presence/Absence (PA) matrix**
-    - **POCP matrix** — percentage of conserved (shared) protein families between each pair of genomes
+    - **POCP matrix** — percentage of conserved proteins between each pair of genomes, by the published method (Qin et al. 2014)
     - **AAI matrix** — average amino acid identity between each pair of genomes
 
 ## Background
@@ -159,7 +159,7 @@ Run `python3 GLIMPS_Pipeline.py -h` for the authoritative list. Summary:
 | `-f`, `--Alignment_Filtering` | `Trim` | How alignments are filtered before concatenation: `Trim` or `Weight` |
 | `--Single_Copy` | off | Use only single-copy homologs (automatic core mode only) |
 | `--PAMatrix` | off | Produce a presence/absence matrix |
-| `--POCP` | off | Produce a percentage of conserved proteins matrix (automatic core mode only) |
+| `--POCP` | off | Produce a percentage of conserved proteins matrix (automatic core mode only; published protein-level method, Qin et al. 2014 — see the note below) |
 | `--AAI` | off | Produce an average amino acid identity matrix |
 | `--Fast_Cluster` | off | Skip the HMM-based iterative clustering steps after CD-HIT during core genome identification |
 | `--Fast_Phylogeny` | off | Skip the RAxML tree-building step after FastTree |
@@ -178,6 +178,8 @@ Run `python3 GLIMPS_Pipeline.py -h` for the authoritative list. Summary:
 | `--mmseqs` | `mmseqs` | Path to the MMseqs2 executable (modern engine only) |
 | `--iqtree` | `iqtree2` | Path to the IQ-TREE 2 executable (modern engine only) |
 | `--gpu` | off | Request GPU (CUDA) acceleration for the modern engine's MMseqs2 steps. Silently falls back to CPU when no CUDA device or no GPU-capable MMseqs build is available; the mode actually used is printed at run time and recorded in the output |
+| `--Concordance` | off | Modern engine only: additionally compute gene (gCF) and site (sCF) concordance factors for the final tree (see the note below). Refused with an error by the legacy engine and with `--Fast_Phylogeny` / `--No_Tree` |
+| `--resume` | off | Resume an interrupted run in the same output directory, skipping stages that completed (see the note below). Without it, a run always starts fresh and recreates its output folders |
 
 Notes:
 
@@ -186,6 +188,10 @@ Notes:
 - Neither `-p` nor `-m` given means automatic core genome identification.
 - The RAxML optimisation uses the `PROTCATLG` model, seeded from the FastTree tree, followed by an SH-like support calculation. By default the two RAxML searches use independent random seeds chosen at run time; the seeds and the full RAxML command lines are recorded in `Logs/Pipeline Log.txt` (and `Logs/RAxML.txt`). Pass `--seed N` to use a fixed seed for both searches and make the RAxML step reproducible.
 - **Modern engine (`--engine modern`, Phase 4):** core-genome identification uses MMseqs2 — a cascaded `easy-cluster` at the legacy 0.9/0.8/0.7/0.6 thresholds followed by two iterative-profile-search merge rounds applying the merge rule shared with the legacy engine (a secondary cluster is absorbed when the two clusters' combined distinct-genome count is below the genome total, or exactly the total with disjoint genome sets — a clean completion) — and the tree stage is a two-stage IQ-TREE 2 search (Phase 6 follow-ups, 2026-12-16): stage 1 is a fast search (`--fast`, model `LG+F+G4`, SH-aLRT supports, no starting tree); stage 2 is a support search seeded from the stage 1 tree — with its support labels stripped, since a labelled seed tree corrupts the output labels — using IQ-TREE's default stopping and the stage 1 fitted gamma alpha held fixed (`LG+F+G4{alpha}`), with `-B 1000 --alrt 1000`. Branch supports are therefore SH-aLRT / ultrafast-bootstrap pairs, *not* RAxML SH values, so `Final_Tree.nwk` node labels differ in kind from legacy runs. The modern engine no longer builds a FastTree starting tree (FastTree remains in the legacy engine and in `--Fast_Phylogeny` runs): the Phase 6 scaling study found the FastTree topology itself cost likelihood, and the two-stage configuration was validated against full IQ-TREE searches — identical tree and likelihood at 25 taxa, and supports indistinguishable from full-search seed-to-seed noise on subsampled testbeds; the earlier `LG+F+I+G4` model was superseded by the same study (the `+I` component cost roughly half the single-search runtime with no likelihood or topology change). The modern engine does not trim alignments: in `Trim` filtering mode it concatenates the raw MAFFT alignments (the trimAl stage was dropped in the Phase 6 follow-ups; the legacy engine still trims). `--seed` maps to IQ-TREE's `--seed` for both stages and is recorded in the Pipeline Log the same way. The modern engine is the default (BJ's decision, 2026-12-14); the legacy engine remains fully supported via `--engine legacy`; the comparison evidence is in `PHASE4_NOTES.md`.
+- **PoCP method (Phase 7, 2026-12-16):** the POCP matrix follows the published method (Qin et al., 2014). A protein of genome A counts as conserved with respect to genome B when its family contains at least one protein of B, and POCP(A,B) = (C_A + C_B) / (T_A + T_B), where T is the **total** number of proteins in each input proteome — including proteins assigned to no family. Earlier versions divided by family-based counts instead and produced systematically higher values; **POCP values from this version are not comparable with earlier outputs.**
+- **Dependency checks (Phase 7):** GLIMPS requires only the tools the selected engine and mode will actually execute. A modern-engine core run needs MMseqs2, MAFFT and IQ-TREE 2 (trimAl only when `Weight` filtering is selected; FastTree only for `--Fast_Phylogeny` or `--Concordance`); target mode needs JACKHMMER and marker mode HMMSEARCH; the legacy engine needs CD-HIT, the HMMER tools its mode uses, MAFFT, trimAl per filtering mode, FastTree and RAxML. A modern run therefore no longer fails because CD-HIT or HMMER is missing.
+- **Resume (`--resume`, Phase 7):** every run writes `Run_Manifest.json` (engine, mode, parameters, seed, and a SHA-256 checksum of each input file) into the output directory and records each major stage's completion in `Logs/Stage_Markers/`. Re-running with `--resume` in the same output directory skips stages whose marker and artefacts are intact and continues from the first incomplete stage. If the manifest does not match the requested configuration — different engine, parameters, seed or inputs — the run stops with an error rather than mixing two runs; a directory holding run data but no manifest is likewise refused. Without `--resume`, behaviour is unchanged: the output directory is recreated from scratch.
+- **Concordance factors (`--Concordance`, Phase 7):** modern engine only. GLIMPS builds one FastTreeMP gene tree per accepted family present in at least 4 genomes, then runs IQ-TREE 2's concordance computation against the final tree and the supermatrix (`--scf 100`). The results land in `Data/Phylogenetic Trees/` as `Concordance.cf.tree` (the species tree with gCF/sCF values as branch labels) and `Concordance.cf.branch`, with the per-family trees in `Concordance_Gene_Trees/`; `Final_Tree.nwk` and its UFBoot/SH-aLRT labels are unchanged.
 - **Exit status:** the command-line pipeline exits `0` on success and `1` on failure, printing the same error message as before to stderr — so scripts and CI can rely on the exit code. (Earlier versions exited `0` even when a run failed.)
 
 ## The three modes of analysis
@@ -234,6 +240,7 @@ Everything is written inside the output directory you selected:
 
 ```
 Output/
+├── Run_Manifest.json        Run configuration + input checksums (written by every run; used by --resume)
 ├── GLIMPSe Output/          ← the results you will usually want
 │   ├── Final_Tree.nwk               Final phylogenetic tree (Newick), if a tree was built
 │   ├── Concatenated_Alignment.fasta The supermatrix the tree was built from
@@ -245,9 +252,10 @@ Output/
 │   ├── Proteins/            One FASTA file per identified protein family
 │   ├── Protein Alignments/  Per-family alignments, plus Trimmed_/Weighted_ versions (legacy filtering; modern runs keep only the raw alignments)
 │   ├── Concatenated Alignments/     Concatenated_Alignment.fasta (working copy)
-│   └── Phylogenetic Trees/  FastTree.nwk and RAxML working/output files (legacy); the two-stage IQTree_stage1/IQTree outputs (modern)
+│   └── Phylogenetic Trees/  FastTree.nwk and RAxML working/output files (legacy); the two-stage IQTree_stage1/IQTree outputs (modern); Concordance.cf.tree / Concordance.cf.branch and Concordance_Gene_Trees/ when --Concordance is used (modern)
 └── Logs/
     ├── Pipeline Log.txt     Families used, alignment length, and the duration of each stage
+    ├── Stage_Markers/       Per-stage completion markers written for --resume
     ├── Genome_ID.tsv        Maps each 4-digit genome ID to the original genome name
     ├── CDHIT.txt, HMMBuild.txt, HMMSearch.txt, JACKHMMER.txt,
     │   MAFFT.txt, FastTree.txt, RAxML.txt
@@ -259,7 +267,7 @@ Output/
     └── Amino Acid Identities.tsv    Per-family amino acid identities, if --AAI was requested
 ```
 
-All matrices are tab-separated. In the **PA matrix** the rows are protein families and the columns are genomes: `1` means the family is present in that genome and `0` means it is absent. Families are ordered by how widely distributed they are, and only families present in **more than one** genome are written to the file — the row count is therefore not the total number of families identified. In the **POCP and AAI matrices** both rows and columns are genomes. Despite their names, POCP and AAI values are stored as **fractions between 0 and 1**, not as percentages or 0–100 scores — multiply by 100 if you need a percentage.
+All matrices are tab-separated. In the **PA matrix** the rows are protein families and the columns are genomes: `1` means the family is present in that genome and `0` means it is absent. Families are ordered by how widely distributed they are, and only families present in **more than one** genome are written to the file — the row count is therefore not the total number of families identified. In the **POCP and AAI matrices** both rows and columns are genomes. Despite their names, POCP and AAI values are stored as **fractions between 0 and 1**, not as percentages or 0–100 scores — multiply by 100 if you need a percentage. The POCP value for a pair of genomes is the published protein-level measure (Qin et al. 2014): the number of proteins of each genome whose family also contains a protein of the other genome, summed over both genomes, divided by the two genomes' total protein counts — including proteins assigned to no family.
 
 ## Examples
 
@@ -317,7 +325,7 @@ The external tools must be installed before running (the `environment.yml` Bioco
 - The automatic core mode holds the concatenated proteome and cluster lists in memory and makes several passes over them; memory use is the usual limiting factor on large genome sets.
 - `--Fast_Cluster` removes the two HMM refinement rounds and is expected to be a substantial speed-up for the core mode, at the cost of coarser families. No benchmarks are included in this repository, so relative timings are not quantified here.
 - AAI calculation is pairwise across all families and genomes and was parallelised in v0.8, but it is still expensive on large inputs; request `--AAI` only when you need the matrix.
-- There is **no resume or checkpointing**: if a run is interrupted, it must be restarted from the beginning, and its output folders will be recreated. Run long jobs somewhere they will not be interrupted.
+- An interrupted run can be resumed with `--resume` (see the command-line notes): stages that completed are skipped via the run manifest and stage markers, and the run continues from the first incomplete stage. Without `--resume` a run always starts fresh and its output folders are recreated.
 
 ## Development
 

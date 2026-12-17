@@ -15,6 +15,8 @@ behave exactly as before.
 
 import argparse
 import dataclasses
+import hashlib
+import json
 import multiprocessing
 import os
 import random
@@ -322,6 +324,31 @@ def check_arguments():
              "Silently falls back to CPU when no CUDA device or no GPU-capable MMseqs build "
              "is available; the mode actually used is recorded in the run output",
     )
+    arguments.add_argument(
+        "--Concordance",
+        action="store_true",
+        default=False,
+        required=False,
+        help="Modern engine only (Phase 7): additionally compute gene and site "
+             "concordance factors (gCF/sCF) for the final tree — per-family gene "
+             "trees are built with FastTreeMP from the accepted families present "
+             "in at least 4 genomes, then IQ-TREE 2 scores them against the "
+             "final tree and supermatrix. Outputs (Concordance.cf.tree / "
+             "Concordance.cf.branch) are written alongside the tree; "
+             "Final_Tree.nwk is unchanged. Default off",
+    )
+    arguments.add_argument(
+        "--resume",
+        action="store_true",
+        default=False,
+        required=False,
+        help="Resume an interrupted run in the output directory (Phase 7): "
+             "stages whose completion markers and artefacts are intact are "
+             "skipped, using the run manifest written by the earlier attempt. "
+             "The manifest must match this invocation's configuration and "
+             "inputs or the run stops. Without --resume the output directory "
+             "is wiped and the run starts fresh, as before",
+    )
     args = arguments.parse_args()
     return args
 
@@ -343,8 +370,15 @@ def make_dir(dir_name, Output):
                 raise PipelineError("\nUnable to access directory: " + dir_name)
 
 
-def Build_Output_Dirs(Output_Directory, stdout_messenger, stderr_messenger):
-    """Builds output directory structure"""
+def Build_Output_Dirs(Output_Directory, stdout_messenger, stderr_messenger, Resume=False):
+    """Builds output directory structure
+
+    Resume (Phase 7): with Resume=True an existing output directory
+    is KEPT — every directory is created where missing but nothing
+    is wiped, so Core_Pipeline's stage markers and artefacts from
+    the interrupted attempt survive for the resume. Without it the
+    historical behaviour stands: make_dir wipes any previous run.
+    """
     Output = GLIMPS_Writer(stdout_messenger, stderr_messenger)
     Genome_Dir = os.path.join(Output_Directory, "Data", "Genomes")
     Protein_Dir = os.path.join(Output_Directory, "Data", "Proteins")
@@ -357,15 +391,147 @@ def Build_Output_Dirs(Output_Directory, stdout_messenger, stderr_messenger):
     Marker_Dir = os.path.join(os.path.dirname(sys.argv[0]), "PhyEco Marker Protein Families")
     if not os.path.exists(Output_Directory):
         os.mkdir(Output_Directory)
-    make_dir(os.path.join(Output_Directory, "Data"), Output)
-    make_dir(Genome_Dir, Output)
-    make_dir(Protein_Dir, Output)
-    make_dir(Alignment_Dir, Output)
-    make_dir(Concatenated_Dir, Output)
-    make_dir(Tree_Dir, Output)
-    make_dir(Log_Dir, Output)
-    make_dir(GLIMPSe_Output_Dir, Output)
+    if Resume:
+        for Directory in (os.path.join(Output_Directory, "Data"), Genome_Dir, Protein_Dir,
+                          Alignment_Dir, Concatenated_Dir, Tree_Dir, Log_Dir, GLIMPSe_Output_Dir):
+            if not os.path.exists(Directory):
+                os.mkdir(Directory)
+    else:
+        make_dir(os.path.join(Output_Directory, "Data"), Output)
+        make_dir(Genome_Dir, Output)
+        make_dir(Protein_Dir, Output)
+        make_dir(Alignment_Dir, Output)
+        make_dir(Concatenated_Dir, Output)
+        make_dir(Tree_Dir, Output)
+        make_dir(Log_Dir, Output)
+        make_dir(GLIMPSe_Output_Dir, Output)
     return Genome_Dir, Protein_Dir, Alignment_Dir, Concatenated_Dir, Tree_Dir, Log_Dir, GLIMPSe_Output_Dir, Dependency_Dir, Marker_Dir
+
+
+# ---------------------------------------------------------------------------
+# Phase 7 — run manifest and stage markers for --resume.
+#
+# Every run writes Run_Manifest.json into the output directory root:
+# the configuration that defines the run (engine, mode, thresholds,
+# flags, seed) and a SHA-256 checksum of every accepted input genome
+# file. Each major stage, on completion, writes a small JSON record
+# into Logs/Stage_Markers/ carrying the in-memory results later
+# stages need (accepted family list, stage timings, tree info).
+#
+# A --resume run loads the stored manifest before doing any work: if
+# it differs from the requested configuration the run stops with a
+# PipelineError — a directory is never silently reused for a
+# different run. Stages whose marker exists AND whose artefacts are
+# still on disk are skipped; the first stage failing either check is
+# re-executed (with its append-mode / no-overwrite artefacts cleaned
+# first), and execution continues from there. Without --resume none
+# of this is consulted: Build_Output_Dirs has already wiped the
+# directory and every stage runs, exactly as before — the manifest
+# and markers are simply written again for a possible future resume.
+# ---------------------------------------------------------------------------
+
+_RESUME_MANIFEST_NAME = "Run_Manifest.json"
+
+
+def _Input_Checksums(Input_Directory):
+    """SHA-256 of every accepted input genome file, keyed by name."""
+    Checksums = {}
+    if not Input_Directory or not os.path.isdir(Input_Directory):
+        return Checksums
+    for File_Name in sorted(os.listdir(Input_Directory)):
+        if os.path.splitext(File_Name)[1].lower() in (".fasta", ".fsa", ".faa", ".fas"):
+            File_Path = os.path.join(Input_Directory, File_Name)
+            if os.path.isfile(File_Path):
+                Digest = hashlib.sha256()
+                with open(File_Path, "rb") as Genome_File:
+                    for Chunk in iter(lambda: Genome_File.read(1 << 20), b""):
+                        Digest.update(Chunk)
+                Checksums[File_Name] = Digest.hexdigest()
+    return Checksums
+
+
+def _Run_Manifest(config):
+    """The manifest dict for a PipelineConfig: every field that
+    defines the run's results (threads are recorded nowhere — they
+    do not affect outputs — and tool paths are irrelevant here)."""
+    return {
+        "format": 1,
+        "engine": config.Engine,
+        "target_proteins": config.Target_Proteins,
+        "marker_proteins": config.Marker_Proteins,
+        "protein_distribution": config.Protein_Distribution,
+        "alignment_filtering": config.Alignment_Filtering,
+        "single_copy": config.Single_Copy,
+        "pamatrix": config.PAMatrix,
+        "pocp": config.POCP,
+        "aai": config.AAI,
+        "fast_cluster": config.Fast_Cluster,
+        "fast_phylogeny": config.Fast_Phylogeny,
+        "no_tree": config.No_Tree,
+        "polymorphic": config.Polymorphic,
+        "concordance": config.Concordance,
+        "gpu": config.GPU,
+        "seed": config.Seed,
+        "inputs": _Input_Checksums(config.Input_Directory),
+    }
+
+
+def _Manifest_Mismatches(Stored, Current):
+    """Names of the manifest fields on which Stored and Current
+    disagree (the input checksums are compared as a whole)."""
+    Mismatches = []
+    for Key, Value in Current.items():
+        if Key == "inputs":
+            if Stored.get("inputs", {}) != Value:
+                Mismatches.append("inputs (genome files changed)")
+        elif Stored.get(Key) != Value:
+            Mismatches.append(Key)
+    return Mismatches
+
+
+class _StageTracker:
+    """Stage-completion records under Logs/Stage_Markers/."""
+
+    def __init__(self, Log_Dir):
+        self.Marker_Dir = os.path.join(Log_Dir, "Stage_Markers")
+
+    def _Path(self, Stage):
+        return os.path.join(self.Marker_Dir, Stage + ".json")
+
+    def Read(self, Stage):
+        """The recorded state dict for a completed stage, or None
+        when no (readable) marker exists. Artefact validity is the
+        caller's check — it differs per stage."""
+        Path = self._Path(Stage)
+        if not os.path.exists(Path):
+            return None
+        try:
+            with open(Path, "r") as Marker_File:
+                Record = json.load(Marker_File)
+        except (OSError, ValueError):
+            return None
+        State = Record.get("state")
+        return State if isinstance(State, dict) else None
+
+    def Mark(self, Stage, State):
+        if not os.path.exists(self.Marker_Dir):
+            os.makedirs(self.Marker_Dir)
+        with open(self._Path(Stage), "w") as Marker_File:
+            json.dump({"stage": Stage, "state": State}, Marker_File, indent=2, sort_keys=True)
+
+
+def _Load_Genome_Dictionary(Log_Dir):
+    """Rebuilds the genome dictionary from Logs/Genome_ID.tsv (the
+    artefact Process_Genome_Files leaves), for a resumed run that
+    skips input processing."""
+    Genome_Dictionary = {}
+    with open(os.path.join(Log_Dir, "Genome_ID.tsv"), "r") as GenDict:
+        next(GenDict)  # header
+        for line in GenDict:
+            Parts = line.rstrip("\n").split("\t")
+            if len(Parts) == 2:
+                Genome_Dictionary[Parts[0]] = Parts[1]
+    return Genome_Dictionary
 
 
 def _tool_available(candidate):
@@ -392,12 +558,79 @@ def default_dependency_args():
 
     For callers that do not parse a command line (the GUI) to pass to
     Prepare_Dependencies, which no longer reads sys.argv itself
-    (Phase 2).
+    (Phase 2). The mode fields describe the GUI's default run
+    configuration (modern engine, core-genome mode, Trim filtering),
+    which is what Prepare_Dependencies' Phase 7 engine/mode-aware
+    demand is computed from.
     """
     return argparse.Namespace(cdhit="cd-hit", jackhmmer="jackhmmer", hmmbuild="hmmbuild",
                               hmmsearch="hmmsearch", mafft="mafft", trimal="trimal",
                               fasttree="FastTreeMP", raxml="raxmlHPC-PTHREADS", Threads=0,
-                              engine="modern", mmseqs="mmseqs", iqtree="iqtree2", gpu=False)
+                              engine="modern", mmseqs="mmseqs", iqtree="iqtree2", gpu=False,
+                              Alignment_Filtering="Trim", Target_Proteins="", Marker_Proteins="",
+                              Fast_Cluster=False, Fast_Phylogeny=False, No_Tree=False)
+
+
+def Required_Tools(deps):
+    """The external tools the configuration described by deps will
+    actually execute, as a set of argument names (the eight legacy
+    tool attributes plus "mmseqs" / "iqtree").
+
+    Phase 7 (BJ's decision 2026-12-16): dependency checks are engine-
+    and mode-aware. Through Phase 6 every run demanded all eight
+    legacy tools (plus MMseqs2 for any modern run) even when the
+    selected path executes none of them — a modern core-genome run
+    died at startup on a missing CD-HIT it would never invoke. The
+    sets below are derived from the code's actual usage:
+
+    - MAFFT aligns in every mode (core, target, marker) and engine.
+    - Target-protein mode runs JACKHMMER only; marker mode runs
+      HMMSEARCH only (both then share the alignment/tree stages).
+    - Legacy core mode runs CD-HIT, plus HMMBUILD/HMMSEARCH unless
+      --Fast_Cluster skips the HMM refinement rounds; modern core
+      mode runs MMseqs2 instead.
+    - trimAl runs for Weight filtering (both engines) and for the
+      legacy Trim mode; the modern Trim mode dropped the trimAl
+      stage in Phase 6.
+    - Tree tools follow the tree stage that will run: FastTree alone
+      under --Fast_Phylogeny, FastTree + RAxML for the legacy engine,
+      IQ-TREE 2 for the modern engine, none under --No_Tree.
+
+    A namespace that does not describe a recognisable run (no valid
+    engine attribute — e.g. a bare test namespace) demands the full
+    set, preserving the pre-Phase-7 behaviour for such callers.
+    """
+    Engine = getattr(deps, "engine", None)
+    if Engine not in ("modern", "legacy"):
+        return {"cdhit", "jackhmmer", "hmmbuild", "hmmsearch", "mafft",
+                "trimal", "fasttree", "raxml", "mmseqs", "iqtree"}
+    Filtering = getattr(deps, "Alignment_Filtering", None)
+    Target = getattr(deps, "Target_Proteins", "") or ""
+    Marker = getattr(deps, "Marker_Proteins", "") or ""
+    Required = {"mafft"}
+    if Target:
+        Required.add("jackhmmer")
+    elif Marker:
+        Required.add("hmmsearch")
+    elif Engine == "legacy":
+        Required.add("cdhit")
+        if not getattr(deps, "Fast_Cluster", False):
+            Required.update(("hmmbuild", "hmmsearch"))
+    else:
+        Required.add("mmseqs")
+    if Filtering == "Weight" or (Engine == "legacy" and Filtering in ("Trim", None)):
+        Required.add("trimal")
+    if not getattr(deps, "No_Tree", False):
+        if getattr(deps, "Fast_Phylogeny", False):
+            Required.add("fasttree")
+        elif Engine == "legacy":
+            Required.update(("fasttree", "raxml"))
+        else:
+            Required.add("iqtree")
+            if getattr(deps, "Concordance", False):
+                # --Concordance builds its gene trees with FastTreeMP.
+                Required.add("fasttree")
+    return Required
 
 
 def Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, deps):
@@ -416,6 +649,11 @@ def Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, dep
     first missing tool. Dependency_Dir is retained as a parameter for
     signature compatibility with existing callers; it is no longer
     used to locate tools.
+
+    Phase 7: only the tools Required_Tools(deps) selects for the
+    configured engine/mode are DEMANDED; the other paths still
+    resolve (to "" when unavailable) and are returned as before, so
+    the 9-value return contract is unchanged.
     """
     Threads = deps.Threads
     CDHIT = deps.cdhit if _tool_available(deps.cdhit) else ""
@@ -433,13 +671,17 @@ def Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, dep
             Threads = 1
     # Phase 2: the resolved paths are verified by existence +
     # executable check, not by executing them as legacy GLIMPS did.
-    # Phase 3: with the bundled copies gone, an unresolved tool is
-    # fatal here — the first missing tool raises with the same legacy
-    # "Unable to execute X dependency" message.
-    for Tool_Path, Tool_Name in ((CDHIT, "CD-Hit"), (JACKHMMER, "JackHMMer"), (HMMBUILD, "HMMBuild"),
-                                 (HMMSEARCH, "HMMSearch"), (MAFFT, "MAFFT"), (TrimAl, "TrimAl"),
-                                 (FastTree, "FastTree"), (RAxML, "RAxML")):
-        if not _tool_available(Tool_Path):
+    # Phase 3: with the bundled copies gone, an unresolved REQUIRED
+    # tool is fatal here — the first missing one raises with the same
+    # legacy "Unable to execute X dependency" message. Phase 7: tools
+    # the selected configuration will not execute are not demanded
+    # (see Required_Tools); they still resolve to "" above.
+    Required = Required_Tools(deps)
+    for Tool_Path, Tool_Name, Tool_Attr in ((CDHIT, "CD-Hit", "cdhit"), (JACKHMMER, "JackHMMer", "jackhmmer"),
+                                            (HMMBUILD, "HMMBuild", "hmmbuild"), (HMMSEARCH, "HMMSearch", "hmmsearch"),
+                                            (MAFFT, "MAFFT", "mafft"), (TrimAl, "TrimAl", "trimal"),
+                                            (FastTree, "FastTree", "fasttree"), (RAxML, "RAxML", "raxml")):
+        if Tool_Attr in Required and not _tool_available(Tool_Path):
             raise PipelineError("\nUnable to execute " + Tool_Name + " dependency. Check binaries and permissions.\n")
     return CDHIT, JACKHMMER, HMMBUILD, HMMSEARCH, MAFFT, TrimAl, FastTree, RAxML, Threads
 
@@ -491,8 +733,19 @@ def Process_Genome_Files(Input_Dir, Genome_Dir, Log_Dir, Output):
                     elif line[0].isalpha() and ProteinID > 0:
                         line_content = []
                         for char in line:
-                            if char in "OUBZJX":
-                                char = "-"
+                            # Phase 7 (BJ's decision 2026-12-16): the
+                            # legacy drop of upper-case O/U/B/Z/J/X is
+                            # FIXED — those are valid residue codes
+                            # (B/Z ambiguity, X unknown, U
+                            # selenocysteine, O pyrrolysine, J Leu/Ile
+                            # ambiguity) and are now retained and
+                            # upper-cased like every other letter,
+                            # matching the long-standing treatment of
+                            # their lower-case forms. This code is the
+                            # shared input processing for BOTH engines,
+                            # so the fix changes modern outputs too,
+                            # and it breaks Python 2 baseline equivalence
+                            # for proteins containing these residues.
                             if char.isalpha() and Char_Count < 60:
                                 Char_Count += 1
                                 line_content.append(char.upper())
@@ -1480,23 +1733,66 @@ def Build_PAMatrix(HMM_Clusters, GLIMPSe_Output_Dir, Genome_Dictionary, Output):
     return ProtMatrix, OutHeader
 
 
-def Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, ProtMatrix, OutHeader):
-    """Generates Percent of Shared Proteins Matrix.
-    Uses output from PA Matrix."""
+def Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, HMM_Clusters, Concat_Gen_Dict, OutHeader):
+    """Generates the PoCP (Percentage of Conserved Proteins) Matrix.
+
+    Phase 7 (BJ's decision 2026-12-16): the published method of
+    Qin et al. (2014), replacing the family-based computation used
+    through Phase 6. A protein of genome A is conserved with respect
+    to genome B when its protein family (cluster) contains at least
+    one protein of B, and
+
+        PoCP(A, B) = (C_A + C_B) / (T_A + T_B)
+
+    where C_A / C_B are the two conserved-protein counts and T_A /
+    T_B are the TOTAL protein counts of the input proteomes —
+    including proteins that fall in no multi-protein family
+    (singletons and otherwise unclustered proteins), which the old
+    family-based denominators silently excluded, inflating every
+    value. Totals are taken from Concat_Gen_Dict (the parsed input
+    proteomes), never from the PA matrix. The diagonal is 1.0: every
+    protein is conserved with respect to its own genome (its own
+    family, singleton or not, contains it). Values remain fractions
+    in [0, 1], as in the PA/AAI outputs, but they are NOT comparable
+    with pre-Phase-7 PoCP outputs.
+    """
     IDs = sorted(Genome_Dictionary.keys())
+    Totals = {ID: 0 for ID in IDs}
+    for Protein_ID in Concat_Gen_Dict:
+        Genome = Protein_ID[1:5]
+        if Genome in Totals:
+            Totals[Genome] += 1
+    if isinstance(HMM_Clusters, dict):
+        Cluster_List = list(HMM_Clusters.values())
+    else:
+        Cluster_List = HMM_Clusters
+    # Conserved[A][B] = number of proteins of A whose family contains
+    # at least one protein of B (A != B; the diagonal is Totals).
+    Conserved = {ID_1: {ID_2: 0 for ID_2 in IDs} for ID_1 in IDs}
+    for Cluster in Cluster_List:
+        Per_Genome = {}
+        for Protein_ID in Cluster:
+            Genome = Protein_ID[1:5]
+            if Genome in Totals:
+                Per_Genome[Genome] = Per_Genome.get(Genome, 0) + 1
+        for Genome_A in Per_Genome:
+            for Genome_B in Per_Genome:
+                if Genome_A != Genome_B:
+                    Conserved[Genome_A][Genome_B] += Per_Genome[Genome_A]
     with open(os.path.join(GLIMPSe_Output_Dir, "PoCP_Matrix.tsv"), "w") as PoCPMatrix:
         OutRows = []
         for ID_1 in IDs:
             OutRow = "\n" + Genome_Dictionary[ID_1]
             for ID_2 in IDs:
-                Match = 0
-                length_1 = ProtMatrix[ID_1].count("1")
-                length_2 = ProtMatrix[ID_2].count("1")
-                Average_lenght = (float(length_1) + float(length_2)) / 2
-                for index, binary in enumerate(ProtMatrix[ID_1]):
-                    if binary == "1" and ProtMatrix[ID_2][index] == "1":
-                        Match += 1
-                OutRow = OutRow + "\t" + str(float(Match) / float(Average_lenght))
+                if ID_1 == ID_2:
+                    Value = 1.0
+                else:
+                    Denominator = Totals[ID_1] + Totals[ID_2]
+                    if Denominator:
+                        Value = float(Conserved[ID_1][ID_2] + Conserved[ID_2][ID_1]) / float(Denominator)
+                    else:
+                        Value = 0.0
+                OutRow = OutRow + "\t" + str(float(Value))
             else:
                 OutRows.append(OutRow)
         else:
@@ -1525,8 +1821,8 @@ def Protein_Family_Filter(Protein_Dir, Alignment_Dir, Concat_Gen_Dict, HMM_Clust
         ProtMatrix, OutHeader = Build_PAMatrix(HMM_Clusters, GLIMPSe_Output_Dir, Genome_Dictionary, Output)
         os.remove(os.path.join(GLIMPSe_Output_Dir, "PA_Matrix.tsv"))
     if POCP:
-        Output.write("Producing Percentage of Conserved Protein Family Matrix...\n")
-        Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, ProtMatrix, OutHeader)
+        Output.write("Producing Percentage of Conserved Proteins (PoCP) Matrix...\n")
+        Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, HMM_Clusters, Concat_Gen_Dict, OutHeader)
     if Single_Copy:
         Removed_Clusters = []
         for item in Accepted_Clusters:
@@ -1736,11 +2032,19 @@ def Align_Proteins(Protein_Dir, Protein_File, Alignment_Dir, MAFFT, Count, First
     as the log string, so Logs/MAFFT.txt now only accumulates error
     returns). --thread 1 because GLIMPS parallelises across families
     with its own pool, exactly as the legacy --threads=1 did.
+
+    --anysymbol (Phase 7): required by the OUBZJX fix — MAFFT's
+    default alphabet rejects U (and O) as illegal characters, so a
+    family containing a selenocysteine/pyrrolysine residue failed
+    the whole alignment stage once those residues stopped being
+    dropped at input processing. --anysymbol only widens the
+    accepted alphabet; verified byte-identical output on
+    standard-alphabet alignments.
     """
     MAFFT_Output = ""
     Accepted_Filetypes = [".fasta", ".fsa", ".faa", ".fas"]
     if os.path.splitext(Protein_File)[1].lower() in Accepted_Filetypes:
-        cmd = [MAFFT, "--auto", "--thread", "1", os.path.join(Protein_Dir, Protein_File)]
+        cmd = [MAFFT, "--auto", "--anysymbol", "--thread", "1", os.path.join(Protein_Dir, Protein_File)]
         try:
             Alignment = subprocess.check_output(cmd, stderr=subprocess.PIPE, text=True)
             with open(os.path.join(Alignment_Dir, Protein_File), "w") as Alignment_Out:
@@ -2375,6 +2679,136 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
     return IQTree_Info
 
 
+def _Concordance_Command(IQTree, Species_Tree, Gene_Trees_File, Supermatrix, Prefix, Threads):
+    """The IQ-TREE 2 concordance-factor command (Phase 7). Kept as a
+    separate builder so tests can assert its exact shape."""
+    return [IQTree,
+            "-t", Species_Tree,
+            "--gcf", Gene_Trees_File,
+            "-s", Supermatrix,
+            "--scf", "100",
+            "--prefix", Prefix,
+            "-redo",
+            "-T", str(Threads)
+            ]
+
+
+def _Build_Gene_Tree(Job):
+    """Pool worker: builds one family's gene tree with FastTreeMP
+    (LG model, no support values — the concordance computation only
+    needs the topologies). Each worker pins OMP_NUM_THREADS=1; the
+    parallelism comes from the pool, in the style of the alignment
+    stage. Returns True only when a non-empty tree file resulted."""
+    FastTree, Input_Alignment, Output_Tree = Job
+    try:
+        Proc = subprocess.Popen([FastTree, "-lg", "-nosupport", "-out", Output_Tree, Input_Alignment],
+                                stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True,
+                                env=_FastTree_Env(1))
+        Proc.communicate()
+    except OSError:
+        return False
+    return Proc.returncode == 0 and os.path.exists(Output_Tree) and os.path.getsize(Output_Tree) > 0
+
+
+def Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins, Genome_Dictionary,
+                    FastTree, IQTree, Threads, Log_Dir, Output, Use_Raw=False):
+    """Computes gene/site concordance factors for the modern tree.
+
+    Phase 7 (BJ's decision 2026-12-16), opt-in via --Concordance.
+    UFBoot/SH-aLRT saturate on concatenated supermatrices — they can
+    read 100/100 on branches individual genes disagree with — so this
+    stage adds the discordance signal: for every accepted family
+    present in at least 4 genomes, a gene tree is built with
+    FastTreeMP from the family's alignment (the same files the
+    supermatrix was concatenated from, selected exactly as
+    Concatenate_Alignments selects them), with sequences relabelled
+    from protein IDs to genome names and the all-gap filler sequences
+    Insert_Filler_Sequences added for missing genomes removed. The
+    gene trees are pooled in Accepted_Proteins order and IQ-TREE 2
+    then scores the stage 2 species tree (IQTree.treefile) against
+    them and the supermatrix:
+
+        iqtree2 -t <species tree> --gcf <gene trees> -s <supermatrix>
+                --scf 100 --prefix <Tree_Dir>/Concordance
+
+    Outputs are ADDITIONAL files in Tree_Dir (Concordance.cf.tree,
+    Concordance.cf.branch, Concordance.cf.stat, plus the gene-tree
+    collection Concordance_Gene_Trees.nwk and the per-family inputs
+    under Concordance_Gene_Alignments/ and Concordance_Gene_Trees/);
+    Final_Tree.nwk and its SH-aLRT/UFBoot labels are untouched.
+    Returns an info dict {"Tool", "Command", "Gene_Trees"}."""
+    Supermatrix = os.path.join(Concatenated_Dir, "Concatenated_Alignment.fasta")
+    Species_Tree = os.path.join(Tree_Dir, "IQTree.treefile")
+    Gene_Alignment_Dir = os.path.join(Tree_Dir, "Concordance_Gene_Alignments")
+    Gene_Tree_Dir = os.path.join(Tree_Dir, "Concordance_Gene_Trees")
+    for Directory in (Gene_Alignment_Dir, Gene_Tree_Dir):
+        if not os.path.exists(Directory):
+            os.mkdir(Directory)
+    Jobs = []
+    for Family in Accepted_Proteins:
+        if Use_Raw:
+            Alignment_File = Family
+        elif os.path.exists(os.path.join(Alignment_Dir, "Weighted_" + Family)):
+            Alignment_File = "Weighted_" + Family
+        else:
+            Alignment_File = "Trimmed_" + Family
+        Sequences = Parse_Fasta(os.path.join(Alignment_Dir, Alignment_File))
+        By_Genome = {}
+        for Protein_ID, Sequence in Sequences.items():
+            Genome_Name = Genome_Dictionary.get(Protein_ID[1:5])
+            if Genome_Name is None or Genome_Name in By_Genome:
+                continue
+            if not Sequence.strip("-"):
+                # All-gap filler inserted for a genome missing from
+                # this family — not a real sequence for the gene tree.
+                continue
+            By_Genome[Genome_Name] = Sequence
+        if len(By_Genome) < 4:
+            continue
+        Gene_Alignment = os.path.join(Gene_Alignment_Dir, Family)
+        with open(Gene_Alignment, "w") as Gene_File:
+            for Genome_Name in sorted(By_Genome):
+                Gene_File.write(">" + Genome_Name + "\n" + By_Genome[Genome_Name] + "\n")
+        Gene_Tree = os.path.join(Gene_Tree_Dir, os.path.splitext(Family)[0] + ".nwk")
+        Jobs.append((FastTree, Gene_Alignment, Gene_Tree))
+    if not Jobs:
+        raise PipelineError("\nConcordance Error: no accepted protein family is present in at least 4 genomes, so no gene trees can be built. Check Logs.\n")
+    Gene_Pool = multiprocessing.Pool(Threads)
+    Results = Gene_Pool.map(_Build_Gene_Tree, Jobs)
+    Gene_Pool.close()
+    Gene_Pool.join()
+    Gene_Trees = [Job[2] for Job, Succeeded in zip(Jobs, Results) if Succeeded]
+    if not Gene_Trees:
+        raise PipelineError("\nConcordance Error: every gene tree build failed. Check Logs.\n")
+    if len(Gene_Trees) < len(Jobs):
+        Output.write("Concordance: %d of %d gene tree builds failed and were skipped.\n"
+                     % (len(Jobs) - len(Gene_Trees), len(Jobs)))
+    Gene_Trees_File = os.path.join(Tree_Dir, "Concordance_Gene_Trees.nwk")
+    with open(Gene_Trees_File, "w") as Out_Trees:
+        for Gene_Tree in Gene_Trees:
+            with open(Gene_Tree, "r") as In_Tree:
+                Out_Trees.write(In_Tree.read().strip() + "\n")
+    Prefix = os.path.join(Tree_Dir, "Concordance")
+    cmd = _Concordance_Command(IQTree, Species_Tree, Gene_Trees_File, Supermatrix, Prefix, Threads)
+    Concordance_Output = ""
+    try:
+        Proc = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True)
+        Concordance_Output = Proc.communicate()[0]
+        if Proc.returncode != 0:
+            raise subprocess.CalledProcessError(Proc.returncode, str(cmd), str(Concordance_Output))
+        Annotated_Tree = Prefix + ".cf.tree"
+        if not os.path.exists(Annotated_Tree) or os.path.getsize(Annotated_Tree) == 0:
+            raise subprocess.CalledProcessError(1, str(cmd), str(Concordance_Output))
+        with open(os.path.join(Log_Dir, "Concordance.txt"), "w") as Concordance_Log:
+            Concordance_Log.write(Concordance_Output)
+            Concordance_Log.write("\nConcordance command: " + " ".join(cmd) + "\n")
+    except (subprocess.CalledProcessError, OSError):
+        with open(os.path.join(Log_Dir, "Concordance.txt"), "w") as Concordance_Log:
+            Concordance_Log.write(Concordance_Output)
+        raise PipelineError("\nConcordance Error. Check Logs.\n")
+    return {"Tool": "IQ-TREE concordance", "Command": " ".join(cmd), "Gene_Trees": len(Gene_Trees)}
+
+
 def GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary):
     """Renames Sequences in Alignment Files
 
@@ -2523,6 +2957,11 @@ class PipelineConfig:
     MMseqs: str = ""
     IQTree: str = ""
     GPU: bool = False
+    # Phase 7 fields, appended after the Phase 4 fields for the same
+    # reason: --Concordance (modern-engine gCF/sCF) and --resume
+    # (stage-level resume). Both default off.
+    Concordance: bool = False
+    Resume: bool = False
 
 
 def Core_Pipeline(*args, **kwargs):
@@ -2582,8 +3021,49 @@ def Core_Pipeline(*args, **kwargs):
     MMseqs = config.MMseqs or "mmseqs"
     IQTree = config.IQTree or "iqtree2"
     GPU = config.GPU
+    Concordance = config.Concordance
+    Resume = config.Resume
     Output = GLIMPS_Writer(stdout_messenger, stderr_messenger)
     Pipeline_Start = time.time()
+    if Concordance:
+        # Phase 7: concordance factors are a modern-engine add-on to
+        # the IQ-TREE tree stage; refuse the combinations that cannot
+        # produce them, before any compute is spent.
+        if Engine != "modern":
+            raise PipelineError("\n--Concordance is only available with the modern engine; the legacy engine does not produce concordance factors.\n")
+        if No_Tree or Fast_Phylogeny:
+            raise PipelineError("\n--Concordance requires the modern IQ-TREE tree stage; it cannot be combined with --No_Tree or --Fast_Phylogeny.\n")
+    # Phase 7 --resume: verify (or write) the run manifest before any
+    # stage runs. Resume_Active gates every stage skip below; without
+    # --resume it stays False and the run is the historical fresh run.
+    Output_Directory = os.path.dirname(Log_Dir)
+    Manifest = _Run_Manifest(config)
+    Manifest_Path = os.path.join(Output_Directory, _RESUME_MANIFEST_NAME)
+    Resume_Active = False
+    if Resume:
+        if os.path.exists(Manifest_Path):
+            try:
+                with open(Manifest_Path, "r") as Manifest_File:
+                    Stored_Manifest = json.load(Manifest_File)
+            except (OSError, ValueError):
+                raise PipelineError("\n--resume: the run manifest in " + Output_Directory +
+                                    " is unreadable, so the directory cannot be resumed safely. "
+                                    "Run without --resume to start fresh.\n")
+            Mismatches = _Manifest_Mismatches(Stored_Manifest, Manifest)
+            if Mismatches:
+                raise PipelineError("\n--resume: the output directory holds a different run "
+                                    "(manifest mismatch: " + ", ".join(Mismatches) + "). Refusing to "
+                                    "mix runs — use another output directory, or run without "
+                                    "--resume to start fresh.\n")
+            Resume_Active = True
+        elif os.path.isdir(Genome_Dir) and os.listdir(Genome_Dir):
+            raise PipelineError("\n--resume: the output directory contains data from a run with "
+                                "no manifest (it predates --resume support, or was interrupted "
+                                "before the manifest was written) and cannot be resumed safely. "
+                                "Run without --resume to start fresh.\n")
+    Tracker = _StageTracker(Log_Dir)
+    with open(Manifest_Path, "w") as Manifest_File:
+        json.dump(Manifest, Manifest_File, indent=2, sort_keys=True)
     Output.write(":::PIPELINE PREPERATION:::\n")
     if Marker_Proteins != "":
         if not os.path.exists(os.path.join(Marker_Dir, Marker_Proteins + ".hmm")):
@@ -2606,26 +3086,47 @@ def Core_Pipeline(*args, **kwargs):
                 Output.write("PhyEco Marker proteins extracted.\n")
             except IOError:
                 raise PipelineError("Unable to detect or extract all PhyEco Markers.\n")
-    Output.write("Initial processing of input files...\n")
-    Genome_Dictionary = Process_Genome_Files(Input_Directory, Genome_Dir, Log_Dir, Output)
-    Output.write("Initial processing of input files complete.\n")
+    Input_State = Tracker.Read("input_processing") if Resume_Active else None
+    if Input_State is not None and os.path.exists(os.path.join(Log_Dir, "Genome_ID.tsv")) \
+            and os.path.exists(os.path.join(Genome_Dir, "ConcatenatedGenomeFiles")):
+        Genome_Dictionary = _Load_Genome_Dictionary(Log_Dir)
+        Output.write("Initial processing of input files already complete (resume); skipping.\n")
+    else:
+        Output.write("Initial processing of input files...\n")
+        Genome_Dictionary = Process_Genome_Files(Input_Directory, Genome_Dir, Log_Dir, Output)
+        Tracker.Mark("input_processing", {})
+        Output.write("Initial processing of input files complete.\n")
 
     Output.write("\n:::PROTEIN FAMILY IDENTIFICATION:::\n")
-    if os.path.exists(Target_Proteins):
+    Family_State = Tracker.Read("family_identification") if Resume_Active else None
+    Family_Skipped = Family_State is not None and all(
+        os.path.exists(os.path.join(Protein_Dir, Family)) for Family in Family_State["accepted_proteins"])
+    if Family_Skipped:
+        Accepted_Proteins = Family_State["accepted_proteins"]
+        HMMer_Time = Family_State["hmmer_time"]
+        Output.write("Protein family identification already complete (resume); skipping.\n")
+    if Resume and not Family_Skipped:
+        # A partial earlier attempt may have left truncated family
+        # files behind (Create_Prot_Files skips existing files), so
+        # clear them and let the stage re-execute cleanly.
+        for Stale_File in os.listdir(Protein_Dir):
+            if Stale_File.startswith("Protein_Family_"):
+                os.remove(os.path.join(Protein_Dir, Stale_File))
+    if not Family_Skipped and os.path.exists(Target_Proteins):
         Output.write("Identifying protein families...\n")
         HMMer_Start = time.time()
         Protein_Clusters = Find_Proteins(Genome_Dir, Protein_Dir, GLIMPSe_Output_Dir, Genome_Dictionary, Target_Proteins, JACKHMMER, PAMatrix, Log_Dir, Output)
         HMMer_Time = time.time() - HMMer_Start
         Accepted_Proteins = Determine_Protein_Distribution(Protein_Distribution, Protein_Clusters, Genome_Dictionary, Output)
         Output.write("All protein families identiefied.\n")
-    elif Marker_Proteins != "":
+    elif not Family_Skipped and Marker_Proteins != "":
         Output.write("Identifying protein families...\n")
         HMMer_Start = time.time()
         Protein_Clusters = Find_Marker_Proteins(Genome_Dir, Protein_Dir, GLIMPSe_Output_Dir, Genome_Dictionary, HMMSEARCH, PAMatrix, Log_Dir, Marker_Dir, Marker_Proteins, Output)
         HMMer_Time = time.time() - HMMer_Start
         Accepted_Proteins = Determine_Protein_Distribution(Protein_Distribution, Protein_Clusters, Genome_Dictionary, Output)
         Output.write("All protein families identiefied.\n")
-    else:
+    elif not Family_Skipped:
         Output.write("Identifying core protein families...\n")
         HMMer_Start = time.time()
         if Engine == "modern":
@@ -2637,10 +3138,24 @@ def Core_Pipeline(*args, **kwargs):
         Filtered_Clusters = Protein_Family_Filter(Protein_Dir, Alignment_Dir, Concat_Gen_Dict, HMM_Clusters, GLIMPSe_Output_Dir, Genome_Dictionary, PAMatrix, POCP, Single_Copy, Output)
         Accepted_Proteins = Determine_Protein_Distribution(Protein_Distribution, Filtered_Clusters, Genome_Dictionary, Output)
         Output.write("All protein families identiefied.\n")
+    if not Family_Skipped:
+        Tracker.Mark("family_identification", {"accepted_proteins": Accepted_Proteins, "hmmer_time": HMMer_Time})
 
     Output.write("\n:::PROTEIN FAMILY ALIGNMENT AND TRIMMING:::\n")
+    Align_State = Tracker.Read("alignment") if Resume_Active else None
+    if Align_State is not None:
+        if AAI:
+            Align_Skipped = os.path.exists(os.path.join(GLIMPSe_Output_Dir, "AAI_Matrix.tsv"))
+        else:
+            Align_Skipped = all(os.path.exists(os.path.join(Alignment_Dir, Family))
+                                for Family in Accepted_Proteins)
+    else:
+        Align_Skipped = False
+    if Align_Skipped:
+        MAFFT_Time = Align_State["mafft_time"]
+        Output.write("Protein family alignment already complete (resume); skipping.\n")
     MAFFT_Start = time.time()
-    if AAI:
+    if not Align_Skipped and AAI:
         Output.write("Performing MAFFT alignments on all putative protein families...\n")
         ParallelAlignment(Protein_Dir, Alignment_Dir, MAFFT, Log_Dir, Threads, False, [], Output)
         MAFFT_Time = time.time() - MAFFT_Start
@@ -2648,14 +3163,31 @@ def Core_Pipeline(*args, **kwargs):
         Output.write("Producing Average Amino Acid Identity Matrix...\n")
         Calculate_AAI(Alignment_Dir, Genome_Dictionary, Log_Dir, GLIMPSe_Output_Dir, Threads)
         Output.write("Average Amino Acid Identity Matrix Produced.\n")
-    elif not AAI:
+    elif not Align_Skipped and not AAI:
         Output.write("Performing MAFFT alignments on protein families which meet selected criteria for core genome...\n")
         ParallelAlignment(Protein_Dir, Alignment_Dir, MAFFT, Log_Dir, Threads, False, Accepted_Proteins, Output)
         MAFFT_Time = time.time() - MAFFT_Start
         Output.write("All MAFFT alignments complete.\n")
-    else:
+    elif not Align_Skipped:
         raise PipelineError("\nGLIMPSe pipeline error. Check Logs.\n")
+    if not Align_Skipped:
+        Tracker.Mark("alignment", {"mafft_time": MAFFT_Time})
     Alignment_Length = 0
+    Concat_State = Tracker.Read("filtering_concatenation") if Resume_Active else None
+    Concat_Skipped = Concat_State is not None \
+        and os.path.exists(os.path.join(Concatenated_Dir, "Concatenated_Alignment.fasta")) \
+        and os.path.getsize(os.path.join(Concatenated_Dir, "Concatenated_Alignment.fasta")) > 0 \
+        and os.path.exists(os.path.join(GLIMPSe_Output_Dir, "Concatenated_Alignment.fasta"))
+    if Concat_Skipped:
+        Alignment_Length = Concat_State["alignment_length"]
+        Output.write("Alignment filtering and concatenation already complete (resume); skipping.\n")
+    if Resume and not Concat_Skipped:
+        # Concatenate_Alignments APPENDS to its output file: a
+        # partial earlier attempt must not be concatenated twice.
+        for Stale_Path in (os.path.join(Concatenated_Dir, "Concatenated_Alignment.fasta"),
+                           os.path.join(GLIMPSe_Output_Dir, "Concatenated_Alignment.fasta")):
+            if os.path.exists(Stale_Path):
+                os.remove(Stale_Path)
     # Phase 6 follow-up (reassessment recommendation 4, BJ's decision
     # 2026-12-15): the modern engine drops the trimAl stage — trimming
     # bought no supported split at any stringency tested, cost a full
@@ -2666,31 +3198,62 @@ def Core_Pipeline(*args, **kwargs):
     # lived inside the trimming stage, goes with it). The legacy
     # engine's Trim/Weight behaviour is unchanged.
     No_Trim = (Engine == "modern" and Alignment_Filtering == "Trim")
-    if Alignment_Filtering == "Trim" and No_Trim:
+    if not Concat_Skipped and Alignment_Filtering == "Trim" and No_Trim:
         Output.write("Skipping alignment trimming (modern engine: trimAl stage dropped)...\n")
-    elif Alignment_Filtering == "Trim":
+    elif not Concat_Skipped and Alignment_Filtering == "Trim":
         Output.write("Trimming alignments...\n")
         Create_Trimmed_Alignments(Alignment_Dir, Accepted_Proteins, TrimAl, Polymorphic, Output)
         Output.write("All alignments trimmed.\n")
-    elif Alignment_Filtering == "Weight":
+    elif not Concat_Skipped and Alignment_Filtering == "Weight":
         Output.write("Creating weighted alignments...\n")
         Alignment_Length = Create_Weighted_Alignments(Alignment_Dir, Accepted_Proteins, TrimAl, Output)
         Output.write("Weighted alignments created.\n")
     Output.write("Concatenating alignments...\n")
-    if Alignment_Filtering == "Trim":
+    if not Concat_Skipped and Alignment_Filtering == "Trim":
         Alignment_Length = Concatenate_Alignments(Accepted_Proteins, Alignment_Dir, Concatenated_Dir, Genome_Dictionary, GLIMPSe_Output_Dir, Output, Use_Raw=No_Trim)
-    elif Alignment_Filtering == "Weight":
+    elif not Concat_Skipped and Alignment_Filtering == "Weight":
         Concatenate_Alignments(Accepted_Proteins, Alignment_Dir, Concatenated_Dir, Genome_Dictionary, GLIMPSe_Output_Dir, Output)
-    else:
+    elif not Concat_Skipped:
         raise PipelineError("\nGLIMPSe pipeline error. Check Logs.\n")
     Output.write("Alignments concatenated.\n")
+    if not Concat_Skipped:
+        Tracker.Mark("filtering_concatenation", {"alignment_length": Alignment_Length})
 
     RAxML_Info = None
     Tree_Info = None
-    if No_Tree:
+    Tree_State = Tracker.Read("tree") if Resume_Active else None
+    if Tree_State is not None:
+        if No_Tree:
+            Tree_Skipped = True
+        else:
+            Tree_Skipped = os.path.exists(os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk")) \
+                and os.path.getsize(os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk")) > 0
+            if Tree_Skipped and Concordance:
+                Tree_Skipped = os.path.exists(os.path.join(Tree_Dir, "Concordance.cf.tree")) \
+                    and os.path.getsize(os.path.join(Tree_Dir, "Concordance.cf.tree")) > 0
+    else:
+        Tree_Skipped = False
+    if Tree_Skipped:
+        FastTree_Time = Tree_State["fasttree_time"]
+        RAxML_Time = Tree_State["raxml_time"]
+        RAxML_Info = Tree_State["raxml_info"]
+        Tree_Info = Tree_State["tree_info"]
+        Output.write("Phylogenetic tree construction already complete (resume); skipping.\n")
+    if Resume and not Tree_Skipped and not No_Tree:
+        # Partial tree-stage artefacts are cleared so the stage
+        # re-executes cleanly (RAxML refuses to overwrite its own
+        # outputs; IQ-TREE stage files may be half-written).
+        for Stale_File in os.listdir(Tree_Dir):
+            if Stale_File.startswith(("IQTree", "RAxML", "FastTree", "Concordance")):
+                Stale_Path = os.path.join(Tree_Dir, Stale_File)
+                if os.path.isdir(Stale_Path):
+                    shutil.rmtree(Stale_Path)
+                else:
+                    os.remove(Stale_Path)
+    if not Tree_Skipped and No_Tree:
         FastTree_Time = 0
         RAxML_Time = 0
-    else:
+    elif not Tree_Skipped:
         Output.write("\n:::PHYLOGENETIC TREE CONSTRUCTION:::\n")
         if Fast_Phylogeny:
             Output.write("Building tree using FastTree...\n")
@@ -2711,6 +3274,12 @@ def Core_Pipeline(*args, **kwargs):
             IQTree_Start = time.time()
             Tree_Info = Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=Seed)
             RAxML_Time = time.time() - IQTree_Start
+            if Concordance:
+                Output.write("Computing gene/site concordance factors...\n")
+                Concordance_Info = Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins,
+                                                   Genome_Dictionary, FastTree, IQTree, Threads, Log_Dir, Output,
+                                                   Use_Raw=No_Trim)
+                Output.write("Concordance factors computed from %d gene trees.\n" % Concordance_Info["Gene_Trees"])
             Output.write("Final phylogenetic tree completed.\n")
         else:
             Output.write("Building initial tree using FastTree...\n")
@@ -2722,6 +3291,9 @@ def Core_Pipeline(*args, **kwargs):
             RAxML_Info = Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=Seed)
             RAxML_Time = time.time() - RAxML_Start
             Output.write("Final phylogenetic tree completed.\n")
+    if not Tree_Skipped:
+        Tracker.Mark("tree", {"fasttree_time": FastTree_Time, "raxml_time": RAxML_Time,
+                              "raxml_info": RAxML_Info, "tree_info": Tree_Info})
 
     Output.write("\nWriting output files...\n")
     GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary)
@@ -2739,23 +3311,26 @@ def main():
     Output = GLIMPS_Writer(stdout_messenger, stderr_messenger)
     try:
         Genome_Dir, Protein_Dir, Alignment_Dir, Concatenated_Dir, Tree_Dir, Log_Dir, GLIMPSe_Output_Dir, Dependency_Dir, Marker_Dir = Build_Output_Dirs(
-            args.Output_Directory, stdout_messenger, stderr_messenger)
+            args.Output_Directory, stdout_messenger, stderr_messenger, Resume=args.resume)
         CDHIT, JACKHMMER, HMMBUILD, HMMSEARCH, MAFFT, TrimAl, FastTree, RAxML, Threads = Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, args)
         # Phase 4: the modern engine's extra tools are resolved here
         # (Prepare_Dependencies and its 9-value return are shared with
         # the GUI and unchanged). A missing modern tool raises the same
-        # style of PipelineError as a missing legacy tool. IQ-TREE is
-        # only required when the modern tree stage will actually run.
+        # style of PipelineError as a missing legacy tool. Phase 7:
+        # Required_Tools decides which are demanded — MMseqs2 only for
+        # modern core-genome mode (target/marker modes never invoke
+        # it), IQ-TREE only when the modern tree stage will run.
+        Required = Required_Tools(args)
         MMseqs = ""
         IQTree = ""
-        if args.engine == "modern":
+        if "mmseqs" in Required:
             if not _tool_available(args.mmseqs):
                 raise PipelineError("\nUnable to execute MMseqs dependency. Check binaries and permissions.\n")
             MMseqs = args.mmseqs
-            if not args.No_Tree and not args.Fast_Phylogeny:
-                if not _tool_available(args.iqtree):
-                    raise PipelineError("\nUnable to execute IQ-TREE dependency. Check binaries and permissions.\n")
-                IQTree = args.iqtree
+        if "iqtree" in Required:
+            if not _tool_available(args.iqtree):
+                raise PipelineError("\nUnable to execute IQ-TREE dependency. Check binaries and permissions.\n")
+            IQTree = args.iqtree
         config = PipelineConfig(
             Input_Directory=args.Input_Directory, Target_Proteins=args.Target_Proteins,
             Protein_Distribution=args.Protein_Distribution, Alignment_Filtering=args.Alignment_Filtering,
@@ -2769,7 +3344,8 @@ def main():
             MAFFT=MAFFT, TrimAl=TrimAl, FastTree=FastTree, RAxML=RAxML,
             Threads=Threads, stdout_messenger=stdout_messenger,
             stderr_messenger=stderr_messenger, Seed=args.seed,
-            Engine=args.engine, MMseqs=MMseqs, IQTree=IQTree, GPU=args.gpu)
+            Engine=args.engine, MMseqs=MMseqs, IQTree=IQTree, GPU=args.gpu,
+            Concordance=args.Concordance, Resume=args.resume)
         Core_Pipeline(config)
     except PipelineError as err:
         # Phase 2: helpers raise PipelineError instead of calling

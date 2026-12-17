@@ -98,7 +98,7 @@ def test_align_proteins_success_command(tmp_path, out):
     # MAFFT's stdout is the alignment: Align_Proteins writes it to the
     # alignment file and returns an empty log string on success.
     assert result == ""
-    assert m.call_args[0][0] == ["mafft", "--auto", "--thread", "1",
+    assert m.call_args[0][0] == ["mafft", "--auto", "--anysymbol", "--thread", "1",
                                  os.path.join(str(tmp_path), "Fam.fasta")]
     assert (tmp_path / "Fam.fasta").read_text() == ">a\nACDE\n"
 

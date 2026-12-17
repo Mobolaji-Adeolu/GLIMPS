@@ -6,6 +6,66 @@ release was **v0.8**; the modernised Python 3 port is released as
 `PHASE2_NOTES.md`, `PHASE3_NOTES.md`, `PHASE4_NOTES.md` and
 `PHASE5_NOTES.md`.
 
+## [Unreleased] — Phase 7 (2026-12-16)
+
+Five changes from BJ's decisions of 2026-12-16:
+
+- **[RESULTS-CHANGING] PoCP now follows the published method
+  (Qin et al. 2014).** `Build_POCP` previously divided conserved
+  counts by family-based denominators, which inflated the values.
+  It now computes, for genomes A and B, (C_A + C_B) / (T_A + T_B),
+  where C_A is the number of A's proteins whose family (cluster)
+  contains at least one protein of B, and T_A is A's TOTAL protein
+  count — including proteins assigned to no family. The code is
+  shared, so both engines change. Canonical 6-genome run,
+  Sakai–MG1655: 0.9278 (old) → 0.8076 (published method, recomputed
+  from the preserved run artefacts). **PoCP values are not
+  comparable with pre-Phase-7 outputs.** The PA and AAI matrices
+  are unaffected by this change.
+- **[RESULTS-CHANGING] OUBZJX residues are no longer dropped.**
+  Input processing replaced every uppercase O, U, B, Z, J and X in
+  a protein sequence with a gap character. Those are valid codes
+  (B = Asp/Asn, Z = Glu/Gln, J = Leu/Ile, X = unknown,
+  U = selenocysteine, O = pyrrolysine) and are now retained
+  end-to-end. The dropping code sat in the input processing shared
+  by BOTH engines, so the fix changes modern outputs too, wherever
+  such residues occur (5 of the 6 canonical proteomes contain
+  uppercase U). MAFFT is now invoked with `--anysymbol`, without
+  which it rejects U outright; verified output-neutral on
+  standard-alphabet alignments. **Legacy outputs no longer match
+  the Python 2 baseline on proteins containing these residues —
+  that equivalence break is intended.**
+- **Dependency checks are engine- and mode-aware.**
+  `Prepare_Dependencies` now demands only the tools the selected
+  configuration will actually execute (new `Required_Tools`): a
+  modern core run needs MMseqs2, MAFFT and IQ-TREE 2 (trimAl only
+  for Weight filtering; FastTree only for `--Fast_Phylogeny` or
+  `--Concordance`); target mode needs JACKHMMER, marker mode
+  HMMSEARCH; the legacy engine keeps its CD-HIT / HMMER / FastTree
+  / RAxML requirements per mode and filtering option. A modern run
+  no longer fails on a missing CD-HIT.
+- **`--resume`: real stage-level resume support.** Every run
+  writes `Run_Manifest.json` (engine, mode, parameters, seed and
+  per-input-file SHA-256 checksums) into the output directory and
+  a completion marker per major stage into `Logs/Stage_Markers/`.
+  With `--resume`, stages whose marker and artefacts are intact
+  are skipped and the run continues from the first incomplete
+  stage; a manifest that does not match the requested
+  configuration aborts the run with an error (two runs are never
+  silently mixed), as does a directory holding run data but no
+  manifest. Without `--resume`, behaviour is unchanged: the output
+  directory is recreated from scratch.
+- **`--Concordance` (modern engine, opt-in).** Builds one
+  FastTreeMP gene tree per accepted family present in ≥ 4 genomes
+  (parallelised like the alignment stage) and runs IQ-TREE 2's
+  concordance computation against the final tree and supermatrix,
+  writing `Concordance.cf.tree` (the species tree with gCF/sCF
+  branch labels) and `Concordance.cf.branch` into
+  `Data/Phylogenetic Trees/`, with the per-family gene trees kept
+  alongside. `Final_Tree.nwk` and its UFBoot/SH-aLRT labels are
+  unchanged. The legacy engine, and `--Fast_Phylogeny` /
+  `--No_Tree` runs, refuse the flag with a clear error.
+
 ## [Unreleased] — Phase 6 follow-ups (2026-12-15/16)
 
 - **Bug fixes (2026-12-16, external-review findings, each verified

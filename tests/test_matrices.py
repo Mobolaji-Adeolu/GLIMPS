@@ -37,15 +37,22 @@ def test_build_pa_matrix_dict_input(tmp_path, out):
 
 
 def test_build_pocp_hand_computed(tmp_path):
-    # From PA strings G1=111 (3), G2=110 (2), G3=100 (1):
-    # POCP(i,j) = shared / mean(count_i, count_j)
-    prot_matrix = {"0001": "111", "0002": "110", "0003": "100"}
-    gp.Build_POCP(str(tmp_path), GENOMES, prot_matrix, "\tG1\tG2\tG3")
+    # Phase 7: published method (Qin et al. 2014). Proteomes: G1 has
+    # the 3 clustered proteins below plus 2 unclustered, G2 has its 2
+    # clustered plus 2 unclustered, G3 has 1 clustered plus 2
+    # unclustered (totals 5 / 4 / 3). Conserved counts from CLUSTERS:
+    # C1(2)=2, C2(1)=2 -> 4/9; C1(3)=1, C3(1)=1 -> 2/8;
+    # C2(3)=1, C3(2)=1 -> 2/7. Diagonal is 1.0.
+    concat = {pid: "ACD" for cluster in CLUSTERS for pid in cluster}
+    concat.update({">0001000004": "ACD", ">0001000005": "ACD",
+                   ">0002000003": "ACD", ">0002000004": "ACD",
+                   ">0003000002": "ACD", ">0003000003": "ACD"})
+    gp.Build_POCP(str(tmp_path), GENOMES, CLUSTERS, concat, "\tG1\tG2\tG3")
     assert (tmp_path / "PoCP_Matrix.tsv").read_text() == (
         "\tG1\tG2\tG3"
-        "\nG1\t1.0\t0.8\t0.5"
-        "\nG2\t0.8\t1.0\t0.6666666666666666"
-        "\nG3\t0.5\t0.6666666666666666\t1.0"
+        "\nG1\t1.0\t0.4444444444444444\t0.25"
+        "\nG2\t0.4444444444444444\t1.0\t0.2857142857142857"
+        "\nG3\t0.25\t0.2857142857142857\t1.0"
     )
 
 
