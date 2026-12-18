@@ -93,6 +93,16 @@ def check_proportion(value):
     return proportion
 
 
+def check_memory_limit(value):
+    """--Max_Memory: a number with an M or G suffix (IQ-TREE's -mem form)."""
+    text = str(value).strip()
+    if not text:
+        return ""  # no cap (argparse also passes the default through here)
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)?[MmGg]", text):
+        raise argparse.ArgumentTypeError("%s is not a memory size like 12G or 900M." % value)
+    return text[:-1] + text[-1].upper()
+
+
 def check_arguments():
     """Reads command line arguments and generates help text"""
     return build_parser().parse_args()
@@ -371,6 +381,18 @@ def build_parser():
              "the tree stage's time); UFBoot also tends towards 100%% on long supermatrices. "
              "Pair it with --Concordance for a second, discordance-aware measure. "
              "Final_Tree.nwk labels are then single SH-aLRT values. Default off",
+    )
+    arguments.add_argument(
+        "--Max_Memory",
+        type=check_memory_limit,
+        default="",
+        required=False,
+        metavar="RAM",
+        help="Modern engine only: cap IQ-TREE's memory, e.g. 12G or 900M (passed to IQ-TREE as -mem). "
+             "IQ-TREE then stores fewer likelihood vectors and recomputes the rest: slower, same tree "
+             "(measured 2026-12-18: 73%% less memory, 1.8x the time, identical tree and likelihood). "
+             "Use it when the run's memory estimate (printed after IQ-TREE stage 1) exceeds the "
+             "machine's RAM. Default: no cap",
     )
     arguments.add_argument(
         "--resume",
@@ -2901,7 +2923,7 @@ def _Remove_IQTree_Prefix_Files(Tree_Dir, Prefix_Name):
 
 
 def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=None,
-               Tracker=None, Resume=False, No_UFBoot=False):
+               Tracker=None, Resume=False, No_UFBoot=False, Max_Memory=""):
     """Builds the modern-engine tree with a two-stage IQ-TREE 2 run.
 
     Phase 4 introduced Run_IQTree as a single full search seeded from
@@ -3000,8 +3022,9 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
         _Remove_IQTree_Prefix_Files(Tree_Dir, "IQTree")
         Seed_IQ = Seed if Seed is not None else random.randrange(1, 100000)
         Alpha = _Run_IQTree_Stage1(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix, Stage1_Tree,
-                                   Stage1_Report, Stripped_Tree, Log_Dir)
-        cmd_stage1 = _IQTree_Stage1_Command(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix)
+                                   Stage1_Report, Stripped_Tree, Log_Dir, Max_Memory=Max_Memory)
+        cmd_stage1 = _IQTree_Stage1_Command(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix,
+                                            Max_Memory=Max_Memory)
         if Tracker is not None:
             Tracker.Mark("iqtree_stage1", {"alpha": Alpha, "seed": Seed_IQ, "command": cmd_stage1})
     cmd = [IQTree,
@@ -3022,11 +3045,12 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
         cmd += ["-t", Stripped_Tree, "-B", "1000"]
     cmd += ["--alrt", "1000",
             "--seed", str(Seed_IQ),
-            "-T", str(Threads),
+            "-T", str(Threads)] + _Memory_Args(Max_Memory) + [
             "--prefix", Prefix,
-            "-redo"
+            "-redo"  # must stay last: a checkpoint continuation drops it
             ]
     Support_Fields = 1 if No_UFBoot else 2
+    _Report_Memory_Estimate(Stage1_Prefix + ".log", Max_Memory, Output)
     Stage2_State = Tracker.Read("iqtree_stage2") if Resume else None
     Stage2_Skipped = False
     if Stage2_State is not None and os.path.exists(Output_Tree):
@@ -3084,7 +3108,7 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
     return IQTree_Info
 
 
-def _IQTree_Stage1_Command(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix):
+def _IQTree_Stage1_Command(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix, Max_Memory=""):
     """Stage 1 fast search. No --alrt (review round 3, 2026-12-17):
     stage 1's support labels are stripped before seeding stage 2 and
     never reported, and computing them took 32% of stage 1's time on a
@@ -3094,17 +3118,18 @@ def _IQTree_Stage1_Command(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Pre
            "-m", "LG+F+G4",
            "--fast",
            "--seed", str(Seed_IQ),
-           "-T", str(Threads),
+           "-T", str(Threads)] + _Memory_Args(Max_Memory) + [
            "--prefix", Stage1_Prefix,
            "-redo"
            ]
 
 
 def _Run_IQTree_Stage1(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix, Stage1_Tree,
-                       Stage1_Report, Stripped_Tree, Log_Dir):
+                       Stage1_Report, Stripped_Tree, Log_Dir, Max_Memory=""):
     """Runs the stage 1 fast search, checks it, writes the
     label-stripped seed tree and returns the fitted alpha string."""
-    cmd_stage1 = _IQTree_Stage1_Command(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix)
+    cmd_stage1 = _IQTree_Stage1_Command(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix,
+                                        Max_Memory=Max_Memory)
     IQTree_Output = ""
     try:
         Stage1_Proc = subprocess.Popen(cmd_stage1, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True)
@@ -3136,6 +3161,68 @@ def _Run_IQTree_Stage1(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix,
     return Alpha
 
 
+# IQ-TREE memory per distinct pattern per (taxa - 2), calibrated on the
+# 50-taxon Enterobacterales run (2026-12-17: 13,137.2 MiB peak for 48 x
+# 356,462 patterns, UFBoot + SH-aLRT, LG+F+G4). The textbook figure for
+# four rate categories x 20 states x 8 bytes is 640 B; the measured peak
+# includes UFBoot's replicate data and IQ-TREE's other buffers.
+IQTREE_BYTES_PER_PATTERN_TAXON = 805
+
+
+def _Memory_Args(Max_Memory):
+    return ["-mem", Max_Memory] if Max_Memory else []
+
+
+def _Available_Memory_Bytes():
+    """Memory available to new processes, or None when it cannot be read.
+    Linux and WSL: MemAvailable; macOS: total physical memory."""
+    try:
+        with open("/proc/meminfo", "r") as Meminfo:
+            for line in Meminfo:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    if sys.platform == "darwin":
+        try:
+            return int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True).strip())
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            return None
+    return None
+
+
+def _Parse_Alignment_Shape(Log_Text):
+    """(sequences, distinct patterns) from an IQ-TREE log, or None."""
+    Match = re.search(r"Alignment has (\d+) sequences with \d+ columns, (\d+) distinct patterns", Log_Text)
+    return (int(Match.group(1)), int(Match.group(2))) if Match else None
+
+
+def _Report_Memory_Estimate(Stage1_Log, Max_Memory, Output):
+    """Prints IQ-TREE stage 2's expected peak memory after stage 1, and
+    a warning with a suggested --Max_Memory when it exceeds the memory
+    available. Advisory only: the run continues either way."""
+    try:
+        with open(Stage1_Log, "r", errors="replace") as Log_File:
+            Shape = _Parse_Alignment_Shape(Log_File.read())
+    except OSError:
+        return None
+    if Shape is None:
+        return None
+    Taxa, Patterns = Shape
+    Estimate = max(Taxa - 2, 1) * Patterns * IQTREE_BYTES_PER_PATTERN_TAXON
+    Available = _Available_Memory_Bytes()
+    Output.write("IQ-TREE memory estimate: %.1f GB for %d genomes x %d distinct patterns%s.\n"
+                 % (Estimate / 1e9, Taxa, Patterns,
+                    "" if Available is None else " (%.1f GB available)" % (Available / 1e9)))
+    if Max_Memory:
+        Output.write("IQ-TREE memory capped at %s (--Max_Memory).\n" % Max_Memory)
+    elif Available is not None and Estimate > 0.9 * Available:
+        Suggested = max(1, int(Available * 0.75 / 2 ** 30))
+        Output.write("WARNING: IQ-TREE may need more memory than is available and could be killed. "
+                     "Rerun with --resume --Max_Memory %dG to cap it (slower, same tree).\n" % Suggested)
+    return Estimate
+
+
 def _Concordance_Command(IQTree, Species_Tree, Gene_Trees_File, Prefix, Threads):
     """The IQ-TREE 2 gene concordance (gCF) command (Phase 7). Kept as a
     separate builder so tests can assert its exact shape.
@@ -3155,7 +3242,7 @@ def _Concordance_Command(IQTree, Species_Tree, Gene_Trees_File, Prefix, Threads)
             ]
 
 
-def _Site_Concordance_Command(IQTree, Species_Tree, Supermatrix, Model, Prefix, Threads, Seed=None):
+def _Site_Concordance_Command(IQTree, Species_Tree, Supermatrix, Model, Prefix, Threads, Seed=None, Max_Memory=""):
     """The IQ-TREE 2 likelihood-based site concordance (sCFL) command:
     the species tree is fixed (-te) and scored under the tree stage's
     own model, with 100 quartets sampled per branch. The quartets are
@@ -3168,7 +3255,7 @@ def _Site_Concordance_Command(IQTree, Species_Tree, Supermatrix, Model, Prefix, 
             "--prefix", Prefix,
             "-redo",
             "-T", str(Threads)
-            ] + (["--seed", str(Seed)] if Seed is not None else [])
+            ] + (["--seed", str(Seed)] if Seed is not None else []) + _Memory_Args(Max_Memory)
 
 
 def _Clade_Labels(Newick):
@@ -3410,7 +3497,8 @@ def _Unroot_Gene_Tree(Newick):
 
 
 def Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins, Genome_Dictionary,
-                    FastTree, IQTree, Threads, Log_Dir, Output, Use_Raw=False, Seed=None, Support_Fields=2):
+                    FastTree, IQTree, Threads, Log_Dir, Output, Use_Raw=False, Seed=None, Support_Fields=2,
+                    Max_Memory=""):
     """Computes gene/site concordance factors for the modern tree.
 
     Phase 7 (BJ's decision 2026-12-16), opt-in via --Concordance.
@@ -3522,7 +3610,7 @@ def Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins
     Site_Prefix = os.path.join(Tree_Dir, "Concordance_sCF")
     Commands = [_Concordance_Command(IQTree, Species_Tree, Gene_Trees_File, Prefix, Threads),
                 _Site_Concordance_Command(IQTree, Species_Tree, Supermatrix, _Concordance_Model(Tree_Dir),
-                                          Site_Prefix, Threads, Seed=Seed)]
+                                          Site_Prefix, Threads, Seed=Seed, Max_Memory=Max_Memory)]
     Concordance_Output = ""
     try:
         for cmd, Annotated_Tree in zip(Commands, (Prefix + ".cf.tree", Site_Prefix + ".cf.tree")):
@@ -3703,6 +3791,8 @@ class PipelineConfig:
     Resume: bool = False
     # Review round 3 (2026-12-17), appended for the same reason.
     No_UFBoot: bool = False
+    # 2026-12-18, appended for the same reason.
+    Max_Memory: str = ""
 
 
 def Core_Pipeline(*args, **kwargs):
@@ -3765,6 +3855,7 @@ def Core_Pipeline(*args, **kwargs):
     Concordance = config.Concordance
     Resume = config.Resume
     No_UFBoot = config.No_UFBoot
+    Max_Memory = config.Max_Memory
     Output = GLIMPS_Writer(stdout_messenger, stderr_messenger)
     Pipeline_Start = time.time()
     if Concordance:
@@ -3781,6 +3872,8 @@ def Core_Pipeline(*args, **kwargs):
             raise PipelineError("\n--No_UFBoot is only available with the modern engine; the legacy engine reports RAxML SH-like supports.\n")
         if No_Tree or Fast_Phylogeny:
             raise PipelineError("\n--No_UFBoot requires the modern IQ-TREE tree stage; it cannot be combined with --No_Tree or --Fast_Phylogeny.\n")
+    if Max_Memory and (Engine != "modern" or No_Tree or Fast_Phylogeny):
+        raise PipelineError("\n--Max_Memory caps IQ-TREE's memory, so it needs the modern engine's IQ-TREE tree stage.\n")
     # Phase 7 --resume: verify (or write) the run manifest before any
     # stage runs. Resume_Active gates every stage skip below; without
     # --resume it stays False and the run is the historical fresh run.
@@ -4044,7 +4137,8 @@ def Core_Pipeline(*args, **kwargs):
             if No_UFBoot:
                 Output.write("Branch supports: SH-aLRT only (--No_UFBoot).\n")
             Tree_Info = Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output,
-                                   Seed=Seed, Tracker=Tracker, Resume=Resume_Active, No_UFBoot=No_UFBoot)
+                                   Seed=Seed, Tracker=Tracker, Resume=Resume_Active, No_UFBoot=No_UFBoot,
+                                   Max_Memory=Max_Memory)
             RAxML_Time = time.time() - IQTree_Start
             Output.write("Final phylogenetic tree completed.\n")
         else:
@@ -4082,7 +4176,8 @@ def Core_Pipeline(*args, **kwargs):
             Output.write("Computing gene/site concordance factors...\n")
             Concordance_Info = Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins,
                                                Genome_Dictionary, FastTree, IQTree, Threads, Log_Dir, Output,
-                                               Use_Raw=No_Trim, Seed=Seed, Support_Fields=1 if No_UFBoot else 2)
+                                               Use_Raw=No_Trim, Seed=Seed, Support_Fields=1 if No_UFBoot else 2,
+                                               Max_Memory=Max_Memory)
             Tracker.Mark("concordance", {"gene_trees": Concordance_Info["Gene_Trees"]})
             Output.write("Concordance factors computed from %d gene trees.\n" % Concordance_Info["Gene_Trees"])
 
@@ -4143,7 +4238,8 @@ def main():
             Threads=Threads, stdout_messenger=stdout_messenger,
             stderr_messenger=stderr_messenger, Seed=args.seed,
             Engine=args.engine, MMseqs=MMseqs, IQTree=IQTree, GPU=args.gpu,
-            Concordance=args.Concordance, Resume=args.resume, No_UFBoot=args.No_UFBoot)
+            Concordance=args.Concordance, Resume=args.resume, No_UFBoot=args.No_UFBoot,
+            Max_Memory=args.Max_Memory)
         Core_Pipeline(config)
     except PipelineError as err:
         # Phase 2: helpers raise PipelineError instead of calling

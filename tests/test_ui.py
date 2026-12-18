@@ -81,6 +81,15 @@ def test_modern_options_are_passed():
     assert args.mmseqs == "/opt/mmseqs" and args.iqtree == "/opt/iqtree2"
 
 
+def test_memory_cap_is_passed_only_where_it_applies(tmp_path, monkeypatch):
+    assert _parse(_values(Max_Memory="12G")).Max_Memory == "12G"
+    assert _parse(_values(Max_Memory="12G", engine="legacy")).Max_Memory == ""
+    assert _parse(_values(Max_Memory="12G", No_Tree=True)).Max_Memory == ""
+    monkeypatch.setattr(model, "resolve_tool", lambda path: "/usr/bin/x")
+    errors, _ = model.validate(_values(Max_Memory="lots"))
+    assert any("memory cap" in e for e in errors)
+
+
 def test_family_modes():
     target = _parse(_values(mode=model.TARGET, Target_Proteins="/t.faa", Marker_Proteins="archaea"))
     assert target.Target_Proteins == "/t.faa" and target.Marker_Proteins == ""

@@ -10,6 +10,25 @@ release was **v0.8**; the modernised Python 3 port is released as
 
 ### Review round 3 (2026-12-17)
 
+- **New `scripts/compare_runs.py` (2026-12-18).** Reads finished output
+  folders (no reruns): stage 1 vs stage 2 tree (the condition
+  `--No_UFBoot` rests on), how stage 2 stopped (iterations, UFBoot
+  convergence notes), IQ-TREE's RAM notes, support counts against
+  SH-aLRT >= 80 / UFBoot >= 95, legacy SH-like supports (from RAxML's
+  own file when Final_Tree.nwk lost them), and modern-vs-legacy RF
+  distance with each differing split. Standard library only.
+
+- **New `--Max_Memory` (2026-12-18, modern engine, off by default).**
+  Passes IQ-TREE's `-mem` cap to both tree stages and the sCF step
+  (`-redo` stays last so checkpoint continuation still works). Measured
+  on simulated 48 taxa x 12,000 sites, IQ-TREE 2.3.6: peak 342 -> 91 MB,
+  34 -> 60 s, identical tree and log-likelihood. After stage 1 the run
+  prints an estimate (805 B x (taxa - 2) x patterns, calibrated on the
+  50-taxon peak) against available memory (Linux/WSL MemAvailable;
+  macOS total RAM) and warns with a suggested cap when it exceeds 90%.
+  Advisory only. Not in the resume manifest: the cap changes speed,
+  not results. GUI: Performance page.
+
 - **[Legacy engine] `Final_Tree.nwk` keeps its SH-like supports
   (2026-12-18).** RAxML `-f J` writes supports in square brackets after
   branch lengths (`(...):0.07[100]`); DendroPy, used to ladderize the

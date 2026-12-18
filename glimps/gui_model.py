@@ -105,8 +105,8 @@ def _all(*rules):
 class Field:
     """One form control bound to one CLI option (``dest``).
 
-    kind: check | choice | segmented | percent | number | seed | folder |
-    file | tool. ``invert`` shows a negative flag as a positive checkbox
+    kind: check | choice | segmented | percent | number | seed | text |
+    folder | file | tool. ``invert`` shows a negative flag as a positive checkbox
     (``--No_Tree`` as "Build a phylogenetic tree"). ``note`` is the
     GUI's own short help; the CLI help is used when it is empty."""
     dest: str
@@ -212,6 +212,10 @@ PAGES = (
     Page("performance", "Performance", "Threads and GPU.", (
         Section("Compute", (
             Field("Threads", "Threads", "number", "Number of CPU threads to use."),
+            Field("Max_Memory", "IQ-TREE memory cap", "text",
+                  "For example 12G. Blank means no cap. IQ-TREE then recomputes instead of storing: slower, "
+                  "same tree. Use it when the memory estimate printed after IQ-TREE stage 1 exceeds your RAM.",
+                  applies=_modern_full_tree),
             Field("gpu", "Use the GPU for MMseqs2", "check",
                   "Needs an NVIDIA GPU and a GPU build of MMseqs2; falls back to the CPU otherwise.",
                   applies=_modern_only),
@@ -376,6 +380,11 @@ def validate(values):
         errors.append("Choose the output folder.")
     elif input_dir and os.path.abspath(output_dir) == os.path.abspath(input_dir):
         errors.append("Use an output folder separate from the genome folder.")
+    if values.get("Max_Memory") and not disabled_reason("Max_Memory", values):
+        try:
+            pipeline.check_memory_limit(values["Max_Memory"])
+        except Exception:
+            errors.append("The IQ-TREE memory cap must look like 12G or 900M.")
     mode = values.get("mode", CORE)
     if mode == TARGET:
         target = values.get("Target_Proteins", "")

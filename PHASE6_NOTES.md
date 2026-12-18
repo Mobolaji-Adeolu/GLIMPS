@@ -974,3 +974,80 @@ contain no supports; their supports are in
 `Data/Phylogenetic Trees/RAxML_fastTreeSH_Support.SH` in the
 same run folders. Any legacy final tree produced with DendroPy
 installed before 2026-12-18 is likewise support-free.
+
+## Addendum 9 — Claude round 5: `--Max_Memory`, the memory estimate, and `scripts/compare_runs.py` (2026-12-18)
+
+**Adopted:** Claude's two round-5 commits, cut against `51b65fb`
+(the supports-fix head) and applied with `git am -3`. Zero
+conflicts — not even in CHANGELOG, the one overlap BJ flagged;
+the local tree was confirmed content-identical to that base for
+every touched file before applying.
+
+**`--Max_Memory` (modern engine, off by default).** Passes
+IQ-TREE's `-mem` to stage 1, stage 2 and the sCF step; `-redo`
+stays last in both stage commands, which the stage-2 checkpoint
+continuation relies on (it drops the last element). Values are
+validated by `check_memory_limit` (a number with an M or G
+suffix, normalised to upper case; anything else is an argparse
+error). Refused with the legacy engine, `--No_Tree` or
+`--Fast_Phylogeny` — the GUI field ("IQ-TREE memory cap", text,
+Performance page) mirrors exactly that scope via
+`_modern_full_tree` and runs the same validator on form input.
+
+**Memory estimate.** After stage 1, `Run_IQTree` prints stage
+2's expected peak — 805 B × (taxa − 2) × distinct patterns,
+parsed from the stage-1 log — against available memory
+(Linux/WSL `MemAvailable`; macOS total RAM). Above 90% of
+available it warns and suggests a cap of 75% of available.
+Advisory only; it never blocks a run. Against mod50's real
+stage-1 log (50 taxa, 356,462 patterns) the function returns
+13,135.6 MiB vs the measured 13,137.2 MiB peak (0.01%).
+
+**Manifest omission (design decision, tested).** `--Max_Memory`
+is deliberately not a run-manifest field: the cap changes
+speed, not results, so toggling it must not refuse a resume.
+Tested 2026-12-18 (6 simulated genomes, seed 42): a capped run
+interrupted mid-MAFFT resumed WITHOUT the flag completed
+cleanly (exit 0, no mismatch refusal); a completed uncapped run
+resumed WITH `--Max_Memory 200M` skipped every stage in under a
+second; the two runs' `Final_Tree.nwk` are byte-identical.
+Mechanism note: a stage-2 checkpoint continuation rebuilds its
+command from the current invocation, so a continuation after
+toggling the flag uses the new cap setting — results are
+unaffected, as the identity check shows.
+
+**`scripts/compare_runs.py`.** The six scaling-study checks as
+a permanent repo tool, standard library only (argparse, os, re,
+sys). Run on the collected mod50/leg50 and mod15c/leg15c
+artefacts, its output matches the ad-hoc `scaling50_checks.py`
+results of 2026-12-18 on every check at both sizes: stage 1 =
+stage 2 (RF 0, ΔlogL −0.027 at 50 taxa, −0.002 at 15); stage 2
+stopped at 101 iterations with zero UFBoot convergence notes;
+IQ-TREE's own RAM 12,374 MB (stage 2, 50 taxa); supports 46/45/45
+of 47 at 50 taxa and 12/12 at 15; legacy SH-like 47/47 and 12/12
+from RAxML's own file; cross-engine RF 2 with the same differing
+splits (the E. coli/Shigella-complex split at 50, the
+Klebsiella-internal split at 15).
+
+**Suites.** New tests: `tests/test_max_memory.py` (20 cases),
+`tests/test_compare_runs.py` (2), `tests/test_ui.py` (+1) — 23
+cases, reconciling exactly in every configuration against the
+supports-fix baselines (the real-IQ-TREE cap test runs in the
+micromamba env, skips in the repo `.venv`): venv headless
+481/16, env headless 491/6, venv xvfb 484/13, env xvfb 494/3.
+After patch 1 alone, env xvfb was 492/3. Claude's stated counts
+(487 → 489 under xvfb with tools; 483 headless) come from his
+environment and, as in rounds 2–3, differ from ours by a few
+tests in both directions; every delta in our environment is
+explained by the new files' case counts.
+
+**Small-scale cap reproduction.** `Run_IQTree` on the 25-taxa ×
+20,000-site testbed alignment (seed 42, VM env, 2 threads):
+uncapped wall 1,354 s, IQ-TREE peak 239.9 MiB, logL
+−221,014.9784; with `--Max_Memory 100M`, wall 1,954 s (1.44×),
+peak 137.6 MiB (−43%), logL identical to four decimals and
+`Final_Tree.nwk` byte-identical. The peak exceeds the nominal
+100M cap — `-mem` budgets IQ-TREE's likelihood-vector store,
+not total RSS — but the direction and mechanism of Claude's
+simulated measurement (342 → 91 MB, 34 → 60 s, identical tree)
+are reproduced; the magnitudes scale with cap tightness.

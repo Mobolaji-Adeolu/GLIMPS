@@ -358,6 +358,12 @@ class FieldRow:
         entry.grid(row=0, column=0, sticky="w")
         self.widgets.append(entry)
 
+    def _build_text(self, holder):
+        self.var = tk.StringVar()
+        entry = ttk.Entry(holder, textvariable=self.var, width=14)
+        entry.grid(row=0, column=0, sticky="w")
+        self.widgets.append(entry)
+
     def _build_mode(self, holder):
         self.var = tk.StringVar()
         self.target = tk.StringVar()
