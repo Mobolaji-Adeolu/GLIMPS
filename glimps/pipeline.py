@@ -2779,11 +2779,22 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
                     os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk"))
     if dendropy:
         with open(os.path.join(Tree_Dir, "RAxML_fastTreeSH_Support.SH"), "r") as In_Tree:
-            Tree = dendropy.Tree.get_from_string(In_Tree.readline(), "newick")
+            Tree = dendropy.Tree.get_from_string(RAxML_Brackets_To_Labels(In_Tree.readline()), "newick")
         Tree.ladderize(ascending=False)
         with open(os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk"), "w") as Out_Tree:
             Out_Tree.write(Tree.as_string(schema='newick'))
     return RAxML_Info
+
+
+def RAxML_Brackets_To_Labels(Newick):
+    """Moves RAxML's bracketed branch supports to internal-node labels.
+
+    `raxmlHPC -f J` writes SH-like supports as `(...):0.07[100]`.
+    DendroPy reads square brackets as comments and drops them, so the
+    legacy Final_Tree.nwk lost every support value whenever DendroPy
+    was installed (it is in environment.yml). Fix 2026-12-18: rewrite
+    to `(...)100:0.07`, the form IQ-TREE also uses, which DendroPy keeps."""
+    return re.sub(r"\):([0-9.eE+-]+)\[([0-9.]+)\]", r")\2:\1", Newick)
 
 
 def Strip_Newick_Support_Labels(Newick):

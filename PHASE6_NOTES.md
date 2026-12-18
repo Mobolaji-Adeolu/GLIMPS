@@ -927,3 +927,50 @@ resolves.
 been exercised only on Linux (headless and under Xvfb). BJ
 still needs to open it once on Windows — appearance and the
 Cancel path (`taskkill /T`) there have never been run.
+
+## Addendum 8 — Legacy SH-like supports fix (2026-12-18)
+
+An external review of the 50-taxa scaling memo (LEGACY_SCALING_
+COMPARISON.md) found that legacy `Final_Tree.nwk` files carried
+no support values at all. **Bug:** `raxmlHPC -f J` writes its
+SH-like supports in square brackets after the branch lengths
+(`(...):0.07[100]`). `Run_RAxML` parses that tree with DendroPy
+to ladderize it, and DendroPy's Newick reader treats `[...]`
+as comments — so whenever DendroPy was installed (it is in
+`environment.yml`), every support was silently dropped on the
+way to `Final_Tree.nwk`. Blast radius: only the legacy default
+tree path (FastTree → RAxML `-f J`); without DendroPy the
+fallback copies the raw `.SH` file and the supports survive in
+bracket form. The FastTree and IQ-TREE pass-throughs write
+plain node labels and were never affected.
+
+**Fix:** `RAxML_Brackets_To_Labels` rewrites each bracketed
+support to an internal-node label before the DendroPy parse —
+`(...):0.07[100]` → `(...)100:0.07`, the form IQ-TREE also
+uses, which DendroPy keeps and writes. One commit (pipeline.py
++13/−1) plus `tests/test_raxml_support_labels.py`, whose input
+is verbatim RAxML 8 `-f J` output; two of its three tests fail
+on the unpatched tree, and the third documents the bug itself.
+
+**Verification (2026-12-18, before adoption).** The conversion
+was exercised on the scaling study's real `.SH` files, not
+only the fixture: leg50's 47 bracketed supports → 47 labels,
+leg15c's 12 → 12, multisets equal, all branch lengths
+byte-preserved, root tails untouched, and a DendroPy round-trip
+of the converted strings keeps every label. Both study final
+trees were confirmed label-free pre-fix (0 internal labels,
+0 brackets) against 47 and 12 bracketed supports in their
+`.SH` files.
+
+**Suites (patched tree).** venv headless 459 passed / 15
+skipped (baseline 458/13 at the GUI adoption: +1 pass, +2
+DendroPy skips — the repo `.venv` has no dendropy); micromamba
+env headless 468 passed / 6 skipped (baseline 465/6: +3).
+
+**Note on the scaling study artefacts.** The leg50 and leg15c
+`Final_Tree.nwk` files collected in
+`~/workspace/glimps-phase6/scaling50/` predate this fix and
+contain no supports; their supports are in
+`Data/Phylogenetic Trees/RAxML_fastTreeSH_Support.SH` in the
+same run folders. Any legacy final tree produced with DendroPy
+installed before 2026-12-18 is likewise support-free.

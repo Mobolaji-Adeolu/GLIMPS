@@ -10,6 +10,17 @@ release was **v0.8**; the modernised Python 3 port is released as
 
 ### Review round 3 (2026-12-17)
 
+- **[Legacy engine] `Final_Tree.nwk` keeps its SH-like supports
+  (2026-12-18).** RAxML `-f J` writes supports in square brackets after
+  branch lengths (`(...):0.07[100]`); DendroPy, used to ladderize the
+  final tree and installed by `environment.yml`, reads brackets as
+  comments and dropped every value. Legacy final trees made with
+  DendroPy installed therefore had no supports (the copy in
+  `Data/Phylogenetic Trees/RAxML_fastTreeSH_Support.SH` still has
+  them). `RAxML_Brackets_To_Labels` now moves them to node labels
+  first. Checked with RAxML 8 on simulated data: before, no labels;
+  after, 100/72/100.
+
 - **GUI rewritten.** New window: sidebar pages (Run setup, Outputs,
   Tree & supports, Performance, Tools, Run), a flat ttk theme, live
   tool status, a copyable command preview, a stage tracker and live
