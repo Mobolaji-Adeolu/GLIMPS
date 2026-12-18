@@ -18,7 +18,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install test dependencies
         run: python -m pip install pytest
+      - name: Install a virtual display for the GUI tests
+        run: sudo apt-get update && sudo apt-get install -y xvfb
       - name: Run tests
         # The e2e test (tests/test_e2e.py) skips itself when the
         # Bioconda tools are not on PATH, so this runs the unit suite.
-        run: python -m pytest tests/ -q
+        # xvfb-run gives the GUI window tests (tests/test_ui.py) a display.
+        run: xvfb-run -a python -m pytest tests/ -q
