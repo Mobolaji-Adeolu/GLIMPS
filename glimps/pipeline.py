@@ -15,6 +15,7 @@ behave exactly as before.
 
 import argparse
 import dataclasses
+import glob
 import hashlib
 import json
 import multiprocessing
@@ -24,7 +25,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import time
 
 
@@ -181,12 +181,10 @@ def build_parser():
         type=str,
         default="",
         required=False,
-        choices=["actinobacteria", "alphaproteobacteria", "archaea", "bacteria_and_archaea", "bacteria",
-                 "bacteroidetes", "betaproteobacteria", "chlamydiae", "chloroflexi", "cyanobacteria",
-                 "deinococcus-thermus", "deltaproteobacteria", "epsilonproteobacteria", "firmicutes",
-                 "gammaproteobacteria", "spirochaetes", "thermotogae"],
-        metavar="PhyEco Marker Protein Family",
-        help="The predefined marker protein family set to be used for analysis (optional)",
+        choices=["bac120", "ar53"],
+        metavar="GTDB Marker Protein Family",
+        help="The predefined GTDB marker protein family set to be used for analysis: "
+             "bac120 (Bacteria) or ar53 (Archaea) (optional)",
     )
     arguments.add_argument(
         "--Single_Copy",
@@ -463,7 +461,7 @@ def Build_Output_Dirs(Output_Directory, stdout_messenger, stderr_messenger, Resu
     Log_Dir = os.path.join(Output_Directory, "Logs")
     GLIMPSe_Output_Dir = os.path.join(Output_Directory, "GLIMPSe Output")
     Dependency_Dir = os.path.join(os.path.dirname(sys.argv[0]), "Dependencies")
-    Marker_Dir = os.path.join(os.path.dirname(sys.argv[0]), "PhyEco Marker Protein Families")
+    Marker_Dir = os.path.join(os.path.dirname(sys.argv[0]), "GTDB Marker Protein Families")
     if not os.path.exists(Output_Directory):
         os.mkdir(Output_Directory)
     if Resume:
@@ -1850,7 +1848,7 @@ def Find_Proteins(Genome_Dir, Protein_Dir, GLIMPSe_Output_Dir, Genome_Dictionary
 
 
 def Marker_HMMSEARCH(Marker_Names, Marker_File, ConcatenatedGenomeFile, HMMSEARCH, Log_Dir, Output):
-    """Runs HMMSearch using PhyEco Markers and parses output"""
+    """Runs HMMSearch using GTDB Markers and parses output"""
     Protein_Fams = {}
     HMMSEARCH_Output = ""
     cmd = [HMMSEARCH, "-E", "1e-5", "--incE", "1e-20", "--noali", Marker_File, ConcatenatedGenomeFile]
@@ -1892,11 +1890,51 @@ def Marker_HMMSEARCH(Marker_Names, Marker_File, ConcatenatedGenomeFile, HMMSEARC
     return Protein_Fams
 
 
+def Marker_Set_Available(Marker_Dir, Marker_Proteins):
+    """A GTDB set is usable if its assembled search file is present or
+    its folder of individual marker profiles is."""
+    return os.path.exists(os.path.join(Marker_Dir, Marker_Proteins + ".hmm")) or \
+        os.path.isdir(os.path.join(Marker_Dir, Marker_Proteins))
+
+
+def Assemble_Marker_File(Marker_Dir, Marker_Proteins, Destination):
+    """Concatenate a GTDB set's individual marker profiles into one
+    HMM search file, in the order of the set's marker-info TSV
+    (alphabetical order if no TSV is present)."""
+    Set_Dir = os.path.join(Marker_Dir, Marker_Proteins)
+    TSVs = sorted(glob.glob(os.path.join(
+        Marker_Dir, Marker_Proteins + "_msa_marker_info_*.tsv")))
+    Ordered = []
+    if TSVs:
+        with open(TSVs[0]) as TSV_File:
+            next(TSV_File)
+            for Line in TSV_File:
+                if Line.strip():
+                    Accession = Line.split("\t")[0].split("_", 1)[-1]
+                    Ordered.append(os.path.join(Set_Dir, Accession + ".hmm"))
+    else:
+        Ordered = sorted(glob.glob(os.path.join(Set_Dir, "*.hmm")))
+    if not Ordered or not all(os.path.exists(Path) for Path in Ordered):
+        raise PipelineError("Cannot locate selected GTDB marker set HMM profiles.\n")
+    with open(Destination, "wb") as Out_File:
+        for Path in Ordered:
+            with open(Path, "rb") as In_File:
+                Data = In_File.read()
+            Out_File.write(Data if Data.endswith(b"\n") else Data + b"\n")
+    return Destination
+
+
 def Find_Marker_Proteins(Genome_Dir, Protein_Dir, GLIMPSe_Output_Dir, Genome_Dictionary, HMMSEARCH, PAMatrix, Log_Dir, Marker_Dir, Marker_Proteins, Output):
-    """Protein family identification using PhyEco marker sets"""
+    """Protein family identification using GTDB marker sets"""
     Marker_File = os.path.join(Marker_Dir, Marker_Proteins + ".hmm")
     if not os.path.exists(Marker_File):
-        raise PipelineError("Cannot locate selected PhyEco marker set HMM profiles.\n")
+        # The profiles ship as one file per marker; assemble the set's
+        # search file in the run's log folder on first use.
+        if not os.path.isdir(os.path.join(Marker_Dir, Marker_Proteins)):
+            raise PipelineError("Cannot locate selected GTDB marker set HMM profiles.\n")
+        Marker_File = Assemble_Marker_File(
+            Marker_Dir, Marker_Proteins,
+            os.path.join(Log_Dir, Marker_Proteins + ".hmm"))
     ConcatenatedGenomeFile = os.path.join(Genome_Dir, "ConcatenatedGenomeFiles")
     Concat_Gen_Dict = Parse_Fasta(ConcatenatedGenomeFile)
     Marker_Names = Parse_HMM(Marker_File)
@@ -4077,26 +4115,11 @@ def Core_Pipeline(*args, **kwargs):
         json.dump(Manifest, Manifest_File, indent=2, sort_keys=True)
     Output.write(":::PIPELINE PREPERATION:::\n")
     if Marker_Proteins != "":
-        if not os.path.exists(os.path.join(Marker_Dir, Marker_Proteins + ".hmm")):
-            Output.write("Extracting PhyEco Marker proteins...\n")
-            try:
-                with tarfile.open(os.path.join(Marker_Dir, "PhyEco Marker Protein Families.tar.bz2"), "r:bz2") as PhyEco:
-                    try:
-                        # Python 3.12+ (and security backports): data filter
-                        # rejects path traversal / unsafe members on extract.
-                        PhyEco.extractall(Marker_Dir, filter="data")
-                    except TypeError:
-                        # Fallback for interpreters without the data filter:
-                        # verify every member stays inside Marker_Dir first.
-                        abs_marker_dir = os.path.abspath(Marker_Dir)
-                        for member in PhyEco.getmembers():
-                            member_path = os.path.abspath(os.path.join(Marker_Dir, member.name))
-                            if os.path.commonpath([abs_marker_dir, member_path]) != abs_marker_dir:
-                                raise Exception("Attempted Path Traversal in Tar File")
-                        PhyEco.extractall(Marker_Dir)
-                Output.write("PhyEco Marker proteins extracted.\n")
-            except IOError:
-                raise PipelineError("Unable to detect or extract all PhyEco Markers.\n")
+        # The GTDB marker profiles ship with GLIMPS (see the marker
+        # folder's LICENCE_AND_ATTRIBUTION.md); there is no archive to
+        # unpack, so a missing set means a broken installation.
+        if not Marker_Set_Available(Marker_Dir, Marker_Proteins):
+            raise PipelineError("Cannot locate selected GTDB marker set HMM profiles.\n")
     Input_State = Tracker.Read("input_processing") if Resume_Active else None
     if Input_State is not None and os.path.exists(os.path.join(Log_Dir, "Genome_ID.tsv")) \
             and os.path.exists(os.path.join(Genome_Dir, "ConcatenatedGenomeFiles")):

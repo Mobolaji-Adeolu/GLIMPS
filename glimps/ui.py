@@ -412,7 +412,7 @@ class FieldRow:
         self.marker = tk.StringVar()
         options = ((model.CORE, "Core genome", "Find the families shared by your genomes automatically."),
                    (model.TARGET, "Target proteins", "Use families matching proteins in a FASTA file."),
-                   (model.MARKER, "PhyEco marker set", "Use a predefined set of marker protein families."))
+                   (model.MARKER, "GTDB marker set", "Use a predefined set of GTDB marker protein families."))
         self.mode_widgets = {}
         row = 0
         for key, label, note in options:

@@ -50,14 +50,7 @@ def _parser_actions():
 ACTIONS = _parser_actions()
 
 MARKER_LABELS = {
-    "bacteria_and_archaea": "Bacteria and Archaea", "archaea": "Archaea", "bacteria": "Bacteria",
-    "actinobacteria": "Actinobacteria", "alphaproteobacteria": "Alphaproteobacteria",
-    "bacteroidetes": "Bacteroidetes", "betaproteobacteria": "Betaproteobacteria",
-    "chlamydiae": "Chlamydiae", "chloroflexi": "Chloroflexi", "cyanobacteria": "Cyanobacteria",
-    "deinococcus-thermus": "Deinococcus-Thermus", "deltaproteobacteria": "Deltaproteobacteria",
-    "epsilonproteobacteria": "Epsilonproteobacteria", "firmicutes": "Firmicutes",
-    "gammaproteobacteria": "Gammaproteobacteria", "spirochaetes": "Spirochaetes",
-    "thermotogae": "Thermotogae",
+    "bac120": "GTDB bac120 (Bacteria)", "ar53": "GTDB ar53 (Archaea)",
 }
 
 

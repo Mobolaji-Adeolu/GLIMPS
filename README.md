@@ -173,7 +173,7 @@ python3 GLIMPS_Pipeline.py -i my_genomes -o my_results --engine v1
 python3 GLIMPS_Pipeline.py -i my_genomes -o my_results --Fast_Cluster --Fast_Phylogeny
 
 # Tree from bacterial marker proteins, plus a presence/absence table
-python3 GLIMPS_Pipeline.py -i my_genomes -o my_results -m bacteria --PAMatrix
+python3 GLIMPS_Pipeline.py -i my_genomes -o my_results -m bac120 --PAMatrix
 
 # Families of your own proteins of interest, present in at least half the genomes
 python3 GLIMPS_Pipeline.py -i my_genomes -o my_results -p my_proteins.fasta -d 0.5
@@ -209,7 +209,7 @@ Options that don't apply to your current settings are greyed out with the reason
 
 1. **Automatic core genome (default).** GLIMPS finds the shared protein families itself. This is the slowest mode, and the only one where `--Single_Copy`, `--POCP` and `--Fast_Cluster` apply.
 2. **Your own target proteins (`-p file.fasta`).** You supply example proteins. GLIMPS searches each genome for relatives of each one (with HMMER's jackhmmer) and builds the tree from those families.
-3. **PhyEco marker proteins (`-m group`).** GLIMPS uses a published set of marker proteins chosen for a taxonomic group: `bacteria`, `archaea`, `bacteria_and_archaea`, `actinobacteria`, `alphaproteobacteria`, `betaproteobacteria`, `gammaproteobacteria`, `deltaproteobacteria`, `epsilonproteobacteria`, `bacteroidetes`, `chlamydiae`, `chloroflexi`, `cyanobacteria`, `deinococcus-thermus`, `firmicutes`, `spirochaetes` or `thermotogae`.
+3. **GTDB marker proteins (`-m set`).** GLIMPS uses one of the two marker sets of the Genome Taxonomy Database (GTDB), the standard, regularly updated sets used to classify bacteria and archaea: `bac120` (120 marker proteins for bacteria) or `ar53` (53 marker proteins for archaea). The profiles ship with GLIMPS (GTDB release R232; see `GTDB Marker Protein Families/LICENCE_AND_ATTRIBUTION.md` for where they come from and their licence). Pick the set that matches your organisms — the archaeal set also finds the markers that archaea and bacteria share, but most of its markers only occur in archaea.
 
 In all three modes, `-d` (default 0.8) sets how widespread a family must be to be used: 0.8 means present in at least 80% of genomes. If no family passes, the run stops; lower `-d` and try again. In the target and marker modes the check counts proteins rather than distinct genomes, so a family with several copies in a few genomes can pass.
 
@@ -268,7 +268,7 @@ Run `python3 GLIMPS_Pipeline.py -h` for the full, current list.
 | `--engine` | `v2` | Pipeline version: `v2` or `v1` (`modern` and `legacy` are also accepted) |
 | `-d`, `--Protein_Distribution` | `0.8` | Fraction of genomes a family must be in to be used (0 to 1) |
 | `-p`, `--Target_Proteins` | | FASTA file of your own target proteins (target mode) |
-| `-m`, `--Marker_Proteins` | | PhyEco marker set to use (marker mode) |
+| `-m`, `--Marker_Proteins` | | GTDB marker set to use (marker mode): `bac120` for bacteria, `ar53` for archaea |
 | `--Single_Copy` | off | Use only families with exactly one copy per genome (core mode) |
 | `-f`, `--Alignment_Filtering` | `Trim` | `Trim` or `Weight` (see the version table above) |
 | `--Polymorphic` | off | GLIMPS v1, `Trim` mode only: keep only alignment positions that vary between genomes |
@@ -310,7 +310,7 @@ GLIMPS only asks for the programs your chosen settings actually use, and checks 
 
 ## For developers
 
-The code is in the `glimps` package: `glimps/pipeline.py` (the pipeline), `glimps/gui_model.py` (the window's options, rules and run control, testable without a display) and `glimps/ui.py` (the Tk window). `GLIMPS_Pipeline.py` and `GLIMPS_UI.py` are small launchers. Other folders: `tests/` (pytest suite), `scripts/` (`compare_runs.py` to compare finished runs, and `validate_gpu.sh`), `workflow/` (Snakemake), `packaging/` (Bioconda recipe and containers) and `PhyEco Marker Protein Families/` (marker profiles, unpacked on first use).
+The code is in the `glimps` package: `glimps/pipeline.py` (the pipeline), `glimps/gui_model.py` (the window's options, rules and run control, testable without a display) and `glimps/ui.py` (the Tk window). `GLIMPS_Pipeline.py` and `GLIMPS_UI.py` are small launchers. Other folders: `tests/` (pytest suite), `scripts/` (`compare_runs.py` to compare finished runs, and `validate_gpu.sh`), `workflow/` (Snakemake), `packaging/` (Bioconda recipe and containers) and `GTDB Marker Protein Families/` (the GTDB marker profiles, their marker lists and their licence note).
 
 Run the tests with:
 

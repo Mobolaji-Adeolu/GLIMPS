@@ -177,7 +177,7 @@ def test_required_tools_matrix():
                                                                    "mafft", "trimal", "fasttree"}
     assert rt(_dep_args(No_Tree=True)) == {"mmseqs", "mafft"}
     assert rt(_dep_args(Target_Proteins="/x/targets.fasta")) == {"jackhmmer", "mafft", "iqtree"}
-    assert rt(_dep_args(Marker_Proteins="bacteria")) == {"hmmsearch", "mafft", "iqtree"}
+    assert rt(_dep_args(Marker_Proteins="bac120")) == {"hmmsearch", "mafft", "iqtree"}
     assert rt(_dep_args(engine="legacy")) == {"cdhit", "hmmbuild", "hmmsearch", "mafft",
                                                "trimal", "fasttree", "raxml"}
     assert rt(_dep_args(engine="legacy", Fast_Cluster=True)) == {"cdhit", "mafft", "trimal",
@@ -186,7 +186,7 @@ def test_required_tools_matrix():
         {"cdhit", "hmmbuild", "hmmsearch", "mafft", "trimal", "fasttree", "raxml"}
     assert rt(_dep_args(engine="legacy", Target_Proteins="/x/t.fasta")) == \
         {"jackhmmer", "mafft", "trimal", "fasttree", "raxml"}
-    assert rt(_dep_args(engine="legacy", Marker_Proteins="bacteria")) == \
+    assert rt(_dep_args(engine="legacy", Marker_Proteins="bac120")) == \
         {"hmmsearch", "mafft", "trimal", "fasttree", "raxml"}
     assert rt(_dep_args(engine="legacy", No_Tree=True)) == \
         {"cdhit", "hmmbuild", "hmmsearch", "mafft", "trimal"}

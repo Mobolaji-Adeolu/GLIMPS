@@ -91,11 +91,11 @@ def test_memory_cap_is_passed_only_where_it_applies(tmp_path, monkeypatch):
 
 
 def test_family_modes():
-    target = _parse(_values(mode=model.TARGET, Target_Proteins="/t.faa", Marker_Proteins="archaea"))
+    target = _parse(_values(mode=model.TARGET, Target_Proteins="/t.faa", Marker_Proteins="ar53"))
     assert target.Target_Proteins == "/t.faa" and target.Marker_Proteins == ""
-    marker = _parse(_values(mode=model.MARKER, Marker_Proteins="firmicutes", Target_Proteins="/t.faa",
+    marker = _parse(_values(mode=model.MARKER, Marker_Proteins="bac120", Target_Proteins="/t.faa",
                             POCP=True, Single_Copy=True))
-    assert marker.Marker_Proteins == "firmicutes" and marker.Target_Proteins == ""
+    assert marker.Marker_Proteins == "bac120" and marker.Target_Proteins == ""
     assert not marker.POCP and not marker.Single_Copy  # core-genome mode only
 
 

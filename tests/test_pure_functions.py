@@ -142,7 +142,7 @@ def test_check_arguments_defaults(monkeypatch):
 def test_check_arguments_explicit(monkeypatch):
     monkeypatch.setattr(sys, "argv", [
         "prog", "-i", "in_dir", "-o", "out_dir", "-d", "0.5",
-        "-t", "4", "--AAI", "--Single_Copy", "-m", "bacteria",
+        "-t", "4", "--AAI", "--Single_Copy", "-m", "bac120",
         "--seed", "12345",
     ])
     args = gp.check_arguments()
@@ -152,5 +152,5 @@ def test_check_arguments_explicit(monkeypatch):
     assert args.Threads == 4
     assert args.AAI is True
     assert args.Single_Copy is True
-    assert args.Marker_Proteins == "bacteria"
+    assert args.Marker_Proteins == "bac120"
     assert args.seed == 12345

@@ -29,7 +29,7 @@ AAS = "ACDEFGHIKLMNPQRSTVWY"
 # --- Config construction ---------------------------------------------------
 LEGACY_POSITIONAL = (
     "in_dir", "targets.fa", 0.5, "Weight", True, True, False, True,
-    "bacteria", True, False, True, True,
+    "bac120", True, False, True, True,
     "genome_dir", "protein_dir", "alignment_dir", "concat_dir", "tree_dir",
     "log_dir", "out_dir", "marker_dir",
     "cd-hit", "jackhmmer", "hmmbuild", "hmmsearch", "mafft", "trimal",
@@ -42,7 +42,7 @@ def test_config_positional_matches_legacy_order():
     assert cfg.Input_Directory == "in_dir"
     assert cfg.Protein_Distribution == 0.5
     assert cfg.Alignment_Filtering == "Weight"
-    assert cfg.Marker_Proteins == "bacteria"
+    assert cfg.Marker_Proteins == "bac120"
     assert cfg.GLIMPSe_Output_Dir == "out_dir"
     assert cfg.CDHIT == "cd-hit" and cfg.RAxML == "raxml"
     assert cfg.Threads == 4
