@@ -79,7 +79,7 @@ def test_concordance_labels_without_ufboot():
 @pytest.mark.parametrize("overrides,message", [
     ({"Engine": "legacy"}, "only available with the modern engine"),
     ({"No_Tree": True}, "requires the modern IQ-TREE tree stage"),
-    ({"Fast_Phylogeny": True}, "requires the modern IQ-TREE tree stage"),
+    ({"Engine": "legacy", "Fast_Phylogeny": True}, "only available with the modern engine"),
 ])
 def test_invalid_combinations_refused(tmp_path, overrides, message):
     with pytest.raises(gp.PipelineError, match=message):

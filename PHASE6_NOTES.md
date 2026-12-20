@@ -1051,3 +1051,132 @@ peak 137.6 MiB (−43%), logL identical to four decimals and
 not total RSS — but the direction and mechanism of Claude's
 simulated measurement (342 → 91 MB, 34 → 60 s, identical tree)
 are reproduced; the magnitudes scale with cap tightness.
+
+## Addendum 10 — Claude round 6, patches 0001–0002: `--Max_Memory` cap guidance and the fixed-tree memory-estimate rate (2026-12-19)
+
+**Adopted:** Claude's round-6 commits 0001 and 0002, cut against
+`19175ca` (the round-5 head) and applied with `git am`. Verified
+in a throwaway copy before adoption; the adopted tree is
+byte-identical to the verified state for every touched file.
+Round 6's third commit (modern `--Fast_Phylogeny` runs as
+`--No_UFBoot`) changes results and is **not** adopted here; it was
+verified mechanically only and awaits BJ's sign-off.
+
+**`--Max_Memory` cap guidance (0001, behaviour only).** Round 5's
+measurements showed the peak runs above the cap (mod50nouf6g:
+6,656 MiB under `-mem 6G`, ×1.083; VM testbed: 137.6 MiB under
+100M), because `-mem` budgets IQ-TREE's likelihood-vector store,
+not total RSS. `--help`, the GUI field note and the README now say
+so: expect a peak about 8% above the cap, and set the cap to no
+more than about 90% of the memory free for the run; a capped run's
+log line adds the same warning. The new constant
+`IQTREE_PEAK_OVER_CAP = 1.08` is used only in that printed text —
+verified by inspection: the `-mem` value passed to IQ-TREE, the
+estimate, and the warning's threshold (90% of available) and
+suggested cap (75% of available) are all unchanged. +2 tests.
+
+**Memory estimate on `--No_UFBoot` runs (0002, behaviour only).**
+The 805 B rate prices in UFBoot's replicate storage, so on
+mod50nouf it printed 13,135.6 MiB against a measured peak of
+11,675.7 MiB (12.5% high). `Run_IQTree` now passes `No_UFBoot` to
+`_Report_Memory_Estimate`, which uses a fixed-tree rate of
+**716 B** (805 / 1.125) for those runs; the default stays 805 B.
+Recomputed at adoption: 716 × 48 × 356,462 = 11,683.4 MiB vs the
+11,675.7 MiB measured (0.07%); 805 B still gives 13,135.6 MiB vs
+13,137.2 MiB measured for mod50. **The 716 B rate is calibrated
+on that one run (mod50nouf) only** — the same single-run basis
+Claude states in his brief; it should be re-checked against the
+next `--No_UFBoot` run's printed estimate and measured peak. The
+estimate's only consumers are the printed line and the advisory
+warning, so nothing computed changes. +2 tests.
+
+**Suites.** On the adopted tree: venv headless 485/16, env
+headless 495/6, venv xvfb 488/13, env xvfb 498/3 — exactly +4
+passed over the round-5 head (481/16, 491/6, 484/13, 494/3) in
+every configuration, skips unchanged. The fully patched
+throwaway (with the un-adopted 0003) scored exactly +7 more in
+every configuration (492/16, 502/6, 495/13, 505/3), reconciling
+0003's new test file against these numbers.
+
+## Addendum 11 — Claude round 6, patch 0003: modern `--Fast_Phylogeny` runs as `--No_UFBoot` — RESULTS CHANGE, adopted on BJ's sign-off (2026-12-19)
+
+**Adopted:** Claude's round-6 commit 0003, cut against `19175ca`
+and applied with `git am`. This patch **changes results** and was
+held out of the Addendum 10 adoption for that reason; BJ signed
+off explicitly on 2026-12-19 ("Adopt 0003 and push everything").
+It had been verified mechanically in a throwaway copy before the
+sign-off; the adopted tree is byte-identical to the verified
+state for every path the patch touches (9 paths, hash-checked).
+
+**What changes.** Modern `--Fast_Phylogeny` no longer skips
+IQ-TREE. Until now it reported the FastTree tree with FastTree's
+SH-like supports; it now runs the two-stage machinery in its
+fixed-tree form: `Core_Pipeline` rewrites the flags
+(`No_UFBoot = True`, `Fast_Phylogeny = False`) before the refusal
+checks and the manifest write, so the run does IQ-TREE stage 1
+(`--fast`) and then stage 2 as `-te` on the label-stripped
+stage-1 tree with `--alrt 1000` and no `-B` — exactly the
+`--No_UFBoot` path (Addendum 7). The reported tree is therefore
+the IQ-TREE stage-1 tree with SH-aLRT supports, not the FastTree
+tree. As a consequence, `--No_UFBoot`, `--Max_Memory` and
+`--Concordance` are now accepted alongside `--Fast_Phylogeny` on
+the modern engine (they remain refused on legacy, by the existing
+engine checks); the refusal messages now name only `--No_Tree`.
+`Required_Tools` follows: a modern fast run requires IQ-TREE and
+no longer requires FastTree, except that `--Concordance` still
+needs FastTree for its gene trees. The GUI notes describe both
+engines, and Skip UFBoot shows as on-with-Fast-phylogeny on
+modern.
+
+**Manifest migration effect.** A modern fast run now records
+`fast_phylogeny` as `"iqtree-no-ufboot"` in the resume manifest
+(the `no_ufboot` field still records the flag as passed). A
+modern fast run interrupted *before* this change therefore
+cannot be resumed after it: `--resume` refuses with "manifest
+mismatch: fast_phylogeny" and the run must start fresh, rather
+than being silently finished with a different tree method. Runs
+interrupted after the change resume normally. Legacy (`true`)
+and flag-off (`false`) manifest values are unchanged, so their
+resumes are unaffected.
+
+**Legacy is unchanged** — no hunk touches the legacy tree-stage
+code, and its behaviour (FastTree tree, no RAxML) is unchanged in
+code, in tool requirements and in observed output.
+
+**Verification evidence.** Mechanical verification in the
+throwaway covered: the flag rewrite's position ahead of every
+refusal check; the full refusal matrix (modern fast accepts the
+three IQ-TREE options, legacy fast still refuses them); the
+`Required_Tools` matrix; a simulated pre-change manifest
+(`fast_phylogeny: true`) in a completed modern-fast directory,
+whose `--resume` was refused with the mismatch above (exit 1);
+and the new tests failing on the unpatched tree. Real-tools
+end-to-end on the 4-genome synthetic set (VM micromamba env;
+MMseqs2 20.ae60e where Claude used 18-8cc5c — IQ-TREE is 2.3.6
+in both and the difference affected none of these comparisons):
+modern `--Fast_Phylogeny` with a nonexistent `--fasttree` path
+completed, logging stage 1 `--fast` then stage 2 `-te ... --alrt
+1000` with no `-B`, and `Final_Tree.nwk` carrying the SH-aLRT
+value; modern fast + `--No_UFBoot --Max_Memory 200M
+--Concordance` was accepted, printed the cap line, produced
+concordance output, and gave the same `Final_Tree.nwk`; legacy
+fast still built the FastTree tree with RAxML neither installed
+nor required. The evidence behind the change itself is the
+scaling work: the stage-1 tree equalled the full-search tree at
+15, 25 and 50 taxa (RF 0 each time), and the fixed-tree stage is
+the already-adopted `--No_UFBoot` machinery (mod50nouf: RF 0,
+ΔlogL ≈ 0.000 against the default run). What has not been run
+anywhere, by Claude or here, is a 25+-genome end-to-end
+modern-fast run with real data under the new path. The brief
+describes the new test file as 8 cases; as it stands,
+`tests/test_fast_phylogeny_modern.py` contains **7 test items**
+(5 test functions, one of them parametrized ×3) — the count is
+recorded as it stands; the substance is fully covered. Four
+existing assertions were updated, exactly the ones the brief
+lists.
+
+**Suites.** On the adopted tree (0001+0002+0003): venv headless
+492/16, env headless 502/6, venv xvfb 495/13, env xvfb 505/3 —
+exactly the fully-patched throwaway's numbers, and exactly +7
+passed over the Addendum 10 tree in every configuration, skips
+unchanged.

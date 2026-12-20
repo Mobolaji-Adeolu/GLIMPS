@@ -213,7 +213,9 @@ def build_parser():
         action="store_true",
         default=False,
         required=False,
-        help="Skips the RAxML based tree building step after FastTree",
+        help="Fast tree. Legacy engine: skips the RAxML step after FastTree (FastTree tree, SH-like "
+             "supports). Modern engine: the same as --No_UFBoot (IQ-TREE fast search, then SH-aLRT on "
+             "that tree held fixed, no UFBoot)",
     )
     arguments.add_argument(
         "--No_Tree",
@@ -392,7 +394,10 @@ def build_parser():
              "IQ-TREE then stores fewer likelihood vectors and recomputes the rest: slower, same tree "
              "(measured 2026-12-18: 73%% less memory, 1.8x the time, identical tree and likelihood). "
              "Use it when the run's memory estimate (printed after IQ-TREE stage 1) exceeds the "
-             "machine's RAM. Default: no cap",
+             "machine's RAM. Choosing a value: -mem budgets IQ-TREE's likelihood vectors, not its total "
+             "memory, so the measured peak runs about 8%% above the cap (50 genomes: 6,656 MiB under 6G). "
+             "Set it to no more than about 90%% of the memory free for the run (on WSL, of WSL's limit); "
+             "the suggestion printed with the memory warning uses 75%%. Default: no cap",
     )
     arguments.add_argument(
         "--resume",
@@ -506,6 +511,19 @@ def _Input_Checksums(Input_Directory):
     return Checksums
 
 
+def _Manifest_Fast_Phylogeny(config):
+    """--Fast_Phylogeny's manifest value. Since 2026-12-19 the flag runs
+    the --No_UFBoot IQ-TREE path on the modern engine instead of a
+    FastTree-only tree, so a modern run records a distinct value: an
+    interrupted pre-change modern fast run (stored True) is refused on
+    resume rather than finished with a different tree method. Legacy
+    and flag-off runs record the old values, so their resumes are
+    unaffected."""
+    if config.Fast_Phylogeny and config.Engine == "modern":
+        return "iqtree-no-ufboot"
+    return config.Fast_Phylogeny
+
+
 def _Run_Manifest(config):
     """The manifest dict for a PipelineConfig: every field that
     defines the run's results (threads are recorded nowhere — they
@@ -522,7 +540,7 @@ def _Run_Manifest(config):
         "pocp": config.POCP,
         "aai": config.AAI,
         "fast_cluster": config.Fast_Cluster,
-        "fast_phylogeny": config.Fast_Phylogeny,
+        "fast_phylogeny": _Manifest_Fast_Phylogeny(config),
         "no_tree": config.No_Tree,
         "polymorphic": config.Polymorphic,
         "concordance": config.Concordance,
@@ -714,8 +732,10 @@ def Required_Tools(deps):
     - --POCP (core mode, either engine) runs MMseqs2 for its
       all-against-all search.
     - Tree tools follow the tree stage that will run: FastTree alone
-      under --Fast_Phylogeny, FastTree + RAxML for the legacy engine,
-      IQ-TREE 2 for the modern engine, none under --No_Tree.
+      under legacy --Fast_Phylogeny, FastTree + RAxML for the legacy
+      engine, IQ-TREE 2 for the modern engine (with or without
+      --Fast_Phylogeny, which there means --No_UFBoot), none under
+      --No_Tree.
 
     A namespace that does not describe a recognisable run (no valid
     engine attribute — e.g. a bare test namespace) demands the full
@@ -746,7 +766,7 @@ def Required_Tools(deps):
     if Filtering == "Weight" or (Engine == "legacy" and Filtering in ("Trim", None)):
         Required.add("trimal")
     if not getattr(deps, "No_Tree", False):
-        if getattr(deps, "Fast_Phylogeny", False):
+        if getattr(deps, "Fast_Phylogeny", False) and Engine == "legacy":
             Required.add("fasttree")
         elif Engine == "legacy":
             Required.update(("fasttree", "raxml"))
@@ -3050,7 +3070,7 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
             "-redo"  # must stay last: a checkpoint continuation drops it
             ]
     Support_Fields = 1 if No_UFBoot else 2
-    _Report_Memory_Estimate(Stage1_Prefix + ".log", Max_Memory, Output)
+    _Report_Memory_Estimate(Stage1_Prefix + ".log", Max_Memory, Output, No_UFBoot=No_UFBoot)
     Stage2_State = Tracker.Read("iqtree_stage2") if Resume else None
     Stage2_Skipped = False
     if Stage2_State is not None and os.path.exists(Output_Tree):
@@ -3168,6 +3188,18 @@ def _Run_IQTree_Stage1(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix,
 # includes UFBoot's replicate data and IQ-TREE's other buffers.
 IQTREE_BYTES_PER_PATTERN_TAXON = 805
 
+# -mem budgets IQ-TREE's likelihood-vector store, not its total RSS, so
+# the measured peak exceeds the cap (2026-12-18, mod50nouf6g: 6,656 MiB
+# under -mem 6G = 6,144 MiB, x1.083; VM testbed: 137.6 MiB under 100M).
+# Used for the printed guidance only.
+IQTREE_PEAK_OVER_CAP = 1.08
+
+# --No_UFBoot: stage 2 is a fixed-tree SH-aLRT evaluation and never
+# holds UFBoot's replicate data. Calibrated on mod50nouf (2026-12-18:
+# 11,675.7 MiB peak for the same 48 x 356,462 patterns; the 805 B
+# figure printed 13,135.6 MiB, 12.5% high). 805 / 1.125 = 716.
+IQTREE_BYTES_PER_PATTERN_TAXON_NO_UFBOOT = 716
+
 
 def _Memory_Args(Max_Memory):
     return ["-mem", Max_Memory] if Max_Memory else []
@@ -3197,10 +3229,11 @@ def _Parse_Alignment_Shape(Log_Text):
     return (int(Match.group(1)), int(Match.group(2))) if Match else None
 
 
-def _Report_Memory_Estimate(Stage1_Log, Max_Memory, Output):
+def _Report_Memory_Estimate(Stage1_Log, Max_Memory, Output, No_UFBoot=False):
     """Prints IQ-TREE stage 2's expected peak memory after stage 1, and
     a warning with a suggested --Max_Memory when it exceeds the memory
-    available. Advisory only: the run continues either way."""
+    available. Advisory only: the run continues either way. With
+    --No_UFBoot the lower fixed-tree rate is used (no UFBoot storage)."""
     try:
         with open(Stage1_Log, "r", errors="replace") as Log_File:
             Shape = _Parse_Alignment_Shape(Log_File.read())
@@ -3209,13 +3242,15 @@ def _Report_Memory_Estimate(Stage1_Log, Max_Memory, Output):
     if Shape is None:
         return None
     Taxa, Patterns = Shape
-    Estimate = max(Taxa - 2, 1) * Patterns * IQTREE_BYTES_PER_PATTERN_TAXON
+    Rate = IQTREE_BYTES_PER_PATTERN_TAXON_NO_UFBOOT if No_UFBoot else IQTREE_BYTES_PER_PATTERN_TAXON
+    Estimate = max(Taxa - 2, 1) * Patterns * Rate
     Available = _Available_Memory_Bytes()
     Output.write("IQ-TREE memory estimate: %.1f GB for %d genomes x %d distinct patterns%s.\n"
                  % (Estimate / 1e9, Taxa, Patterns,
                     "" if Available is None else " (%.1f GB available)" % (Available / 1e9)))
     if Max_Memory:
-        Output.write("IQ-TREE memory capped at %s (--Max_Memory).\n" % Max_Memory)
+        Output.write("IQ-TREE memory capped at %s (--Max_Memory); expect a peak about %d%% above the cap.\n"
+                     % (Max_Memory, round((IQTREE_PEAK_OVER_CAP - 1) * 100)))
     elif Available is not None and Estimate > 0.9 * Available:
         Suggested = max(1, int(Available * 0.75 / 2 ** 30))
         Output.write("WARNING: IQ-TREE may need more memory than is available and could be killed. "
@@ -3858,6 +3893,15 @@ def Core_Pipeline(*args, **kwargs):
     Max_Memory = config.Max_Memory
     Output = GLIMPS_Writer(stdout_messenger, stderr_messenger)
     Pipeline_Start = time.time()
+    # BJ's decision 2026-12-19: on the modern engine --Fast_Phylogeny
+    # means --No_UFBoot (IQ-TREE --fast search, SH-aLRT on that tree
+    # held fixed) instead of a FastTree-only tree. At 50 taxa the
+    # --No_UFBoot tree stage took 735 s and gave the full-search tree
+    # (RF 0); legacy's FastTree alone took 4,389 s. Legacy unchanged.
+    Modern_Fast_Phylogeny = Fast_Phylogeny and Engine == "modern"
+    if Modern_Fast_Phylogeny:
+        No_UFBoot = True
+        Fast_Phylogeny = False
     if Concordance:
         # Phase 7: concordance factors are a modern-engine add-on to
         # the IQ-TREE tree stage; refuse the combinations that cannot
@@ -3865,13 +3909,13 @@ def Core_Pipeline(*args, **kwargs):
         if Engine != "modern":
             raise PipelineError("\n--Concordance is only available with the modern engine; the legacy engine does not produce concordance factors.\n")
         if No_Tree or Fast_Phylogeny:
-            raise PipelineError("\n--Concordance requires the modern IQ-TREE tree stage; it cannot be combined with --No_Tree or --Fast_Phylogeny.\n")
+            raise PipelineError("\n--Concordance requires the modern IQ-TREE tree stage; it cannot be combined with --No_Tree.\n")
     if No_UFBoot:
         # The flag only changes the modern IQ-TREE support search.
         if Engine != "modern":
             raise PipelineError("\n--No_UFBoot is only available with the modern engine; the legacy engine reports RAxML SH-like supports.\n")
         if No_Tree or Fast_Phylogeny:
-            raise PipelineError("\n--No_UFBoot requires the modern IQ-TREE tree stage; it cannot be combined with --No_Tree or --Fast_Phylogeny.\n")
+            raise PipelineError("\n--No_UFBoot requires the modern IQ-TREE tree stage; it cannot be combined with --No_Tree.\n")
     if Max_Memory and (Engine != "modern" or No_Tree or Fast_Phylogeny):
         raise PipelineError("\n--Max_Memory caps IQ-TREE's memory, so it needs the modern engine's IQ-TREE tree stage.\n")
     # Phase 7 --resume: verify (or write) the run manifest before any
@@ -4129,12 +4173,16 @@ def Core_Pipeline(*args, **kwargs):
             # modern tree stage no longer builds a FastTree starting
             # tree — Run_IQTree's validated two-stage search starts
             # from its own --fast stage. FastTree still runs in the
-            # legacy branch below and in the Fast_Phylogeny branch
-            # above (both engines), so it remains a dependency.
+            # legacy branch below and in the legacy Fast_Phylogeny
+            # branch above (modern --Fast_Phylogeny runs here, as
+            # --No_UFBoot, since 2026-12-19), and for --Concordance.
             Output.write("Building tree using IQ-TREE (two-stage search)...\n")
             FastTree_Time = 0
             IQTree_Start = time.time()
-            if No_UFBoot:
+            if Modern_Fast_Phylogeny:
+                Output.write("Branch supports: SH-aLRT only (--Fast_Phylogeny on the modern engine "
+                             "runs as --No_UFBoot).\n")
+            elif No_UFBoot:
                 Output.write("Branch supports: SH-aLRT only (--No_UFBoot).\n")
             Tree_Info = Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output,
                                    Seed=Seed, Tracker=Tracker, Resume=Resume_Active, No_UFBoot=No_UFBoot,

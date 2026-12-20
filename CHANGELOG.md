@@ -18,6 +18,38 @@ release was **v0.8**; the modernised Python 3 port is released as
   own file when Final_Tree.nwk lost them), and modern-vs-legacy RF
   distance with each differing split. Standard library only.
 
+- **[Changes results — needs BJ's sign-off] `--Fast_Phylogeny` on the
+  modern engine now runs as `--No_UFBoot` (2026-12-19, BJ's request).**
+  Before, a modern `--Fast_Phylogeny` run skipped IQ-TREE and reported
+  the FastTree tree with FastTree's SH-like supports. It now runs the
+  IQ-TREE `--fast` stage and scores SH-aLRT on that tree held fixed, so
+  the tree, branch lengths and support values change for anyone already
+  using the flag with the modern engine. At 50 taxa that tree stage took
+  735 s and gave the full-search tree (RF 0), against 4,389 s for
+  legacy's FastTree alone. Legacy `--Fast_Phylogeny` is unchanged
+  (FastTree, no RAxML). Follow-ons: a modern fast run needs IQ-TREE,
+  not FastTree (FastTree only with `--Concordance`); `--No_UFBoot`,
+  `--Max_Memory` and `--Concordance` are now accepted alongside it; the
+  run manifest records `fast_phylogeny` as `"iqtree-no-ufboot"` for
+  modern runs, so resuming a modern fast run started before this change
+  is refused instead of finished with a different tree method; the GUI
+  shows "Skip UFBoot" as on whenever Fast phylogeny is ticked.
+
+- **Memory estimate corrected for `--No_UFBoot` (2026-12-19, behaviour
+  only).** The estimate printed after stage 1 used the default
+  configuration's 805 B per pattern per (taxa - 2), which includes
+  UFBoot's replicate storage, and read 12.5% high on `--No_UFBoot` runs
+  (mod50nouf: printed 13,135.6 MiB, measured 11,675.7 MiB). Those runs
+  now use 716 B. Printed text and the warning threshold only; no
+  results change.
+
+- **`--Max_Memory` guidance (2026-12-19, behaviour only).** `--help`,
+  the GUI field and the README now say how to choose a cap: `-mem`
+  budgets IQ-TREE's likelihood vectors, not total memory, so the peak
+  runs about 8% above the cap (mod50nouf6g: 6,656 MiB under 6G); set it
+  to no more than about 90% of free memory. A capped run's log line now
+  says to expect a peak about 8% above the cap. No results change.
+
 - **New `--Max_Memory` (2026-12-18, modern engine, off by default).**
   Passes IQ-TREE's `-mem` cap to both tree stages and the sCF step
   (`-redo` stays last so checkpoint continuation still works). Measured

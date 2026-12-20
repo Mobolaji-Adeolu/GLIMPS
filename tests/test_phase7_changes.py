@@ -170,7 +170,11 @@ def test_required_tools_matrix():
     rt = gp.Required_Tools
     assert rt(_dep_args()) == {"mmseqs", "mafft", "iqtree"}
     assert rt(_dep_args(Alignment_Filtering="Weight")) == {"mmseqs", "mafft", "trimal", "iqtree"}
-    assert rt(_dep_args(Fast_Phylogeny=True)) == {"mmseqs", "mafft", "fasttree"}
+    # Modern --Fast_Phylogeny runs IQ-TREE as --No_UFBoot (2026-12-19); legacy keeps FastTree alone.
+    assert rt(_dep_args(Fast_Phylogeny=True)) == {"mmseqs", "mafft", "iqtree"}
+    assert rt(_dep_args(Fast_Phylogeny=True, Concordance=True)) == {"mmseqs", "mafft", "iqtree", "fasttree"}
+    assert rt(_dep_args(engine="legacy", Fast_Phylogeny=True)) == {"cdhit", "hmmbuild", "hmmsearch",
+                                                                   "mafft", "trimal", "fasttree"}
     assert rt(_dep_args(No_Tree=True)) == {"mmseqs", "mafft"}
     assert rt(_dep_args(Target_Proteins="/x/targets.fasta")) == {"jackhmmer", "mafft", "iqtree"}
     assert rt(_dep_args(Marker_Proteins="bacteria")) == {"hmmsearch", "mafft", "iqtree"}

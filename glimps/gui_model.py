@@ -75,12 +75,14 @@ def _needs_tree(values):
     return "Tree building is off" if values.get("No_Tree") else None
 
 
-def _needs_full_tree(values):
-    return _needs_tree(values) or ("Not with Fast phylogeny" if values.get("Fast_Phylogeny") else None)
-
-
 def _modern_full_tree(values):
-    return _modern_only(values) or _needs_full_tree(values)
+    # Modern --Fast_Phylogeny runs the IQ-TREE stage as --No_UFBoot
+    # (2026-12-19), so it no longer rules out these options.
+    return _modern_only(values) or _needs_tree(values)
+
+
+def _modern_no_ufboot_choice(values):
+    return _modern_full_tree(values) or ("On with Fast phylogeny" if values.get("Fast_Phylogeny") else None)
 
 
 def _legacy_trim_only(values):
@@ -137,7 +139,7 @@ TOOLS = (
     ("mafft", "MAFFT", "Aligns every protein family."),
     ("mmseqs", "MMseqs2", "Modern engine clustering; also the PoCP search."),
     ("iqtree", "IQ-TREE 2", "Modern engine tree and supports."),
-    ("fasttree", "FastTree", "Legacy and Fast phylogeny trees; concordance gene trees."),
+    ("fasttree", "FastTree", "Legacy trees; concordance gene trees."),
     ("raxml", "RAxML", "Legacy engine tree."),
     ("cdhit", "CD-HIT", "Legacy engine clustering."),
     ("hmmbuild", "hmmbuild", "Legacy HMM refinement."),
@@ -183,14 +185,15 @@ PAGES = (
         Section("Phylogeny", (
             Field("No_Tree", "Build a phylogenetic tree", "check", invert=True),
             Field("Fast_Phylogeny", "Fast phylogeny", "check",
-                  "FastTree only, no RAxML/IQ-TREE search or supports.", applies=_needs_tree),
+                  "Legacy: FastTree only, no RAxML. Modern: same as Skip UFBoot (IQ-TREE fast search, "
+                  "SH-aLRT only).", applies=_needs_tree),
         )),
     )),
     Page("tree", "Tree & supports", "How the tree is built and which support values are reported.", (
         Section("Support values", (
             Field("No_UFBoot", "Skip UFBoot (large trees)", "check",
                   "SH-aLRT only, scored on the fast-search tree with no second search: much faster. "
-                  "Departs from reporting both SH-aLRT and UFBoot.", applies=_modern_full_tree),
+                  "Departs from reporting both SH-aLRT and UFBoot.", applies=_modern_no_ufboot_choice),
             Field("Concordance", "Gene and site concordance factors", "check",
                   "Adds gCF/sCF from per-family gene trees: shows where genes disagree.",
                   applies=_modern_full_tree),
@@ -214,7 +217,8 @@ PAGES = (
             Field("Threads", "Threads", "number", "Number of CPU threads to use."),
             Field("Max_Memory", "IQ-TREE memory cap", "text",
                   "For example 12G. Blank means no cap. IQ-TREE then recomputes instead of storing: slower, "
-                  "same tree. Use it when the memory estimate printed after IQ-TREE stage 1 exceeds your RAM.",
+                  "same tree. Use it when the memory estimate printed after IQ-TREE stage 1 exceeds your RAM. "
+                  "The peak runs about 8% above the cap, so set it to no more than about 90% of free memory.",
                   applies=_modern_full_tree),
             Field("gpu", "Use the GPU for MMseqs2", "check",
                   "Needs an NVIDIA GPU and a GPU build of MMseqs2; falls back to the CPU otherwise.",

@@ -84,7 +84,8 @@ def test_missing_log_is_silent(tmp_path, out):
     assert gp._Report_Memory_Estimate(str(tmp_path / "none.log"), "", out) is None
 
 
-@pytest.mark.parametrize("overrides", [{"Engine": "legacy"}, {"No_Tree": True}, {"Fast_Phylogeny": True}])
+@pytest.mark.parametrize("overrides", [{"Engine": "legacy"}, {"No_Tree": True},
+                                       {"Engine": "legacy", "Fast_Phylogeny": True}])
 def test_refused_without_the_iqtree_stage(tmp_path, overrides):
     with pytest.raises(gp.PipelineError, match="--Max_Memory"):
         gp.Core_Pipeline(_mocked_modern_config(tmp_path, Max_Memory="8G", **overrides))
@@ -117,3 +118,41 @@ def test_real_iqtree_accepts_the_cap(tmp_path, out):
     gp.Run_IQTree(str(tmp_path / "tree"), str(concat), "iqtree2", 1, str(tmp_path / "logs"),
                   str(tmp_path / "out"), out, Seed=1, Max_Memory="200M")
     assert (tmp_path / "out" / "Final_Tree.nwk").exists()
+
+
+def test_help_says_how_to_choose_a_cap():
+    help_text = " ".join(gp.build_parser().format_help().split())
+    assert "about 8% above the cap" in help_text and "about 90%" in help_text
+
+
+def test_capped_run_says_to_expect_the_overshoot(tmp_path):
+    log = tmp_path / "s1.log"
+    log.write_text(LOG)
+    written = []
+    out = mock.Mock(write=lambda s: written.append(s))
+    with mock.patch.object(gp, "_Available_Memory_Bytes", return_value=12 * 2 ** 30):
+        gp._Report_Memory_Estimate(str(log), "9G", out)
+    assert "about 8% above the cap" in "".join(written)
+
+
+def test_no_ufboot_estimate_matches_its_own_calibration(tmp_path):
+    log = tmp_path / "s1.log"
+    log.write_text(LOG)
+    out = mock.Mock()
+    with mock.patch.object(gp, "_Available_Memory_Bytes", return_value=16 * 2 ** 30):
+        default = gp._Report_Memory_Estimate(str(log), "", out)
+        no_ufboot = gp._Report_Memory_Estimate(str(log), "", out, No_UFBoot=True)
+    # mod50nouf: 11,675.7 MiB measured peak for 48 x 356,462 patterns.
+    assert abs(no_ufboot / 2 ** 20 - 11675.7) < 15
+    assert abs(default / no_ufboot - 1.125) < 0.002
+
+
+def test_run_iqtree_passes_no_ufboot_to_the_estimate(tmp_path, out):
+    seen = []
+    real = gp._Report_Memory_Estimate
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("No_UFBoot", False))
+        return real(*args, **kwargs)
+    with mock.patch.object(gp, "_Report_Memory_Estimate", spy):
+        _run(tmp_path, out, No_UFBoot=True)
+    assert seen == [True]

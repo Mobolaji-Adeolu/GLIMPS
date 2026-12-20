@@ -102,7 +102,9 @@ def test_family_modes():
 def test_disabled_reasons():
     assert model.disabled_reason("Concordance", _values(engine="legacy")) == "Modern engine only"
     assert model.disabled_reason("Concordance", _values(No_Tree=True)) == "Tree building is off"
-    assert model.disabled_reason("No_UFBoot", _values(Fast_Phylogeny=True)) == "Not with Fast phylogeny"
+    assert model.disabled_reason("No_UFBoot", _values(Fast_Phylogeny=True)) == "On with Fast phylogeny"
+    assert model.disabled_reason("Concordance", _values(Fast_Phylogeny=True)) is None
+    assert model.disabled_reason("Max_Memory", _values(Fast_Phylogeny=True)) is None
     assert model.disabled_reason("POCP", _values(mode=model.MARKER)) == "Core-genome mode only"
     assert model.disabled_reason("Polymorphic", _values(engine="legacy", Alignment_Filtering="Weight")) \
         == "Trim filtering only"
