@@ -72,8 +72,8 @@ def _needs_tree(values):
 
 
 def _modern_full_tree(values):
-    # GLIMPS v2 --Fast_Phylogeny is its own single-search mode
-    # (2026-12-19), so it no longer rules out these options.
+    # GLIMPS v2 --Fast_Phylogeny uses the same IQ-TREE tree stage
+    # (2026-12-20), so it does not rule out these options.
     return _modern_only(values) or _needs_tree(values)
 
 
@@ -87,9 +87,7 @@ def _legacy_trim_only(values):
 
 # Options whose effective value another option fixes: dest -> rule giving
 # the value to display, or None when the user's own choice applies.
-# Currently empty: GLIMPS v2 --Fast_Phylogeny no longer implies
-# --No_UFBoot (BJ's directive 2026-12-19 — the two are separate
-# settings), so no option fixes another's value.
+# Currently empty: no option fixes another's value.
 IMPLIED = {}
 
 
@@ -185,16 +183,13 @@ PAGES = (
         Section("Phylogeny", (
             Field("No_Tree", "Build a phylogenetic tree", "check", invert=True),
             Field("Fast_Phylogeny", "Fast phylogeny", "check",
-                  "GLIMPS v2: one quick IQ-TREE search with SH-aLRT supports only — no UFBoot and "
-                  "no second search. GLIMPS v1: FastTree tree only, no RAxML step.",
+                  "GLIMPS v2: a quick IQ-TREE search, then SH-aLRT supports scored on that tree — "
+                  "no UFBoot and no thorough second search. GLIMPS v1: FastTree tree only, no RAxML step.",
                   applies=_needs_tree),
         )),
     )),
     Page("tree", "Tree & supports", "How the tree is built and which support values are reported.", (
         Section("Support values", (
-            Field("No_UFBoot", "Skip UFBoot (large trees)", "check",
-                  "SH-aLRT only, scored on the fast-search tree with no second search: much faster. "
-                  "Departs from reporting both SH-aLRT and UFBoot.", applies=_modern_full_tree),
             Field("Concordance", "Gene and site concordance factors", "check",
                   "Adds gCF/sCF from per-family gene trees: shows where genes disagree.",
                   applies=_modern_full_tree),
@@ -278,8 +273,8 @@ def uses_ufboot(values):
     if values.get("engine") != "modern" or values.get("No_Tree"):
         return False
     if values.get("Fast_Phylogeny"):
-        return False  # the fast stage 1 search reports SH-aLRT only
-    return not values.get("No_UFBoot")
+        return False  # the fast mode reports SH-aLRT only
+    return True
 
 
 def disabled_reason(dest, values):
@@ -427,10 +422,7 @@ def validate(values):
                 warnings.append("Nothing to resume in the output folder; the run will start from the beginning.")
         elif has_results:
             warnings.append("The output folder holds earlier GLIMPS results. They will be replaced.")
-    if (not disabled_reason("No_UFBoot", values)) and values.get("No_UFBoot"):
-        warnings.append("Skip UFBoot reports SH-aLRT only, which departs from reporting both SH-aLRT "
-                        "and UFBoot.")
-    elif (values.get("engine") == "modern" and values.get("Fast_Phylogeny")
+    if (values.get("engine") == "modern" and values.get("Fast_Phylogeny")
           and not values.get("No_Tree")):
         warnings.append("Fast phylogeny with GLIMPS v2 reports SH-aLRT supports only (no UFBoot), "
                         "which departs from reporting both SH-aLRT and UFBoot.")

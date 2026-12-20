@@ -10,7 +10,30 @@ import pytest
 
 import GLIMPS_Pipeline as gp
 from test_phase7_changes import _mocked_modern_config, _resume_mocks
-from test_no_ufboot import _FakeIQTree
+
+
+class _FakeIQTree:
+    """Records commands; writes what each stage checks for: a --fast
+    stage 1 (plain tree + alpha report), a -B stage 2 (SH-aLRT/UFBoot
+    pairs), a -te stage 2 (SH-aLRT only)."""
+
+    commands = []
+
+    def __init__(self, cmd, **kwargs):
+        type(self).commands.append(list(cmd))
+        self.cmd = cmd
+        self.returncode = 0
+
+    def communicate(self):
+        prefix = self.cmd[self.cmd.index("--prefix") + 1]
+        if "--fast" in self.cmd:
+            open(prefix + ".treefile", "w").write("((0001:0.1,0002:0.2):0.3,(0003:0.1,0004:0.2):0.3);\n")
+            open(prefix + ".iqtree", "w").write("Gamma shape alpha: 0.42\n")
+        elif "-B" in self.cmd:
+            open(prefix + ".treefile", "w").write("((0001:0.1,0002:0.2)98/100:0.3,(0003:0.1,0004:0.2)95/99:0.3);\n")
+        else:
+            open(prefix + ".treefile", "w").write("((0001:0.1,0002:0.2)98.5:0.3,(0003:0.1,0004:0.2)95:0.3);\n")
+        return ("", None)
 
 
 @pytest.mark.parametrize("text,expected", [("12G", "12G"), ("900m", "900M"), ("1.5G", "1.5G"), ("", "")])
@@ -135,24 +158,24 @@ def test_capped_run_says_to_expect_the_overshoot(tmp_path):
     assert "about 8% above the cap" in "".join(written)
 
 
-def test_no_ufboot_estimate_matches_its_own_calibration(tmp_path):
+def test_fast_estimate_matches_its_own_calibration(tmp_path):
     log = tmp_path / "s1.log"
     log.write_text(LOG)
     out = mock.Mock()
     with mock.patch.object(gp, "_Available_Memory_Bytes", return_value=16 * 2 ** 30):
         default = gp._Report_Memory_Estimate(str(log), "", out)
-        no_ufboot = gp._Report_Memory_Estimate(str(log), "", out, No_UFBoot=True)
+        fast = gp._Report_Memory_Estimate(str(log), "", out, Fast_Phylogeny=True)
     # mod50nouf: 11,675.7 MiB measured peak for 48 x 356,462 patterns.
-    assert abs(no_ufboot / 2 ** 20 - 11675.7) < 15
-    assert abs(default / no_ufboot - 1.125) < 0.002
+    assert abs(fast / 2 ** 20 - 11675.7) < 15
+    assert abs(default / fast - 1.125) < 0.002
 
 
-def test_run_iqtree_passes_no_ufboot_to_the_estimate(tmp_path, out):
+def test_run_iqtree_passes_fast_phylogeny_to_the_estimate(tmp_path, out):
     seen = []
     real = gp._Report_Memory_Estimate
     def spy(*args, **kwargs):
-        seen.append(kwargs.get("No_UFBoot", False))
+        seen.append(kwargs.get("Fast_Phylogeny", False))
         return real(*args, **kwargs)
     with mock.patch.object(gp, "_Report_Memory_Estimate", spy):
-        _run(tmp_path, out, No_UFBoot=True)
+        _run(tmp_path, out, Fast_Phylogeny=True)
     assert seen == [True]

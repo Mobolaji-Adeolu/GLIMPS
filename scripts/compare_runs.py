@@ -14,9 +14,9 @@ What it reports
 ---------------
 GLIMPS v2 run
   1. Is the stage 1 (--fast) tree the same as the stage 2 (full-search) tree?
-     This is the question --No_UFBoot rests on (it reports SH-aLRT on the
-     stage 1 tree and skips the stage 2 search); so far it is shown only on
-     simulated data up to 48 taxa. Gives RF distance, log-likelihoods and
+     This is the question --Fast_Phylogeny rests on (it reports the
+     stage 1 tree with SH-aLRT and skips the stage 2 search); so far it
+     is shown only on simulated data up to 48 taxa. Gives RF distance, log-likelihoods and
      the splits that differ.
   2. How stage 2 stopped: iterations, the last improving iteration, and any
      "UFBoot does not converge" notes. If stage 2 stopped near 100
@@ -165,7 +165,7 @@ def modern_report(run):
     s2, tips2 = splits(read_tree(stage2_path))
     log1, log2, rep1, rep2 = iqtree_logs(run)
 
-    print("\n1. Stage 1 (--fast) tree vs stage 2 (full search) tree  [basis of --No_UFBoot]")
+    print("\n1. Stage 1 (--fast) tree vs stage 2 (full search) tree  [basis of --Fast_Phylogeny]")
     if tips1 != tips2:
         print("  Tip sets differ; cannot compare.")
     else:
@@ -196,7 +196,7 @@ def modern_report(run):
         print("  stage 2 wall-clock: %.0f s" % wall2)
     if iterations is not None and not nonconv:
         print("  -> UFBoot did not extend the search: the stage 2 time is the ML search itself"
-              " (~100 unsuccessful iterations), which --No_UFBoot skips.")
+              " (~100 unsuccessful iterations), which --Fast_Phylogeny skips.")
     elif nonconv:
         print("  -> UFBoot convergence extended the search by about %d iterations." % (100 * len(nonconv)))
 

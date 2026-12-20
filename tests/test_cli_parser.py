@@ -44,4 +44,11 @@ def test_engine_default_is_v2_and_bad_names_are_refused():
 def test_library_callers_may_pass_v1_v2(tmp_path):
     from test_phase7_changes import _mocked_modern_config
     with pytest.raises(gp.PipelineError, match="only available with GLIMPS v2"):
-        gp.Core_Pipeline(_mocked_modern_config(tmp_path, Engine="v1", No_UFBoot=True))
+        gp.Core_Pipeline(_mocked_modern_config(tmp_path, Engine="v1", Concordance=True))
+
+
+def test_no_ufboot_is_an_unknown_argument():
+    # The SH-aLRT-only flag was retired in the 2026-12-20 merge; its
+    # method is --Fast_Phylogeny now. The old name must not parse.
+    with pytest.raises(SystemExit):
+        gp.build_parser().parse_args(["-i", "in", "-o", "out", "--No_UFBoot"])

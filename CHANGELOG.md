@@ -24,7 +24,7 @@ GLIMPS contains two complete pipelines. You choose one with `--engine v2` (the d
 | Cleaning alignments | trimAl removes poorly aligned columns (or weights them) | No trimming by default. Testing showed trimming changed no well-supported branch and cost a whole stage |
 | Building the tree | FastTree builds a tree, then RAxML 8 polishes it | IQ-TREE 2: a fast search, then a thorough search that also computes the support values |
 | Support values on the tree | One value per branch (SH-like, from RAxML) | Two values per branch: SH-aLRT and ultrafast bootstrap (UFBoot) |
-| Large-dataset options | none | `--No_UFBoot` / `--Fast_Phylogeny` for a much faster tree stage, `--Max_Memory` to cap memory, checkpoint resume inside the tree stage |
+| Large-dataset options | none | `--Fast_Phylogeny` for a much faster tree stage, `--Max_Memory` to cap memory, checkpoint resume inside the tree stage |
 | Extra analyses | none | `--Concordance` (how many genes and sites agree with each branch) |
 | Best for | Reproducing results made with the original GLIMPS | New analyses |
 
@@ -32,14 +32,14 @@ Both versions share the same input handling, the three modes (core genome, targe
 
 **How they compare on real data** (50 Enterobacterales genomes on a 12-thread desktop, December 2026):
 
-| | GLIMPS v1 | GLIMPS v2, default | GLIMPS v2, `--No_UFBoot` |
+| | GLIMPS v1 | GLIMPS v2, default | GLIMPS v2, `--Fast_Phylogeny` |
 |---|---|---|---|
 | Total time | 4 h 8 min | 5 h 55 min | 47 min |
 | Finding families | 87 min | 6 min | 7 min |
 | Tree stage | 2 h 21 min | 5 h 25 min | 12 min |
 | Peak memory | 9.4 GiB | 13.9 GiB | 12.4 GiB |
 
-The GLIMPS v2 runs gave the same tree. The GLIMPS v1 tree differed from them at one hard-to-resolve branch inside the *E. coli*/*Shigella* group. At 15 genomes the two versions took about the same time (50 minutes each). GLIMPS v2's default tree stage is slower than v1's because its second IQ-TREE search is thorough. On this dataset that search found the same tree as the fast first search, which is why `--No_UFBoot` (skip the second search) gives the same tree in a fraction of the time.
+The GLIMPS v2 runs gave the same tree. The GLIMPS v1 tree differed from them at one hard-to-resolve branch inside the *E. coli*/*Shigella* group. At 15 genomes the two versions took about the same time (50 minutes each). GLIMPS v2's default tree stage is slower than v1's because its second IQ-TREE search is thorough. On this dataset that search found the same tree as the fast first search, which is why `--Fast_Phylogeny` (skip the second search) gives the same tree in a fraction of the time.
 
 ---
 
@@ -60,6 +60,7 @@ The first release since 0.8. The version number 2.0.0 was chosen so that it is n
 
 ### Large datasets (GLIMPS v2)
 
+- **The two quick tree options became one (20 December 2026).** GLIMPS v2 had two quick options that produced the same tree: `--No_UFBoot` (the quick search, then SH-aLRT support worked out on that tree) and, briefly, a `--Fast_Phylogeny` that ran a single quick search on its own. Measurements showed the searching second step never changed the tree the quick search found, so there is now a single quick option: `--Fast_Phylogeny`, which works the first way — a quick search, then SH-aLRT support scored on that tree, with no UFBoot and no thorough second search. The name now matches GLIMPS v1, where `--Fast_Phylogeny` is also the quick option. `--No_UFBoot` is retired; because the method itself did not change, a run that was interrupted while using it can still be resumed, with `--Fast_Phylogeny` in the command. The default and GLIMPS v1 are unchanged.
 - **`--No_UFBoot` (17 December 2026).** Skips the second, thorough IQ-TREE search. SH-aLRT supports are then computed on the tree from the fast first search. Tested on 50 genomes: same tree, total time 47 minutes instead of 5 h 55 min. You lose the UFBoot values, so this is an opt-in choice.
 - **[changes results] `--Fast_Phylogeny` in GLIMPS v2 now means `--No_UFBoot` (19 December 2026).** It used to skip IQ-TREE and give a FastTree-only tree. It now runs IQ-TREE's fast search with SH-aLRT supports, which on 50 genomes was about six times faster than FastTree alone and gave the same tree as the thorough search. In GLIMPS v1, `--Fast_Phylogeny` still means "FastTree only, skip RAxML". Resuming a v2 fast run that was started before this change is refused, so one run never mixes two tree methods.
 - **`--Fast_Phylogeny` in GLIMPS v2 is now a single quick IQ-TREE search (19 December 2026, later that day).** The entry above tied it to `--No_UFBoot`; the two are separate settings again. Fast phylogeny runs one IQ-TREE search — the quick first search, with SH-aLRT supports included — and stops there. `--No_UFBoot` is separate: it affects only the default two-stage run, where it skips UFBoot in the second search. The two can be combined; with Fast phylogeny there is no second search for `--No_UFBoot` to change. Checked on a 15-genome test dataset: the fast tree and every SH-aLRT value matched the previous fast mode exactly. In the GUI, "Skip UFBoot" is no longer switched on by Fast phylogeny. Resuming a v2 fast run that was started under the earlier same-day meaning is refused, so one run never mixes two tree methods.

@@ -41,7 +41,7 @@ def test_form_fields_refer_to_real_options():
 
 def test_new_round_options_are_exposed():
     fields = model.field_by_dest()
-    for dest in ("engine", "gpu", "Concordance", "No_UFBoot", "resume", "seed", "Alignment_Filtering",
+    for dest in ("engine", "gpu", "Concordance", "resume", "seed", "Alignment_Filtering",
                  "mmseqs", "iqtree", "Fast_Cluster", "Polymorphic"):
         assert dest in fields
 
@@ -54,7 +54,7 @@ def test_defaults_give_a_short_command_that_parses_to_cli_defaults():
     assert argv[:4] == ["-i", "/data/genomes", "-o", "/data/out"]
     args = _parse(values)
     assert args.engine == "modern" and args.Protein_Distribution == 0.8
-    assert not args.Concordance and not args.No_UFBoot and args.seed is None
+    assert not args.Concordance and args.seed is None
 
 
 @pytest.mark.parametrize("percent", range(1, 101))
@@ -63,9 +63,9 @@ def test_every_percentage_round_trips_through_the_cli(percent):
 
 
 def test_options_that_do_not_apply_are_never_passed():
-    values = _values(engine="legacy", Concordance=True, No_UFBoot=True, gpu=True, Polymorphic=True)
+    values = _values(engine="legacy", Concordance=True, gpu=True, Polymorphic=True)
     args = _parse(values)
-    assert args.engine == "legacy" and not args.Concordance and not args.No_UFBoot and not args.gpu
+    assert args.engine == "legacy" and not args.Concordance and not args.gpu
     assert args.Polymorphic  # legacy Trim mode applies it
     no_tree = _parse(_values(No_Tree=True, Concordance=True, Fast_Phylogeny=True, seed=7))
     assert no_tree.No_Tree and not no_tree.Concordance and not no_tree.Fast_Phylogeny and no_tree.seed is None
@@ -74,9 +74,9 @@ def test_options_that_do_not_apply_are_never_passed():
 
 
 def test_modern_options_are_passed():
-    args = _parse(_values(Concordance=True, No_UFBoot=True, gpu=True, seed=42, resume=True, Threads=3,
+    args = _parse(_values(Concordance=True, gpu=True, seed=42, resume=True, Threads=3,
                           mmseqs="/opt/mmseqs", iqtree="/opt/iqtree2"))
-    assert args.Concordance and args.No_UFBoot and args.gpu and args.resume
+    assert args.Concordance and args.gpu and args.resume
     assert args.seed == 42 and args.Threads == 3
     assert args.mmseqs == "/opt/mmseqs" and args.iqtree == "/opt/iqtree2"
 
@@ -102,7 +102,6 @@ def test_family_modes():
 def test_disabled_reasons():
     assert model.disabled_reason("Concordance", _values(engine="legacy")) == "GLIMPS v2 only"
     assert model.disabled_reason("Concordance", _values(No_Tree=True)) == "Tree building is off"
-    assert model.disabled_reason("No_UFBoot", _values(Fast_Phylogeny=True)) is None
     assert model.disabled_reason("Concordance", _values(Fast_Phylogeny=True)) is None
     assert model.disabled_reason("Max_Memory", _values(Fast_Phylogeny=True)) is None
     assert model.disabled_reason("POCP", _values(mode=model.MARKER)) == "Core-genome mode only"
@@ -160,10 +159,11 @@ def test_validate_warnings(tmp_path, monkeypatch):
     _all_tools_found(monkeypatch)
     out = tmp_path / "out"
     (out / "Data").mkdir(parents=True)
-    values = _values(Input_Directory=str(_genome_dir(tmp_path, 3)), Output_Directory=str(out), No_UFBoot=True)
+    values = _values(Input_Directory=str(_genome_dir(tmp_path, 3)), Output_Directory=str(out),
+                     Fast_Phylogeny=True)
     _, warnings = model.validate(values)
     text = " ".join(warnings)
-    assert "Only 3 genomes" in text and "replaced" in text and "SH-aLRT only" in text
+    assert "Only 3 genomes" in text and "replaced" in text and "SH-aLRT supports only" in text
     _, resumed = model.validate(dict(values, resume=True))
     assert any("Nothing to resume" in w for w in resumed)
 
@@ -252,7 +252,7 @@ def test_runner_default_command_runs_the_real_cli():
     run = model.PipelineRun(["--help"])
     events = _wait(run, timeout=60)
     out = "".join(t for tag, t in events if tag == "out")
-    assert run.returncode == 0 and "--No_UFBoot" in out and "--Concordance" in out
+    assert run.returncode == 0 and "--Fast_Phylogeny" in out and "--Concordance" in out
 
 
 # --- The window ----------------------------------------------------------------------------
@@ -327,39 +327,21 @@ def test_engine_shown_as_v1_v2():
     assert "--engine" not in model.build_argv(_values())  # v2 is the default
 
 
-def test_fast_phylogeny_no_longer_implies_skip_ufboot():
-    # BJ's directive 2026-12-19: the two are separate settings — Fast
-    # phylogeny fixes nothing about Skip UFBoot. A fast run still
-    # reports no UFBoot (its single search is SH-aLRT only).
-    assert model.implied_value("No_UFBoot", _values(Fast_Phylogeny=True)) is None
-    assert model.implied_value("No_UFBoot", _values(Fast_Phylogeny=True, engine="legacy")) is None
-    assert model.implied_value("No_UFBoot", _values()) is None
-    assert not model.uses_ufboot(_values(Fast_Phylogeny=True)) and model.uses_ufboot(_values())
-    assert not model.uses_ufboot(_values(No_UFBoot=True))
+def test_uses_ufboot_follows_the_tree_mode():
+    # The default v2 tree stage reports UFBoot; the fast mode reports
+    # SH-aLRT only, and v1 / no-tree runs never report UFBoot.
+    assert model.uses_ufboot(_values())
+    assert not model.uses_ufboot(_values(Fast_Phylogeny=True))
+    assert not model.uses_ufboot(_values(engine="legacy"))
+    assert not model.uses_ufboot(_values(No_Tree=True))
 
 
-def test_validate_warns_that_v2_fast_phylogeny_has_no_ufboot(tmp_path, monkeypatch):
+def test_validate_warns_that_v2_fast_phylogeny_lacks_ufboot(tmp_path, monkeypatch):
     _all_tools_found(monkeypatch)
     values = _values(Input_Directory=str(_genome_dir(tmp_path)), Output_Directory=str(tmp_path / "out"),
                      Fast_Phylogeny=True)
     _, warnings = model.validate(values)
     assert any("no UFBoot" in w for w in warnings)
-    assert not any("Skip UFBoot" in w for w in warnings)  # the setting itself is not claimed on
-
-
-def test_window_keeps_skip_ufboot_independent_of_fast_phylogeny(app):
-    row = app.rows["No_UFBoot"]
-    app.rows["Fast_Phylogeny"].var.set(True)
-    app.refresh()
-    assert not row.var.get() and row.widgets[0].instate(["!disabled"])
-    assert row.reason.cget("text") == ""
-    assert app.read_values()["No_UFBoot"] is False
-    row.var.set(True)  # the user can still choose it alongside Fast phylogeny
-    app.refresh()
-    assert app.read_values()["No_UFBoot"] is True
-    app.rows["Fast_Phylogeny"].var.set(False)
-    app.refresh()
-    assert row.var.get() and row.widgets[0].instate(["!disabled"])
 
 
 def test_sidebar_shows_the_selected_version(app):

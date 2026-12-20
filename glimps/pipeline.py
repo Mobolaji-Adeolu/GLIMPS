@@ -227,8 +227,8 @@ def build_parser():
         default=False,
         required=False,
         help="Fast tree. GLIMPS v1: skips the RAxML step after FastTree (FastTree tree, SH-like "
-             "supports). GLIMPS v2: a single IQ-TREE fast search (--fast) with SH-aLRT supports — "
-             "no UFBoot and no second search",
+             "supports). GLIMPS v2: the fast IQ-TREE search (--fast), then SH-aLRT supports "
+             "scored on that tree — no UFBoot and no thorough second search",
     )
     arguments.add_argument(
         "--No_Tree",
@@ -385,18 +385,6 @@ def build_parser():
              "Final_Tree.nwk is unchanged. Default off",
     )
     arguments.add_argument(
-        "--No_UFBoot",
-        action="store_true",
-        default=False,
-        required=False,
-        help="GLIMPS v2 only, for large trees: skip UFBoot and the second IQ-TREE "
-             "search. SH-aLRT is computed on the stage 1 (--fast) tree held fixed, so the "
-             "final tree is the stage 1 tree. Much faster (the second search is most of "
-             "the tree stage's time); UFBoot also tends towards 100%% on long supermatrices. "
-             "Pair it with --Concordance for a second, discordance-aware measure. "
-             "Final_Tree.nwk labels are then single SH-aLRT values. Default off",
-    )
-    arguments.add_argument(
         "--Max_Memory",
         type=check_memory_limit,
         default="",
@@ -525,16 +513,19 @@ def _Input_Checksums(Input_Directory):
 
 def _Manifest_Fast_Phylogeny(config):
     """--Fast_Phylogeny's manifest value. On the modern engine the flag
-    is its own tree method (a single IQ-TREE stage 1 search with
-    SH-aLRT; BJ's directive 2026-12-19), so a modern fast run records
-    a distinct value: a run interrupted under an earlier meaning of
-    the flag (True for the FastTree era, "iqtree-no-ufboot" for the
-    short-lived round-6 rewrite that ran the flag as --No_UFBoot) is
-    refused on resume rather than finished with a different tree
-    method. Legacy and flag-off runs record the old values, so their
-    resumes are unaffected."""
+    selects its own tree method (the two-stage SH-aLRT-only run), so a
+    modern fast run records a distinct value, "iqtree-no-ufboot": the
+    method identifier the retired SH-aLRT-only flag recorded, kept
+    because the method is unchanged (BJ's merge, 2026-12-20), so runs
+    interrupted under that flag — and under the round-6 rewrite that
+    recorded the same value — resume under --Fast_Phylogeny. A run
+    interrupted under the flag's other meanings (True for the
+    FastTree era, "iqtree-stage1" for the single-search variant of
+    2026-12-20) is refused on resume rather than finished with a
+    different tree method. Legacy and flag-off runs record the old
+    values, so their resumes are unaffected."""
     if config.Fast_Phylogeny and config.Engine == "modern":
-        return "iqtree-stage1"
+        return "iqtree-no-ufboot"
     return config.Fast_Phylogeny
 
 
@@ -558,7 +549,6 @@ def _Run_Manifest(config):
         "no_tree": config.No_Tree,
         "polymorphic": config.Polymorphic,
         "concordance": config.Concordance,
-        "no_ufboot": config.No_UFBoot,
         "gpu": config.GPU,
         "seed": config.Seed,
         "inputs": _Input_Checksums(config.Input_Directory),
@@ -593,13 +583,22 @@ _MANIFEST_ADVISORY_KEYS = ("tools",)
 # Fields added after manifests were first written: a manifest from an
 # older version lacks them and is read with these defaults, so a resume
 # across the upgrade is not refused for a field that was never set.
-_MANIFEST_DEFAULTS = {"no_ufboot": False}
+# (No field currently needs a default.)
+_MANIFEST_DEFAULTS = {}
 
 
 def _Manifest_Mismatches(Stored, Current):
     """Names of the manifest fields on which Stored and Current
     disagree (the input checksums are compared as a whole). Advisory
     fields (tool fingerprints) are excluded: see _Tool_Changes."""
+    if Stored.get("no_ufboot") and not Stored.get("fast_phylogeny"):
+        # A run interrupted under the retired SH-aLRT-only flag
+        # (2026-12-17 to 2026-12-20) recorded that flag, not a
+        # fast-method marker. Its method is --Fast_Phylogeny now,
+        # which records "iqtree-no-ufboot": compare the stored run as
+        # that method, so it resumes under the new name — and is
+        # still refused for any other mode.
+        Stored = dict(Stored, fast_phylogeny="iqtree-no-ufboot")
     Mismatches = []
     for Key, Value in Current.items():
         if Key in _MANIFEST_ADVISORY_KEYS:
@@ -634,7 +633,7 @@ class _StageTracker:
 
     ORDER = ("input_processing", "family_identification", "alignment",
              "filtering_concatenation", "iqtree_stage1", "iqtree_stage2",
-             "iqtree_fast", "tree", "concordance")
+             "tree", "concordance")
 
     def __init__(self, Log_Dir):
         self.Marker_Dir = os.path.join(Log_Dir, "Stage_Markers")
@@ -748,8 +747,7 @@ def Required_Tools(deps):
     - Tree tools follow the tree stage that will run: FastTree alone
       under legacy --Fast_Phylogeny, FastTree + RAxML for the legacy
       engine, IQ-TREE 2 for the modern engine (with or without
-      --Fast_Phylogeny, which there is a single stage 1 search), none
-      under --No_Tree.
+      --Fast_Phylogeny), none under --No_Tree.
 
     A namespace that does not describe a recognisable run (no valid
     engine attribute — e.g. a bare test namespace) demands the full
@@ -2950,7 +2948,8 @@ def _Tree_Has_Support_Labels(Newick, Fields=2):
                 if Fields == 2 and "/" not in Label:
                     return False
                 if Fields == 1 and not _Is_Number(Label):
-                    # --No_UFBoot trees carry one SH-aLRT value per node.
+                    # SH-aLRT-only trees (the fast mode's) carry one
+                    # SH-aLRT value per node.
                     return False
                 Found = True
         else:
@@ -2997,7 +2996,7 @@ def _Remove_IQTree_Prefix_Files(Tree_Dir, Prefix_Name):
 
 
 def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=None,
-               Tracker=None, Resume=False, No_UFBoot=False, Max_Memory=""):
+               Tracker=None, Resume=False, Fast_Phylogeny=False, Max_Memory=""):
     """Builds the modern-engine tree with a two-stage IQ-TREE 2 run.
 
     Phase 4 introduced Run_IQTree as a single full search seeded from
@@ -3015,7 +3014,7 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
     no support values: review round 3 (2026-12-17) dropped its
     --alrt 1000, whose labels were stripped before stage 2 seeding
     and never reported. Supports come from stage 2 — the seeded
-    support search below, or, under --No_UFBoot, a fixed-tree
+    support search below, or, under --Fast_Phylogeny, a fixed-tree
     --alrt 1000 scoring of the stage 1 tree (-te, no second search).
     The model is
     LG+F+G4, superseding the Phase 6 reassessment's LG+F+I+G4: the
@@ -3105,15 +3104,16 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
            "-s", Input_Alignment,
            "-m", "LG+F+G4{" + Alpha + "}",
            ]
-    # --No_UFBoot (review round 3, 2026-12-17): no second tree search.
-    # SH-aLRT is scored on the stage 1 tree held fixed (-te). Dropping
-    # -B alone saved 0-5% (24/48 simulated taxa: 98->99 s, 226->215 s),
-    # because the ML search's 100 unsuccessful iterations, not UFBoot,
-    # are the cost. In 7 of 7 simulated sets (24-48 taxa) the stage 1
-    # --fast tree was identical to the stage 2 search tree (logL within
-    # 0.001), and SH-aLRT on the fixed tree took 1-2 s instead of
-    # 70-240 s.
-    if No_UFBoot:
+    # --Fast_Phylogeny (review round 3, 2026-12-17, as a separate
+    # SH-aLRT-only flag; BJ's merge 2026-12-20 gave the method this
+    # name): no second tree search. SH-aLRT is scored on the stage 1
+    # tree held fixed (-te). Dropping -B alone saved 0-5% (24/48
+    # simulated taxa: 98->99 s, 226->215 s), because the ML search's
+    # 100 unsuccessful iterations, not UFBoot, are the cost. In 7 of 7
+    # simulated sets (24-48 taxa) the stage 1 --fast tree was
+    # identical to the stage 2 search tree (logL within 0.001), and
+    # SH-aLRT on the fixed tree took 1-2 s instead of 70-240 s.
+    if Fast_Phylogeny:
         cmd += ["-te", Stripped_Tree]
     else:
         cmd += ["-t", Stripped_Tree, "-B", "1000"]
@@ -3123,8 +3123,8 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
             "--prefix", Prefix,
             "-redo"  # must stay last: a checkpoint continuation drops it
             ]
-    Support_Fields = 1 if No_UFBoot else 2
-    _Report_Memory_Estimate(Stage1_Prefix + ".log", Max_Memory, Output, No_UFBoot=No_UFBoot)
+    Support_Fields = 1 if Fast_Phylogeny else 2
+    _Report_Memory_Estimate(Stage1_Prefix + ".log", Max_Memory, Output, Fast_Phylogeny=Fast_Phylogeny)
     Stage2_State = Tracker.Read("iqtree_stage2") if Resume else None
     Stage2_Skipped = False
     if Stage2_State is not None and os.path.exists(Output_Tree):
@@ -3161,7 +3161,7 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
         Final_Newick = In_Tree.read()
     if not _Tree_Has_Support_Labels(Final_Newick, Support_Fields):
         raise PipelineError("\nIQ-TREE Error: the stage 2 treefile carries no " +
-                            ("SH-aLRT" if No_UFBoot else "SH-aLRT/UFBoot") +
+                            ("SH-aLRT" if Fast_Phylogeny else "SH-aLRT/UFBoot") +
                             " support labels — the support run did not complete (interrupted?). Check Logs.\n")
     if Tracker is not None and not Stage2_Skipped:
         Tracker.Mark("iqtree_stage2", {})
@@ -3187,102 +3187,6 @@ def _Write_Final_Tree(Output_Tree, GLIMPSe_Output_Dir):
     Tree.ladderize(ascending=False)
     with open(os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk"), "w") as Out_Tree:
         Out_Tree.write(Tree.as_string(schema='newick'))
-
-
-def _IQTree_Fast_Command(IQTree, Input_Alignment, Seed_IQ, Threads, Prefix, Max_Memory=""):
-    """The GLIMPS v2 --Fast_Phylogeny command (BJ's directive
-    2026-12-19): stage 1's --fast search WITH its SH-aLRT supports —
-    the Phase 6 benchmark's A7 arm. Kept as a separate builder so
-    tests can assert its exact shape. --fast cannot be combined with
-    -B (UFBoot) in IQ-TREE, so this mode never emits it."""
-    return [IQTree,
-            "-s", Input_Alignment,
-            "-m", "LG+F+G4",
-            "--fast",
-            "--alrt", "1000",
-            "--seed", str(Seed_IQ),
-            "-T", str(Threads)] + _Memory_Args(Max_Memory) + [
-            "--prefix", Prefix,
-            "-redo"
-            ]
-
-
-def Run_IQTree_Fast(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output,
-                    Seed=None, Tracker=None, Resume=False, Max_Memory=""):
-    """Builds the modern-engine tree under --Fast_Phylogeny with ONE
-    IQ-TREE invocation — the stage 1 fast search with SH-aLRT scored
-    on its own tree (BJ's directive 2026-12-19):
-
-        iqtree2 -s <supermatrix> -m LG+F+G4 --fast --alrt 1000
-
-    This is the Phase 6 benchmark's A7 configuration (15-taxon
-    supermatrix: 120 s, ΔlogL 0 and RF 0 against the full search,
-    2026-12-16). The round-6 rewrite earlier the same day ran this
-    flag as the --No_UFBoot two-stage path instead; BJ separated the
-    settings again: --Fast_Phylogeny is this single search, and
-    --No_UFBoot is a separate setting that only removes UFBoot from
-    the default path's stage 2. No fitted-alpha parsing and no
-    fixed-tree second step happen here, and --fast cannot produce
-    UFBoot, so -B is never emitted. The tree carries single SH-aLRT
-    labels, checked before success is declared — IQ-TREE writes the
-    treefile before the support analysis, so existence proves nothing
-    (see _Tree_Has_Support_Labels).
-
-    The final tree keeps the established path IQTree.treefile, so
-    downstream consumers (Final_Tree.nwk, --Concordance, which reads
-    this run's IQTree.iqtree for its fitted alpha) are unchanged.
-    --Max_Memory's -mem applies to this single invocation. The memory
-    estimate is printed from this run's log at the fixed-tree rate
-    (716 B — the run holds no UFBoot replicate data), exactly as the
-    round-6 fast path printed it. Resume uses the "iqtree_fast" stage
-    marker: a completed fast run is skipped; an interrupted one
-    simply reruns (the search is the fast path by design, and -redo
-    restarts it cleanly). Returns an info dict for the Pipeline Log."""
-    Input_Alignment = os.path.join(Concatenated_Dir, "Concatenated_Alignment.fasta")
-    Prefix = os.path.join(Tree_Dir, "IQTree")
-    Output_Tree = Prefix + ".treefile"
-    Resume = bool(Resume and Tracker is not None)
-    Fast_State = Tracker.Read("iqtree_fast") if Resume else None
-    if Fast_State is not None and os.path.exists(Output_Tree) and os.path.getsize(Output_Tree) > 0:
-        with open(Output_Tree, "r") as In_Tree:
-            if _Tree_Has_Support_Labels(In_Tree.read(), 1):
-                Output.write("IQ-TREE fast search already complete (resume); skipping.\n")
-                _Report_Memory_Estimate(Prefix + ".log", Max_Memory, Output, No_UFBoot=True)
-                _Write_Final_Tree(Output_Tree, GLIMPSe_Output_Dir)
-                return {"Tool": "IQ-TREE", "Seed": Fast_State.get("seed"),
-                        "Command": "Fast (stage 1 only): " + Fast_State.get("command", "")}
-    if Tracker is not None:
-        Tracker.Invalidate_From("iqtree_fast")
-    _Remove_IQTree_Prefix_Files(Tree_Dir, "IQTree")
-    Seed_IQ = Seed if Seed is not None else random.randrange(1, 100000)
-    cmd = _IQTree_Fast_Command(IQTree, Input_Alignment, Seed_IQ, Threads, Prefix,
-                               Max_Memory=Max_Memory)
-    IQTree_Output = ""
-    try:
-        Fast_Proc = subprocess.Popen(cmd, stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True)
-        IQTree_Output = Fast_Proc.communicate()[0]
-        if Fast_Proc.returncode != 0:
-            raise subprocess.CalledProcessError(Fast_Proc.returncode, str(cmd), str(IQTree_Output))
-        if not os.path.exists(Output_Tree) or os.path.getsize(Output_Tree) == 0:
-            raise subprocess.CalledProcessError(1, str(cmd), str(IQTree_Output))
-        with open(os.path.join(Log_Dir, "IQTree.txt"), "w") as IQTree_Log:
-            IQTree_Log.write(IQTree_Output)
-            IQTree_Log.write("\nIQ-TREE fast (stage 1 only) command: " + " ".join(cmd) + "\n")
-    except (subprocess.CalledProcessError, OSError):
-        with open(os.path.join(Log_Dir, "IQTree.txt"), "w") as IQTree_Log:
-            IQTree_Log.write(IQTree_Output)
-        raise PipelineError("\nIQ-TREE Error. Check Logs.\n")
-    with open(Output_Tree, "r") as In_Tree:
-        Final_Newick = In_Tree.read()
-    if not _Tree_Has_Support_Labels(Final_Newick, 1):
-        raise PipelineError("\nIQ-TREE Error: the fast-search treefile carries no SH-aLRT " +
-                            "support labels — the support run did not complete (interrupted?). Check Logs.\n")
-    _Report_Memory_Estimate(Prefix + ".log", Max_Memory, Output, No_UFBoot=True)
-    if Tracker is not None:
-        Tracker.Mark("iqtree_fast", {"seed": Seed_IQ, "command": " ".join(cmd)})
-    _Write_Final_Tree(Output_Tree, GLIMPSe_Output_Dir)
-    return {"Tool": "IQ-TREE", "Seed": Seed_IQ,
-            "Command": "Fast (stage 1 only): " + " ".join(cmd)}
 
 
 def _IQTree_Stage1_Command(IQTree, Input_Alignment, Seed_IQ, Threads, Stage1_Prefix, Max_Memory=""):
@@ -3351,11 +3255,12 @@ IQTREE_BYTES_PER_PATTERN_TAXON = 805
 # Used for the printed guidance only.
 IQTREE_PEAK_OVER_CAP = 1.08
 
-# --No_UFBoot: stage 2 is a fixed-tree SH-aLRT evaluation and never
-# holds UFBoot's replicate data. Calibrated on mod50nouf (2026-12-18:
-# 11,675.7 MiB peak for the same 48 x 356,462 patterns; the 805 B
-# figure printed 13,135.6 MiB, 12.5% high). 805 / 1.125 = 716.
-IQTREE_BYTES_PER_PATTERN_TAXON_NO_UFBOOT = 716
+# --Fast_Phylogeny: stage 2 is a fixed-tree SH-aLRT evaluation and
+# never holds UFBoot's replicate data. Calibrated on mod50nouf
+# (2026-12-18: 11,675.7 MiB peak for the same 48 x 356,462 patterns;
+# the 805 B figure printed 13,135.6 MiB, 12.5% high). 805 / 1.125 =
+# 716.
+IQTREE_BYTES_PER_PATTERN_TAXON_FAST = 716
 
 
 def _Memory_Args(Max_Memory):
@@ -3386,11 +3291,12 @@ def _Parse_Alignment_Shape(Log_Text):
     return (int(Match.group(1)), int(Match.group(2))) if Match else None
 
 
-def _Report_Memory_Estimate(Stage1_Log, Max_Memory, Output, No_UFBoot=False):
+def _Report_Memory_Estimate(Stage1_Log, Max_Memory, Output, Fast_Phylogeny=False):
     """Prints IQ-TREE stage 2's expected peak memory after stage 1, and
     a warning with a suggested --Max_Memory when it exceeds the memory
     available. Advisory only: the run continues either way. With
-    --No_UFBoot the lower fixed-tree rate is used (no UFBoot storage)."""
+    --Fast_Phylogeny the lower fixed-tree rate is used (no UFBoot
+    storage)."""
     try:
         with open(Stage1_Log, "r", errors="replace") as Log_File:
             Shape = _Parse_Alignment_Shape(Log_File.read())
@@ -3399,7 +3305,7 @@ def _Report_Memory_Estimate(Stage1_Log, Max_Memory, Output, No_UFBoot=False):
     if Shape is None:
         return None
     Taxa, Patterns = Shape
-    Rate = IQTREE_BYTES_PER_PATTERN_TAXON_NO_UFBOOT if No_UFBoot else IQTREE_BYTES_PER_PATTERN_TAXON
+    Rate = IQTREE_BYTES_PER_PATTERN_TAXON_FAST if Fast_Phylogeny else IQTREE_BYTES_PER_PATTERN_TAXON
     Estimate = max(Taxa - 2, 1) * Patterns * Rate
     Available = _Available_Memory_Bytes()
     Output.write("IQ-TREE memory estimate: %.1f GB for %d genomes x %d distinct patterns%s.\n"
@@ -3504,7 +3410,7 @@ def _Merge_Concordance_Trees(GCF_Newick, SCF_Newick, Support_Fields=2):
     an error rather than a silently mismatched merge.
 
     Support_Fields is the number of support values before gCF: 2
-    (SH-aLRT/UFBoot) normally, 1 under --No_UFBoot, giving
+    (SH-aLRT/UFBoot) normally, 1 under --Fast_Phylogeny, giving
     SH-aLRT/gCF/sCF labels."""
     GCF_Clades = _Clade_Labels(GCF_Newick)
     SCF_Clades = _Clade_Labels(SCF_Newick)
@@ -3981,8 +3887,6 @@ class PipelineConfig:
     # (stage-level resume). Both default off.
     Concordance: bool = False
     Resume: bool = False
-    # Review round 3 (2026-12-17), appended for the same reason.
-    No_UFBoot: bool = False
     # 2026-12-18, appended for the same reason.
     Max_Memory: str = ""
 
@@ -4049,18 +3953,17 @@ def Core_Pipeline(*args, **kwargs):
     GPU = config.GPU
     Concordance = config.Concordance
     Resume = config.Resume
-    No_UFBoot = config.No_UFBoot
     Max_Memory = config.Max_Memory
     Output = GLIMPS_Writer(stdout_messenger, stderr_messenger)
     Pipeline_Start = time.time()
-    # BJ's directive 2026-12-19 (later that day, replacing the round-6
-    # rewrite that ran the flag as --No_UFBoot): on the modern engine
-    # --Fast_Phylogeny is its own mode — a single IQ-TREE stage 1
-    # search with SH-aLRT (Run_IQTree_Fast) — and --No_UFBoot is a
-    # separate setting that only removes UFBoot from the default
-    # path's stage 2. The two combine freely: with --Fast_Phylogeny
-    # there is no stage 2 for --No_UFBoot to act on. Legacy
-    # --Fast_Phylogeny (FastTree, no RAxML) is unchanged.
+    # BJ's merge (2026-12-20): on the modern engine --Fast_Phylogeny
+    # is the quick tree mode — the two-stage run whose stage 2 scores
+    # SH-aLRT on the stage 1 tree instead of searching (Run_IQTree's
+    # fixed-tree variant). The method began as a separate SH-aLRT-only
+    # flag (review round 3, 2026-12-17); BJ retired that flag and
+    # gave the method this name, for consistency with the legacy
+    # engine, whose --Fast_Phylogeny (FastTree, no RAxML) is
+    # unchanged.
     if Concordance:
         # Phase 7: concordance factors are a modern-engine add-on to
         # the IQ-TREE tree stage; refuse the combinations that cannot
@@ -4069,12 +3972,6 @@ def Core_Pipeline(*args, **kwargs):
             raise PipelineError("\n--Concordance is only available with GLIMPS v2 (--engine v2); GLIMPS v1 does not produce concordance factors.\n")
         if No_Tree:
             raise PipelineError("\n--Concordance requires the GLIMPS v2 IQ-TREE tree stage; it cannot be combined with --No_Tree.\n")
-    if No_UFBoot:
-        # The flag only changes the modern IQ-TREE support search.
-        if Engine != "modern":
-            raise PipelineError("\n--No_UFBoot is only available with GLIMPS v2 (--engine v2); GLIMPS v1 reports RAxML SH-like supports.\n")
-        if No_Tree:
-            raise PipelineError("\n--No_UFBoot requires the GLIMPS v2 IQ-TREE tree stage; it cannot be combined with --No_Tree.\n")
     if Max_Memory and (Engine != "modern" or No_Tree):
         raise PipelineError("\n--Max_Memory caps IQ-TREE's memory, so it needs the GLIMPS v2 IQ-TREE tree stage.\n")
     # Phase 7 --resume: verify (or write) the run manifest before any
@@ -4322,20 +4219,12 @@ def Core_Pipeline(*args, **kwargs):
             # branch above, and for --Concordance.
             FastTree_Time = 0
             IQTree_Start = time.time()
+            Output.write("Building tree using IQ-TREE (two-stage search)...\n")
             if Fast_Phylogeny:
-                Output.write("Building tree using IQ-TREE (fast stage 1 search)...\n")
-                Output.write("Branch supports: SH-aLRT only (--Fast_Phylogeny: single IQ-TREE "
-                             "fast search, no UFBoot).\n")
-                Tree_Info = Run_IQTree_Fast(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir,
-                                            GLIMPSe_Output_Dir, Output, Seed=Seed, Tracker=Tracker,
-                                            Resume=Resume_Active, Max_Memory=Max_Memory)
-            else:
-                Output.write("Building tree using IQ-TREE (two-stage search)...\n")
-                if No_UFBoot:
-                    Output.write("Branch supports: SH-aLRT only (--No_UFBoot).\n")
-                Tree_Info = Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output,
-                                       Seed=Seed, Tracker=Tracker, Resume=Resume_Active, No_UFBoot=No_UFBoot,
-                                       Max_Memory=Max_Memory)
+                Output.write("Branch supports: SH-aLRT only (--Fast_Phylogeny).\n")
+            Tree_Info = Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output,
+                                   Seed=Seed, Tracker=Tracker, Resume=Resume_Active, Fast_Phylogeny=Fast_Phylogeny,
+                                   Max_Memory=Max_Memory)
             RAxML_Time = time.time() - IQTree_Start
             Output.write("Final phylogenetic tree completed.\n")
         else:
@@ -4374,7 +4263,7 @@ def Core_Pipeline(*args, **kwargs):
             Concordance_Info = Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins,
                                                Genome_Dictionary, FastTree, IQTree, Threads, Log_Dir, Output,
                                                Use_Raw=No_Trim, Seed=Seed,
-                                               Support_Fields=1 if (No_UFBoot or Fast_Phylogeny) else 2,
+                                               Support_Fields=1 if Fast_Phylogeny else 2,
                                                Max_Memory=Max_Memory)
             Tracker.Mark("concordance", {"gene_trees": Concordance_Info["Gene_Trees"]})
             Output.write("Concordance factors computed from %d gene trees.\n" % Concordance_Info["Gene_Trees"])
@@ -4436,7 +4325,7 @@ def main():
             Threads=Threads, stdout_messenger=stdout_messenger,
             stderr_messenger=stderr_messenger, Seed=args.seed,
             Engine=args.engine, MMseqs=MMseqs, IQTree=IQTree, GPU=args.gpu,
-            Concordance=args.Concordance, Resume=args.resume, No_UFBoot=args.No_UFBoot,
+            Concordance=args.Concordance, Resume=args.resume,
             Max_Memory=args.Max_Memory)
         Core_Pipeline(config)
     except PipelineError as err:
