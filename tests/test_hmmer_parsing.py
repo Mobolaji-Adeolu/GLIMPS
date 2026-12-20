@@ -1,6 +1,6 @@
 """Phase 2 item 5: realistic HMMER output fixtures for the parsers.
 
-PORTING_NOTES blocker 4: the JACKHMMER/HMMSEARCH parsing loops were
+CHANGELOG.md: the JACKHMMER/HMMSEARCH parsing loops were
 only covered for empty output, because the parsers read the hit's
 sequence ID from fixed columns (line[60:90]) of the HMMER3 hit table.
 These fixtures reproduce that layout: the 10-digit GLIMPS protein ID
@@ -10,7 +10,7 @@ Phase 3 item 2 replaced the fixed-column slicing with the field-based
 _gp._hmmer_hit_target_id_ parser. These fixtures remain the
 characterisation baseline: the field-based parser must produce
 identical results on them (and did on fresh real HMMER 3.4 output —
-see PHASE3_NOTES.md).
+see CHANGELOG.md).
 """
 import os
 from unittest import mock

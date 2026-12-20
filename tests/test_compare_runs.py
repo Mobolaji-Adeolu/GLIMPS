@@ -1,6 +1,6 @@
 """scripts/compare_runs.py (2026-12-18): reads finished GLIMPS output
 folders and reports stage 1 vs stage 2 trees, how stage 2 stopped,
-IQ-TREE's RAM notes, support counts, and modern-vs-legacy agreement."""
+IQ-TREE's RAM notes, support counts, and GLIMPS v2-vs-v1 agreement."""
 import os
 import subprocess
 import sys
@@ -44,12 +44,12 @@ def test_same_trees_and_legacy_brackets(tmp_path):
     assert "stage 2: 150 MB" in out
     assert "SH-aLRT >= 80: 2 | UFBoot >= 95: 2 | both: 2" in out
     assert "NO support labels" in out and ">= 80: 2" in out  # read from RAxML's bracketed file
-    assert "RF distance 0" in out.split("6. Modern vs legacy")[1]
+    assert "RF distance 0" in out.split("6. GLIMPS v2 vs GLIMPS v1")[1]
 
 
 def test_different_trees_are_reported(tmp_path):
     stage1 = "((A:1,B:1):1,(C:1,D:1):1,(E:1,F:1):1);\n"
     stage2 = "((A:1,C:1)90/96:1,(B:1,D:1)85/97:1,(E:1,F:1)99/100:1);\n"
     _modern(str(tmp_path / "mod"), stage1, stage2)
-    out = _run("--modern", str(tmp_path / "mod"))
+    out = _run("--v2", str(tmp_path / "mod"))  # the older --modern name is used in the test above
     assert "DIFFERENT topology" in out and "only in stage 2" in out

@@ -31,7 +31,7 @@ import GLIMPS_Pipeline as gp
 # --- CLI / config plumbing ---------------------------------------------------
 def test_check_arguments_engine_defaults(monkeypatch):
     # No --engine on the command line resolves to the modern engine
-    # (default switched 2026-12-14, BJ's decision — PHASE4_NOTES
+    # (default switched 2026-12-14, BJ's decision — CHANGELOG.md
     # Item 6).
     monkeypatch.setattr(sys, "argv", ["prog", "-i", "in_dir", "-o", "out_dir"])
     args = gp.check_arguments()
@@ -303,7 +303,7 @@ def test_merge_round_cpu_command_sequence(tmp_path):
 
 
 def test_merge_round_gpu_command_sequence(tmp_path):
-    """GPU mode (BJ's RTX 5070 Ti validation failure, PHASE4_NOTES
+    """GPU mode (BJ's RTX 5070 Ti validation failure, CHANGELOG.md
     item 2): the GPU prefilter rejects unpadded createdb databases,
     so both DBs are padded with makepaddedseqdb after createdb and
     the search and convertalis use the padded DBs; --gpu 1 is passed
@@ -349,7 +349,7 @@ def _gpu_failing_merge_run(calls, hits_text):
 
 
 def test_merge_round_gpu_search_failure_falls_back_to_cpu(tmp_path, out):
-    """GPU search failure (PHASE4_NOTES item 2, second validation
+    """GPU search failure (CHANGELOG.md, second validation
     round): the Bioconda build's libmarv PSSM kernels have no image
     for BJ's Blackwell GPU, so the GPU prefilter aborts. The round
     must retry its search once on CPU — original unpadded DBs, no

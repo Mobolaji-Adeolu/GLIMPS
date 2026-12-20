@@ -4,7 +4,7 @@
 # GLIMPS container image to GHCR. It takes effect only when it
 # exists at .github/workflows/container.yml in the repository.
 # It is kept under packaging/ because the project's GitHub App
-# cannot create workflow files; per PHASE5_NOTES.md (Item 4)
+# cannot create workflow files; per CHANGELOG.md (Item 4)
 # it is added via the GitHub web UI when BJ chooses (parked
 # 2026-12-14 with the other release actions).
 #

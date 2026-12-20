@@ -14,4 +14,4 @@ deliberately light (no submodule imports) so that importing
 ``glimps`` never pulls in tkinter or the pipeline's dependencies.
 """
 
-__version__ = "0.8.1.dev0"
+__version__ = "2.0.0"

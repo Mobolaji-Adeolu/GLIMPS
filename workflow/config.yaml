@@ -5,7 +5,7 @@
 # skipped on re-invocation, interrupted runs are restarted
 # cleanly (GLIMPS recreates its output directory at startup),
 # and a provenance manifest is written per batch. See
-# PHASE5_NOTES.md (Item 5) for the granularity this provides
+# CHANGELOG.md (Item 5) for the granularity this provides
 # and its limits (the GLIMPS CLI is monolithic; stages inside a
 # run are not separate rules).
 #
@@ -40,7 +40,7 @@ glimps_cmd: "glimps"
 runs:
   example:
     input_dir: "path/to/protein_fastas"   # one protein FASTA per genome
-    engine: modern                        # modern | legacy
+    engine: v2                            # v2 (GLIMPS v2) | v1 (GLIMPS v1); modern/legacy also accepted
     seed: 42
     threads: 4
     matrices: ["--PAMatrix", "--POCP", "--AAI"]

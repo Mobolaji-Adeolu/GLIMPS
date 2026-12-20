@@ -100,7 +100,7 @@ def test_family_modes():
 
 
 def test_disabled_reasons():
-    assert model.disabled_reason("Concordance", _values(engine="legacy")) == "Modern engine only"
+    assert model.disabled_reason("Concordance", _values(engine="legacy")) == "GLIMPS v2 only"
     assert model.disabled_reason("Concordance", _values(No_Tree=True)) == "Tree building is off"
     assert model.disabled_reason("No_UFBoot", _values(Fast_Phylogeny=True)) == "On with Fast phylogeny"
     assert model.disabled_reason("Concordance", _values(Fast_Phylogeny=True)) is None
@@ -293,7 +293,7 @@ def test_window_builds_every_field_and_previews_the_command(app):
 def test_window_greys_out_options_that_do_not_apply(app):
     app.rows["engine"].var.set("legacy")
     app.refresh()
-    assert app.rows["Concordance"].reason.cget("text") == "Modern engine only"
+    assert app.rows["Concordance"].reason.cget("text") == "GLIMPS v2 only"
     assert app.rows["Concordance"].widgets[0].instate(["disabled"])
     assert "--Concordance" not in app.command_var.get()
     app.rows["engine"].var.set("modern")
@@ -317,3 +317,59 @@ def test_window_runs_and_reports(app, tmp_path, monkeypatch):
     assert ":::PIPELINE PREPERATION:::" in log and "a warning" in log
     assert app.stage_index == len(app.run_stages) - 1
     assert os.path.exists(tmp_path / "settings.json")  # settings saved on run
+
+
+def test_engine_shown_as_v1_v2():
+    # GLIMPS v1 / v2 naming (2026-12-20): the form and the command use the new names.
+    assert dict(model.field_by_dest()["engine"].choices) == {"modern": "GLIMPS v2", "legacy": "GLIMPS v1"}
+    argv = model.build_argv(_values(engine="legacy"))
+    assert argv[argv.index("--engine") + 1] == "v1"
+    assert "--engine" not in model.build_argv(_values())  # v2 is the default
+
+
+def test_fast_phylogeny_implies_skip_ufboot_in_v2_only():
+    assert model.implied_value("No_UFBoot", _values(Fast_Phylogeny=True)) is True
+    assert model.implied_value("No_UFBoot", _values(Fast_Phylogeny=True, engine="legacy")) is None
+    assert model.implied_value("No_UFBoot", _values()) is None
+    assert not model.uses_ufboot(_values(Fast_Phylogeny=True)) and model.uses_ufboot(_values())
+
+
+def test_validate_warns_that_v2_fast_phylogeny_skips_ufboot(tmp_path, monkeypatch):
+    _all_tools_found(monkeypatch)
+    values = _values(Input_Directory=str(_genome_dir(tmp_path)), Output_Directory=str(tmp_path / "out"),
+                     Fast_Phylogeny=True)
+    _, warnings = model.validate(values)
+    assert any("skips UFBoot" in w for w in warnings)
+
+
+def test_window_shows_implied_skip_ufboot_without_losing_the_choice(app):
+    row = app.rows["No_UFBoot"]
+    app.rows["Fast_Phylogeny"].var.set(True)
+    app.refresh()
+    assert row.var.get() and row.widgets[0].instate(["disabled"])
+    assert row.reason.cget("text") == "On with Fast phylogeny"
+    assert app.read_values()["No_UFBoot"] is False  # the user's own choice is kept
+    app.rows["Fast_Phylogeny"].var.set(False)
+    app.refresh()
+    assert not row.var.get() and row.widgets[0].instate(["!disabled"])
+
+
+def test_sidebar_shows_the_selected_version(app):
+    assert app.version_label.cget("text") == "GLIMPS v2"
+    app.rows["engine"].var.set("legacy")
+    app.refresh()
+    assert app.version_label.cget("text") == "GLIMPS v1"
+
+
+def test_pixel_sizes_follow_the_screen_scale(monkeypatch):
+    root = _tk_root()
+    from glimps import ui
+    try:
+        monkeypatch.setenv("GLIMPS_UI_SCALE", "2")
+        assert ui._ui_scale(root) == 2.0
+        monkeypatch.delenv("GLIMPS_UI_SCALE")
+        root.tk.call("tk", "scaling", 96.0 / 72.0 * 1.5)
+        if sys.platform != "darwin":
+            assert abs(ui._ui_scale(root) - 1.5) < 0.01  # Tk rounds scaling to whole DPI
+    finally:
+        root.destroy()

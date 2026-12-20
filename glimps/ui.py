@@ -35,6 +35,42 @@ import time
 from glimps import gui_model as model
 
 
+# --- Screen scaling -----------------------------------------------------------------
+# Tk sizes fonts in points, which follow the screen's DPI, but every other
+# size (padding, column widths, the window) is in pixels. On a high-DPI
+# screen those pixel sizes stayed small while the text grew, so labels
+# were cut off. _px() scales them by the same factor as the fonts.
+
+_SCALE = 1.0
+
+
+def _ui_scale(root):
+    """Pixel scale relative to a 96-DPI screen. GLIMPS_UI_SCALE (e.g. 1.5)
+    overrides it, for Linux desktops whose X server reports 96 DPI on a
+    high-DPI screen; it also scales the fonts."""
+    override = os.environ.get("GLIMPS_UI_SCALE", "").strip()
+    if override:
+        try:
+            value = min(4.0, max(0.75, float(override)))
+            root.tk.call("tk", "scaling", 96.0 / 72.0 * value)
+            return value
+        except (ValueError, tk.TclError):
+            pass
+    if sys.platform == "darwin":
+        return 1.0  # macOS already maps points to Retina pixels
+    try:
+        return max(1.0, float(root.tk.call("tk", "scaling")) / (96.0 / 72.0))
+    except (ValueError, tk.TclError):
+        return 1.0
+
+
+def _px(value):
+    """A pixel size (or a tuple of them) at the current screen scale."""
+    if isinstance(value, tuple):
+        return tuple(int(round(v * _SCALE)) for v in value)
+    return int(round(value * _SCALE))
+
+
 # --- Theme -----------------------------------------------------------------------
 
 class Theme:
@@ -68,7 +104,9 @@ class Theme:
                      "DejaVu Sans Mono", "Liberation Mono", "Courier New")
 
     def __init__(self, root):
+        global _SCALE
         self.root = root
+        _SCALE = self.scale = _ui_scale(root)
         available = set(tkfont.families(root))
         ui = next((f for f in self.UI_FAMILIES if f in available), "TkDefaultFont")
         mono = next((f for f in self.MONO_FAMILIES if f in available), "TkFixedFont")
@@ -78,7 +116,7 @@ class Theme:
         self.font_title = (ui, 17, "bold")
         self.font_h2 = (ui, 11, "bold")
         self.font_brand = (ui, 15, "bold")
-        self.font_mono = (mono, 9)
+        self.font_mono = (mono, 10)
         for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont"):
             try:
                 tkfont.nametofont(name).configure(family=ui, size=10)
@@ -108,17 +146,21 @@ class Theme:
         s.configure("H2.TLabel", background=self.SURFACE, font=self.font_h2)
         s.configure("Field.TLabel", background=self.SURFACE, font=self.font_bold)
         s.configure("Note.TLabel", background=self.SURFACE, foreground=self.MUTED, font=self.font_small)
-        s.configure("Reason.TLabel", background=self.SURFACE, foreground=self.FAINT,
-                    font=(self.font_small[0], self.font_small[1], "italic"))
+        # Reasons explain a greyed-out option, so they must stay readable:
+        # MUTED on white is 4.8:1 (FAINT italic was 2.6:1).
+        s.configure("Reason.TLabel", background=self.SURFACE, foreground=self.MUTED, font=self.font_small)
+        s.configure("Sep.TLabel", background=self.SURFACE, foreground=self.FAINT, font=self.font_small)
         s.configure("Brand.TLabel", background=self.SIDEBAR, foreground="#FFFFFF", font=self.font_brand)
         s.configure("BrandSub.TLabel", background=self.SIDEBAR, foreground=self.SIDEBAR_TEXT,
                     font=self.font_small)
+        s.configure("BrandVersion.TLabel", background=self.SIDEBAR_HOVER, foreground="#FFFFFF",
+                    font=self.font_small, padding=_px((8, 2)))
         s.configure("FooterLabel.TLabel", background=self.SURFACE, foreground=self.MUTED, font=self.font_small)
         for name, bg, fg in (("ChipOk.TLabel", self.SUCCESS_SOFT, self.SUCCESS),
                              ("ChipBad.TLabel", self.DANGER_SOFT, self.DANGER),
                              ("ChipOff.TLabel", self.NEUTRAL_SOFT, self.MUTED),
                              ("ChipRun.TLabel", self.ACCENT_SOFT, self.ACCENT)):
-            s.configure(name, background=bg, foreground=fg, font=self.font_small, padding=(8, 2))
+            s.configure(name, background=bg, foreground=fg, font=self.font_small, padding=_px((8, 2)))
         for name, fg in (("StepDone.TLabel", self.SUCCESS), ("StepActive.TLabel", self.ACCENT),
                          ("StepTodo.TLabel", self.FAINT), ("StepFail.TLabel", self.DANGER)):
             s.configure(name, background=self.SURFACE, foreground=fg, font=self.font_bold)
@@ -126,50 +168,50 @@ class Theme:
 
         # Navigation
         s.configure("Nav.TButton", background=self.SIDEBAR, foreground=self.SIDEBAR_TEXT, anchor="w",
-                    padding=(18, 9), borderwidth=0, relief="flat", font=self.font)
+                    padding=_px((18, 9)), borderwidth=0, relief="flat", font=self.font)
         s.map("Nav.TButton", background=[("active", self.SIDEBAR_HOVER)], foreground=[("active", "#FFFFFF")])
         s.configure("NavActive.TButton", background=self.SIDEBAR_HOVER, foreground="#FFFFFF", anchor="w",
-                    padding=(18, 9), borderwidth=0, relief="flat", font=self.font_bold)
+                    padding=_px((18, 9)), borderwidth=0, relief="flat", font=self.font_bold)
         s.map("NavActive.TButton", background=[("active", self.SIDEBAR_HOVER)])
 
         # Buttons
-        s.configure("TButton", background=self.SURFACE, foreground=self.TEXT, padding=(12, 5),
+        s.configure("TButton", background=self.SURFACE, foreground=self.TEXT, padding=_px((12, 5)),
                     borderwidth=1, relief="solid", bordercolor=self.BORDER)
         s.map("TButton", background=[("disabled", self.NEUTRAL_SOFT), ("active", self.NEUTRAL_SOFT)],
               foreground=[("disabled", self.FAINT)])
-        s.configure("Accent.TButton", background=self.ACCENT, foreground="#FFFFFF", padding=(20, 7),
+        s.configure("Accent.TButton", background=self.ACCENT, foreground="#FFFFFF", padding=_px((20, 7)),
                     borderwidth=0, font=self.font_bold)
         s.map("Accent.TButton", background=[("disabled", "#93B4F5"), ("active", self.ACCENT_HOVER)],
               foreground=[("disabled", "#F8FAFC")])
-        s.configure("Danger.TButton", background=self.SURFACE, foreground=self.DANGER, padding=(16, 6),
+        s.configure("Danger.TButton", background=self.SURFACE, foreground=self.DANGER, padding=_px((16, 6)),
                     bordercolor="#F3B4B4", borderwidth=1, relief="solid")
         s.map("Danger.TButton", background=[("active", self.DANGER_SOFT), ("disabled", self.NEUTRAL_SOFT)],
               foreground=[("disabled", self.FAINT)])
 
         # Inputs
-        s.configure("TEntry", fieldbackground=self.SURFACE, padding=(6, 4), bordercolor=self.BORDER)
+        s.configure("TEntry", fieldbackground=self.SURFACE, padding=_px((6, 4)), bordercolor=self.BORDER)
         s.map("TEntry", bordercolor=[("focus", self.ACCENT)], fieldbackground=[("disabled", self.NEUTRAL_SOFT)],
               foreground=[("disabled", self.FAINT)])
         s.configure("Mono.TEntry", font=self.font_mono)
-        s.configure("TCombobox", fieldbackground=self.SURFACE, background=self.SURFACE, padding=(6, 4),
+        s.configure("TCombobox", fieldbackground=self.SURFACE, background=self.SURFACE, padding=_px((6, 4)),
                     arrowcolor=self.MUTED)
         s.map("TCombobox", fieldbackground=[("readonly", self.SURFACE), ("disabled", self.NEUTRAL_SOFT)],
               foreground=[("disabled", self.FAINT)], bordercolor=[("focus", self.ACCENT)])
-        s.configure("TSpinbox", fieldbackground=self.SURFACE, padding=(6, 4), arrowcolor=self.MUTED)
+        s.configure("TSpinbox", fieldbackground=self.SURFACE, padding=_px((6, 4)), arrowcolor=self.MUTED)
         s.map("TSpinbox", fieldbackground=[("disabled", self.NEUTRAL_SOFT)], foreground=[("disabled", self.FAINT)])
         self._indicators(s)
         for name in ("TCheckbutton", "TRadiobutton"):
-            s.configure(name, background=self.SURFACE, foreground=self.TEXT, padding=(0, 3), font=self.font_bold)
+            s.configure(name, background=self.SURFACE, foreground=self.TEXT, padding=_px((0, 3)), font=self.font_bold)
             s.map(name, foreground=[("disabled", self.FAINT)], background=[("active", self.SURFACE)])
         s.configure("Plain.TRadiobutton", font=self.font)
-        s.configure("Segment.TRadiobutton", background=self.SURFACE, foreground=self.MUTED, padding=(16, 5),
+        s.configure("Segment.TRadiobutton", background=self.SURFACE, foreground=self.MUTED, padding=_px((16, 5)),
                     borderwidth=1, relief="solid", bordercolor=self.BORDER, anchor="center", font=self.font)
         s.layout("Segment.TRadiobutton", s.layout("Toolbutton"))
         s.map("Segment.TRadiobutton", background=[("selected", self.ACCENT), ("active", self.NEUTRAL_SOFT)],
               foreground=[("selected", "#FFFFFF"), ("disabled", self.FAINT)],
               bordercolor=[("selected", self.ACCENT)])
         s.configure("TProgressbar", background=self.ACCENT, troughcolor=self.NEUTRAL_SOFT, borderwidth=0,
-                    thickness=6)
+                    thickness=_px(6))
         s.configure("Vertical.TScrollbar", background=self.BG, troughcolor=self.BG, borderwidth=0,
                     arrowcolor=self.MUTED)
 
@@ -267,7 +309,7 @@ class FieldRow:
     Reads and writes the value through Tk variables; ``set_enabled``
     greys the row out and shows the model's reason."""
 
-    LABEL_WIDTH = 200
+    LABEL_WIDTH = 210  # pixels at 96 DPI; drawn with _px()
 
     def __init__(self, app, parent, row, spec):
         self.app, self.spec = app, spec
@@ -278,25 +320,25 @@ class FieldRow:
         if kind in ("check",):
             self.var = tk.BooleanVar()
             box = ttk.Checkbutton(parent, text=spec.label, variable=self.var)
-            box.grid(row=row, column=0, columnspan=3, sticky="w", pady=(6, 0))
+            box.grid(row=row, column=0, columnspan=3, sticky="w", pady=_px((6, 0)))
             self.widgets.append(box)
-            self._note(parent, row + 1, note, column=0, padx=(28, 0))
+            self._note(parent, row + 1, note, column=0, padx=_px((28, 0)))
             self.reason.grid(row=row, column=2, sticky="e")
             return
         label = ttk.Label(parent, text=spec.label, style="Field.TLabel")
-        label.grid(row=row, column=0, sticky="nw", pady=(9, 0), padx=(0, 16))
+        label.grid(row=row, column=0, sticky="nw", pady=_px((9, 0)), padx=_px((0, 16)))
         holder = ttk.Frame(parent, style="Surface.TFrame")
-        holder.grid(row=row, column=1, sticky="ew", pady=(6, 0))
+        holder.grid(row=row, column=1, sticky="ew", pady=_px((6, 0)))
         holder.columnconfigure(0, weight=1)
-        self.reason.grid(row=row, column=2, sticky="ne", pady=(9, 0))
+        self.reason.grid(row=row, column=2, sticky="ne", pady=_px((9, 0)))
         builder = getattr(self, "_build_" + kind)
         builder(holder)
         self._note(parent, row + 1, note, column=1)
 
-    def _note(self, parent, row, text, column, padx=(0, 0)):
+    def _note(self, parent, row, text, column, padx=_px((0, 0))):
         if text:
-            label = ttk.Label(parent, text=text, style="Note.TLabel", wraplength=560, justify="left")
-            label.grid(row=row, column=column, columnspan=3 - column, sticky="w", padx=padx, pady=(0, 4))
+            label = ttk.Label(parent, text=text, style="Note.TLabel", wraplength=_px(560), justify="left")
+            label.grid(row=row, column=column, columnspan=3 - column, sticky="w", padx=padx, pady=_px((0, 4)))
 
     # Builders, one per Field.kind ------------------------------------------------
     def _build_folder(self, holder, dialog="folder"):
@@ -305,7 +347,7 @@ class FieldRow:
         entry.grid(row=0, column=0, sticky="ew")
         button = ttk.Button(holder, text="Browse…", command=lambda: self.app.browse(self.var, dialog,
                                                                                  self.spec.label))
-        button.grid(row=0, column=1, padx=(8, 0))
+        button.grid(row=0, column=1, padx=_px((8, 0)))
         self.widgets += [entry, button]
 
     def _build_file(self, holder):
@@ -338,7 +380,7 @@ class FieldRow:
         frame.grid(row=0, column=0, sticky="w")
         spin = ttk.Spinbox(frame, from_=1, to=100, increment=1, textvariable=self.var, width=6)
         spin.grid(row=0, column=0)
-        ttk.Label(frame, text="% of genomes", style="Surface.TLabel").grid(row=0, column=1, padx=(8, 0))
+        ttk.Label(frame, text="% of genomes", style="Surface.TLabel").grid(row=0, column=1, padx=_px((8, 0)))
         self.widgets.append(spin)
 
     def _build_number(self, holder):
@@ -349,7 +391,7 @@ class FieldRow:
                            width=6)
         spin.grid(row=0, column=0)
         ttk.Label(frame, text="of %d available" % model.cpu_count(), style="Note.TLabel").grid(
-            row=0, column=1, padx=(8, 0))
+            row=0, column=1, padx=_px((8, 0)))
         self.widgets.append(spin)
 
     def _build_seed(self, holder):
@@ -377,24 +419,24 @@ class FieldRow:
             radio = ttk.Radiobutton(holder, text=label, value=key, variable=self.var)
             radio.grid(row=row, column=0, sticky="w", pady=(0 if row == 0 else 8, 0))
             ttk.Label(holder, text=note, style="Note.TLabel").grid(row=row + 1, column=0, sticky="w",
-                                                                   padx=(28, 0))
+                                                                   padx=_px((28, 0)))
             self.widgets.append(radio)
             row += 2
             if key == model.TARGET:
                 frame = ttk.Frame(holder, style="Surface.TFrame")
-                frame.grid(row=row, column=0, sticky="ew", padx=(28, 0), pady=(4, 0))
+                frame.grid(row=row, column=0, sticky="ew", padx=_px((28, 0)), pady=_px((4, 0)))
                 frame.columnconfigure(0, weight=1)
                 entry = ttk.Entry(frame, textvariable=self.target)
                 entry.grid(row=0, column=0, sticky="ew")
                 button = ttk.Button(frame, text="Browse…",
                                     command=lambda: self.app.browse(self.target, "file", "Target proteins"))
-                button.grid(row=0, column=1, padx=(8, 0))
+                button.grid(row=0, column=1, padx=_px((8, 0)))
                 self.mode_widgets[key] = [entry, button]
                 row += 1
             elif key == model.MARKER:
                 labels = [model.MARKER_LABELS[c] for c in model.ACTIONS["Marker_Proteins"].choices]
                 combo = ttk.Combobox(holder, state="readonly", values=labels, width=30)
-                combo.grid(row=row, column=0, sticky="w", padx=(28, 0), pady=(4, 0))
+                combo.grid(row=row, column=0, sticky="w", padx=_px((28, 0)), pady=_px((4, 0)))
                 combo.bind("<<ComboboxSelected>>", lambda _e, c=combo: self.marker.set(
                     next(k for k, v in model.MARKER_LABELS.items() if v == c.get())))
                 self.marker.trace_add("write", lambda *_, c=combo: c.set(
@@ -403,9 +445,22 @@ class FieldRow:
                 row += 1
 
     # Values -------------------------------------------------------------------------
+    def _show_implied(self, value):
+        """Shows a value another option fixes (e.g. Skip UFBoot under GLIMPS v2
+        Fast phylogeny) without losing the user's own choice."""
+        forced = getattr(self, "_own_value", None) is not None
+        if value is not None and not forced:
+            self._own_value = (self.var.get(),)
+            self.var.set((not value) if self.spec.invert else value)
+        elif value is None and forced:
+            own, self._own_value = self._own_value[0], None
+            self.var.set(own)
+
     def get(self, values):
         kind, dest = self.spec.kind, self.spec.dest
         raw = self.var.get()
+        if getattr(self, "_own_value", None) is not None:
+            raw = self._own_value[0]  # the displayed value is implied, not chosen
         if kind == "check":
             values[dest] = (not raw) if self.spec.invert else bool(raw)
         elif kind == "percent":
@@ -443,6 +498,7 @@ class FieldRow:
             else:
                 widget.state(state)
         self.reason.configure(text=reason or "")
+        self._show_implied(model.implied_value(self.spec.dest, self.app.values) if reason else None)
         if self.spec.kind == "mode":
             for key, widgets in self.mode_widgets.items():
                 on = self.var.get() == key
@@ -467,15 +523,15 @@ class ToolRow:
         self.app, self.spec = app, spec
         self.var = tk.StringVar()
         ttk.Label(parent, text=spec.label, style="Field.TLabel").grid(row=row, column=0, sticky="w",
-                                                                      pady=(8, 2), padx=(0, 16))
+                                                                      pady=_px((8, 2)), padx=_px((0, 16)))
         entry = ttk.Entry(parent, textvariable=self.var, style="Mono.TEntry")
-        entry.grid(row=row, column=1, sticky="ew", pady=(8, 2))
+        entry.grid(row=row, column=1, sticky="ew", pady=_px((8, 2)))
         ttk.Button(parent, text="Browse…", command=lambda: app.browse(self.var, "file", spec.label)).grid(
-            row=row, column=2, padx=8)
+            row=row, column=2, padx=_px(8))
         self.chip = ttk.Label(parent, style="ChipOff.TLabel", width=11, anchor="center")
         self.chip.grid(row=row, column=3, sticky="w")
         ttk.Label(parent, text=spec.note, style="Note.TLabel").grid(row=row + 1, column=1, columnspan=3,
-                                                                    sticky="w", pady=(0, 6))
+                                                                    sticky="w", pady=_px((0, 6)))
 
     def get(self, values):
         values[self.spec.dest] = self.var.get().strip()
@@ -506,7 +562,7 @@ class ScrollPage(ttk.Frame):
         super().__init__(parent)
         self.canvas = tk.Canvas(self, background=theme.BG, highlightthickness=0, borderwidth=0)
         self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
-        self.inner = ttk.Frame(self.canvas, padding=(32, 26, 32, 32))
+        self.inner = ttk.Frame(self.canvas, padding=_px((32, 26, 32, 32)))
         self._window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
         self.canvas.grid(row=0, column=0, sticky="nsew")
@@ -556,8 +612,7 @@ class App(ttk.Frame):
         self._refreshing = False
 
         root.title("GLIMPS")
-        root.geometry("1120x780")
-        root.minsize(940, 640)
+        self._size_window(root)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.grid(row=0, column=0, sticky="nsew")
         root.rowconfigure(0, weight=1)
@@ -588,40 +643,51 @@ class App(ttk.Frame):
             root.mainloop()
 
     # Layout ---------------------------------------------------------------------------
+    @staticmethod
+    def _size_window(root):
+        """1120x780 at 96 DPI, scaled, but never larger than 92% of the screen."""
+        screen_w, screen_h = root.winfo_screenwidth(), root.winfo_screenheight()
+        width = min(_px(1120), int(screen_w * 0.92))
+        height = min(_px(780), int(screen_h * 0.92))
+        root.geometry("%dx%d" % (width, height))
+        root.minsize(min(_px(900), width), min(_px(600), height))
+
     def _build_sidebar(self):
-        bar = ttk.Frame(self, style="Sidebar.TFrame", width=220)
+        bar = ttk.Frame(self, style="Sidebar.TFrame", width=_px(220))
         bar.grid(row=0, column=0, rowspan=2, sticky="nsw")
         bar.grid_propagate(False)
         bar.columnconfigure(0, weight=1)
-        ttk.Label(bar, text="GLIMPS", style="Brand.TLabel").grid(row=0, column=0, sticky="w", padx=18,
-                                                                  pady=(22, 0))
+        ttk.Label(bar, text="GLIMPS", style="Brand.TLabel").grid(row=0, column=0, sticky="w", padx=_px(18),
+                                                                  pady=_px((22, 0)))
         ttk.Label(bar, text="Core-genome phylogenomics", style="BrandSub.TLabel").grid(
-            row=1, column=0, sticky="w", padx=18, pady=(0, 22))
+            row=1, column=0, sticky="w", padx=_px(18))
+        self.version_label = ttk.Label(bar, text="", style="BrandVersion.TLabel")
+        self.version_label.grid(row=2, column=0, sticky="w", padx=_px(18), pady=_px((10, 22)))
         self.nav = {}
         for index, page in enumerate(model.PAGES):
             button = ttk.Button(bar, text=page.title, style="Nav.TButton",
                                 command=lambda key=page.key: self.show_page(key))
-            button.grid(row=2 + index, column=0, sticky="ew")
+            button.grid(row=3 + index, column=0, sticky="ew")
             self.nav[page.key] = button
-        bar.rowconfigure(2 + len(model.PAGES), weight=1)
+        bar.rowconfigure(3 + len(model.PAGES), weight=1)
         run_button = ttk.Button(bar, text="Run", style="Nav.TButton", command=lambda: self.show_page("run"))
-        run_button.grid(row=3 + len(model.PAGES), column=0, sticky="ew", pady=(0, 18))
+        run_button.grid(row=4 + len(model.PAGES), column=0, sticky="ew", pady=_px((0, 18)))
         self.nav["run"] = run_button
 
     def _card(self, parent, title, description=""):
-        card = ttk.Frame(parent, style="Card.TFrame", padding=(22, 16, 22, 18))
-        card.pack(fill="x", pady=(0, 16))
+        card = ttk.Frame(parent, style="Card.TFrame", padding=_px((22, 16, 22, 18)))
+        card.pack(fill="x", pady=_px((0, 16)))
         ttk.Label(card, text=title, style="H2.TLabel").grid(row=0, column=0, columnspan=3, sticky="w")
         if description:
             ttk.Label(card, text=description, style="Note.TLabel").grid(row=1, column=0, columnspan=3,
-                                                                        sticky="w", pady=(2, 0))
+                                                                        sticky="w", pady=_px((2, 0)))
         card.columnconfigure(1, weight=1)
-        card.columnconfigure(0, minsize=FieldRow.LABEL_WIDTH)
+        card.columnconfigure(0, minsize=_px(FieldRow.LABEL_WIDTH))
         return card
 
     def _page_header(self, parent, title, subtitle):
         ttk.Label(parent, text=title, style="Title.TLabel").pack(anchor="w")
-        ttk.Label(parent, text=subtitle, style="Subtitle.TLabel").pack(anchor="w", pady=(2, 20))
+        ttk.Label(parent, text=subtitle, style="Subtitle.TLabel").pack(anchor="w", pady=_px((2, 20)))
 
     def _build_form_page(self, page):
         frame = ScrollPage(self.content, self.theme)
@@ -630,8 +696,8 @@ class App(ttk.Frame):
         for section in page.sections:
             card = self._card(frame.inner, section.title, section.description)
             if page.key == "tools":
-                card.columnconfigure(0, minsize=0)
-                card.columnconfigure(1, weight=1, minsize=260)
+                card.columnconfigure(0, minsize=_px(0))
+                card.columnconfigure(1, weight=1, minsize=_px(260))
                 for index, spec in enumerate(section.fields):
                     self.rows[spec.dest] = ToolRow(self, card, 2 + index * 2, spec)
                 continue
@@ -642,7 +708,7 @@ class App(ttk.Frame):
         return frame
 
     def _build_run_page(self):
-        page = ttk.Frame(self.content, padding=(32, 26, 32, 24))
+        page = ttk.Frame(self.content, padding=_px((32, 26, 32, 24)))
         page.grid(row=0, column=0, sticky="nsew")
         page.columnconfigure(0, weight=1)
         page.rowconfigure(3, weight=1)
@@ -653,24 +719,24 @@ class App(ttk.Frame):
         self.status_chip = ttk.Label(header, text="Not started", style="ChipOff.TLabel")
         self.status_chip.grid(row=0, column=1, sticky="e")
         self.elapsed = ttk.Label(header, text="", style="Subtitle.TLabel")
-        self.elapsed.grid(row=1, column=0, sticky="w", pady=(2, 16))
+        self.elapsed.grid(row=1, column=0, sticky="w", pady=_px((2, 16)))
 
-        card = ttk.Frame(page, style="Card.TFrame", padding=(20, 14, 20, 16))
+        card = ttk.Frame(page, style="Card.TFrame", padding=_px((20, 14, 20, 16)))
         card.grid(row=1, column=0, sticky="ew")
         card.columnconfigure(0, weight=1)
         self.banner = ttk.Label(card, text="Set up the run, then press Run pipeline.", style="Banner.TLabel")
         self.banner.grid(row=0, column=0, sticky="w")
         self.stepper = ttk.Frame(card, style="Surface.TFrame")
-        self.stepper.grid(row=1, column=0, sticky="w", pady=(12, 10))
+        self.stepper.grid(row=1, column=0, sticky="w", pady=_px((12, 10)))
         self.progress = ttk.Progressbar(card, mode="indeterminate")
         self.progress.grid(row=2, column=0, sticky="ew")
 
         actions = ttk.Frame(page)
-        actions.grid(row=2, column=0, sticky="ew", pady=(14, 10))
+        actions.grid(row=2, column=0, sticky="ew", pady=_px((14, 10)))
         self.cancel_button = ttk.Button(actions, text="Cancel run", style="Danger.TButton", command=self.cancel)
         self.cancel_button.grid(row=0, column=0)
         self.open_button = ttk.Button(actions, text="Open results folder", command=self.open_results)
-        self.open_button.grid(row=0, column=1, padx=8)
+        self.open_button.grid(row=0, column=1, padx=_px(8))
         self.copy_log_button = ttk.Button(actions, text="Copy log", command=self.copy_log)
         self.copy_log_button.grid(row=0, column=2)
 
@@ -680,7 +746,7 @@ class App(ttk.Frame):
         log_frame.columnconfigure(0, weight=1)
         self.log = tk.Text(log_frame, wrap="word", state="disabled", background=self.theme.LOG_BG,
                            foreground=self.theme.LOG_TEXT, insertbackground=self.theme.LOG_TEXT,
-                           font=self.theme.font_mono, borderwidth=0, highlightthickness=0, padx=14, pady=12)
+                           font=self.theme.font_mono, borderwidth=0, highlightthickness=0, padx=_px(14), pady=_px(12))
         self.log.grid(row=0, column=0, sticky="nsew")
         scroll = ttk.Scrollbar(log_frame, orient="vertical", command=self.log.yview)
         scroll.grid(row=0, column=1, sticky="ns")
@@ -693,14 +759,14 @@ class App(ttk.Frame):
         return page
 
     def _build_footer(self):
-        bar = ttk.Frame(self, style="Footer.TFrame", padding=(24, 12))
+        bar = ttk.Frame(self, style="Footer.TFrame", padding=_px((24, 12)))
         bar.grid(row=1, column=1, sticky="ew")
         bar.columnconfigure(1, weight=1)
-        ttk.Label(bar, text="Command", style="FooterLabel.TLabel").grid(row=0, column=0, padx=(0, 10))
+        ttk.Label(bar, text="Command", style="FooterLabel.TLabel").grid(row=0, column=0, padx=_px((0, 10)))
         self.command_var = tk.StringVar()
         entry = ttk.Entry(bar, textvariable=self.command_var, state="readonly", style="Mono.TEntry")
         entry.grid(row=0, column=1, sticky="ew")
-        ttk.Button(bar, text="Copy", command=self.copy_command).grid(row=0, column=2, padx=(8, 16))
+        ttk.Button(bar, text="Copy", command=self.copy_command).grid(row=0, column=2, padx=_px((8, 16)))
         self.run_button = ttk.Button(bar, text="Run pipeline", style="Accent.TButton", command=self.start_run)
         self.run_button.grid(row=0, column=3)
 
@@ -734,6 +800,8 @@ class App(ttk.Frame):
             for dest, (needed, resolved) in model.tool_status(self.values).items():
                 self.rows[dest].show_status(needed, resolved)
             self.command_var.set(model.format_command(model.build_argv(self.values)))
+            self.version_label.configure(text=dict(model.field_by_dest()["engine"].choices).get(
+                self.values.get("engine"), ""))
         finally:
             self._refreshing = False
 
@@ -874,7 +942,7 @@ class App(ttk.Frame):
             ttk.Label(self.stepper, text="%s  %s" % (mark, label), style=style).grid(
                 row=0, column=index * 2, sticky="w")
             if index < len(self.run_stages) - 1:
-                ttk.Label(self.stepper, text="  —  ", style="Reason.TLabel").grid(row=0, column=index * 2 + 1)
+                ttk.Label(self.stepper, text="  —  ", style="Sep.TLabel").grid(row=0, column=index * 2 + 1)
 
     def _clear_log(self):
         self.log.configure(state="normal")
@@ -911,12 +979,18 @@ GUI = App
 
 
 def _enable_high_dpi():
+    """Windows: declare DPI awareness before Tk starts, so text is drawn
+    at the screen's real resolution (sharp, not bitmap-stretched) and Tk's
+    scaling reports the DPI that _ui_scale() turns into pixel sizes."""
     if sys.platform.startswith("win"):
+        import ctypes
         try:
-            import ctypes
-            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)  # Windows 8.1+
         except (AttributeError, OSError):
-            pass
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()  # Windows Vista-8
+            except (AttributeError, OSError):
+                pass
 
 
 def main():

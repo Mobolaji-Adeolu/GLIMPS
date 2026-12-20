@@ -2,7 +2,7 @@
 
 Characterisation tests: these encode the *legacy* (v0.8) behaviour of
 GLIMPS_Pipeline as the expected behaviour, except where a Python 2 -> 3
-change necessarily alters it (noted in PORTING_NOTES.md).
+change necessarily alters it (noted in CHANGELOG.md).
 
 No test invokes a real external tool; subprocess is mocked where needed.
 """

@@ -14,7 +14,7 @@ Design (2026-12-17 GUI rewrite)
   logs and exit codes are therefore identical to a terminal run, a run
   can be cancelled, and the exact command is shown for reproducibility.
 * Options that do not apply to the current choices (for example
-  ``--Concordance`` with the legacy engine) are disabled in the form,
+  ``--Concordance`` with GLIMPS v1) are disabled in the form,
   with the reason shown, and are never passed to the pipeline.
 
 The view (``glimps.ui``) only draws widgets for these fields and calls
@@ -38,6 +38,9 @@ from glimps import pipeline
 GENOME_EXTENSIONS = (".fasta", ".fsa", ".faa", ".fas")
 RESULT_FOLDERS = ("Data", "Logs", "GLIMPSe Output")
 CORE, TARGET, MARKER = "core", "target", "marker"
+# Internal engine values (as in run manifests and saved settings) and the
+# --engine names a command shows: GLIMPS v1 / GLIMPS v2 (2026-12-20).
+ENGINE_CLI = {"legacy": "v1", "modern": "v2"}
 
 
 def _parser_actions():
@@ -68,7 +71,7 @@ def _core_only(values):
 
 
 def _modern_only(values):
-    return None if values.get("engine") == "modern" else "Modern engine only"
+    return None if values.get("engine") == "modern" else "GLIMPS v2 only"
 
 
 def _needs_tree(values):
@@ -76,7 +79,7 @@ def _needs_tree(values):
 
 
 def _modern_full_tree(values):
-    # Modern --Fast_Phylogeny runs the IQ-TREE stage as --No_UFBoot
+    # GLIMPS v2 --Fast_Phylogeny runs the IQ-TREE stage as --No_UFBoot
     # (2026-12-19), so it no longer rules out these options.
     return _modern_only(values) or _needs_tree(values)
 
@@ -86,11 +89,24 @@ def _modern_no_ufboot_choice(values):
 
 
 def _legacy_trim_only(values):
-    # The pipeline applies --Polymorphic only in the legacy engine's
+    # The pipeline applies --Polymorphic only in GLIMPS v1's
     # Trim mode and ignores it otherwise (README, option table).
     if values.get("engine") != "legacy":
-        return "Legacy engine only"
+        return "GLIMPS v1 only"
     return None if values.get("Alignment_Filtering", "Trim") == "Trim" else "Trim filtering only"
+
+
+def _no_ufboot_implied(values):
+    # GLIMPS v2 runs --Fast_Phylogeny as --No_UFBoot (2026-12-19), so the
+    # form shows Skip UFBoot ticked (and greyed out) while that holds.
+    if values.get("engine") == "modern" and values.get("Fast_Phylogeny") and not values.get("No_Tree"):
+        return True
+    return None
+
+
+# Options whose effective value another option fixes: dest -> rule giving
+# the value to display, or None when the user's own choice applies.
+IMPLIED = {"No_UFBoot": _no_ufboot_implied}
 
 
 def _all(*rules):
@@ -137,15 +153,15 @@ class Page:
 
 TOOLS = (
     ("mafft", "MAFFT", "Aligns every protein family."),
-    ("mmseqs", "MMseqs2", "Modern engine clustering; also the PoCP search."),
-    ("iqtree", "IQ-TREE 2", "Modern engine tree and supports."),
-    ("fasttree", "FastTree", "Legacy trees; concordance gene trees."),
-    ("raxml", "RAxML", "Legacy engine tree."),
-    ("cdhit", "CD-HIT", "Legacy engine clustering."),
-    ("hmmbuild", "hmmbuild", "Legacy HMM refinement."),
-    ("hmmsearch", "hmmsearch", "Legacy HMM refinement; marker mode."),
+    ("mmseqs", "MMseqs2", "GLIMPS v2 clustering; also the PoCP search."),
+    ("iqtree", "IQ-TREE 2", "GLIMPS v2 tree and supports."),
+    ("fasttree", "FastTree", "GLIMPS v1 trees; concordance gene trees."),
+    ("raxml", "RAxML", "GLIMPS v1 tree."),
+    ("cdhit", "CD-HIT", "GLIMPS v1 clustering."),
+    ("hmmbuild", "hmmbuild", "GLIMPS v1 HMM refinement."),
+    ("hmmsearch", "hmmsearch", "GLIMPS v1 HMM refinement; marker mode."),
     ("jackhmmer", "jackhmmer", "Target-protein mode."),
-    ("trimal", "trimAl", "Weight filtering; legacy Trim filtering."),
+    ("trimal", "trimAl", "Weight filtering; GLIMPS v1 Trim filtering."),
 )
 
 PAGES = (
@@ -160,10 +176,10 @@ PAGES = (
         )),
         Section("Protein families", (
             Field("mode", "Families to use", "mode"),
-            Field("engine", "Engine", "segmented",
-                  "Modern: MMseqs2 + IQ-TREE 2 (default). Legacy: CD-HIT + HMMER + RAxML, for reproducing "
-                  "pre-2026 results.",
-                  choices=(("modern", "Modern"), ("legacy", "Legacy"))),
+            Field("engine", "GLIMPS version", "segmented",
+                  "GLIMPS v2: MMseqs2 + IQ-TREE 2 (default). GLIMPS v1: CD-HIT + HMMER + RAxML, for "
+                  "reproducing earlier results.",
+                  choices=(("modern", "GLIMPS v2"), ("legacy", "GLIMPS v1"))),
             Field("Protein_Distribution", "Present in at least", "percent",
                   "Share of genomes a family must be found in to be used."),
             Field("Single_Copy", "Single-copy families only", "check",
@@ -185,8 +201,8 @@ PAGES = (
         Section("Phylogeny", (
             Field("No_Tree", "Build a phylogenetic tree", "check", invert=True),
             Field("Fast_Phylogeny", "Fast phylogeny", "check",
-                  "Legacy: FastTree only, no RAxML. Modern: same as Skip UFBoot (IQ-TREE fast search, "
-                  "SH-aLRT only).", applies=_needs_tree),
+                  "GLIMPS v2: IQ-TREE fast search with SH-aLRT supports only (turns on Skip UFBoot). "
+                  "GLIMPS v1: FastTree tree only, no RAxML step.", applies=_needs_tree),
         )),
     )),
     Page("tree", "Tree & supports", "How the tree is built and which support values are reported.", (
@@ -197,10 +213,10 @@ PAGES = (
             Field("Concordance", "Gene and site concordance factors", "check",
                   "Adds gCF/sCF from per-family gene trees: shows where genes disagree.",
                   applies=_modern_full_tree),
-        ), "Modern engine: SH-aLRT and ultrafast bootstrap (UFBoot) by default."),
+        ), "GLIMPS v2: SH-aLRT and ultrafast bootstrap (UFBoot) by default."),
         Section("Alignment", (
             Field("Alignment_Filtering", "Alignment filtering", "choice",
-                  "Trim (default; the modern engine keeps alignments untrimmed) or Weight (repeat each "
+                  "Trim (default; GLIMPS v2 keeps alignments untrimmed) or Weight (repeat each "
                   "column 1-10 times by its trimAl gap score).",
                   choices=(("Trim", "Trim"), ("Weight", "Weight"))),
             Field("Polymorphic", "Variable positions only", "check",
@@ -212,7 +228,7 @@ PAGES = (
                   applies=_needs_tree),
         )),
     )),
-    Page("performance", "Performance", "Threads and GPU.", (
+    Page("performance", "Performance", "Threads, IQ-TREE memory and GPU.", (
         Section("Compute", (
             Field("Threads", "Threads", "number", "Number of CPU threads to use."),
             Field("Max_Memory", "IQ-TREE memory cap", "text",
@@ -266,6 +282,19 @@ def default_values():
     return values
 
 
+def implied_value(dest, values):
+    """The value another option fixes for ``dest``, or None."""
+    rule = IMPLIED.get(dest)
+    return rule(values) if rule else None
+
+
+def uses_ufboot(values):
+    """Whether the run will report UFBoot (GLIMPS v2 full tree stage)."""
+    if values.get("engine") != "modern" or values.get("No_Tree"):
+        return False
+    return not (values.get("No_UFBoot") or implied_value("No_UFBoot", values))
+
+
 def disabled_reason(dest, values):
     """Why the option ``dest`` does not apply, or None."""
     form_field = field_by_dest().get(dest)
@@ -316,6 +345,9 @@ def build_argv(values):
         if action.nargs == 0:  # store_true
             if value:
                 argv.append(option)
+        elif dest == "engine":
+            if value != action.default:  # written with the v1/v2 names users see
+                argv += [option, ENGINE_CLI.get(value, value)]
         elif value not in (None, "") and value != action.default:
             argv += [option, str(value)]
     return argv
@@ -411,6 +443,9 @@ def validate(values):
     if (not disabled_reason("No_UFBoot", values)) and values.get("No_UFBoot"):
         warnings.append("Skip UFBoot reports SH-aLRT only, which departs from reporting both SH-aLRT "
                         "and UFBoot.")
+    elif implied_value("No_UFBoot", values):
+        warnings.append("Fast phylogeny with GLIMPS v2 skips UFBoot: the tree gets SH-aLRT supports only, "
+                        "which departs from reporting both SH-aLRT and UFBoot.")
     if len(output_dir) > 100 and sys.platform.startswith("win"):
         warnings.append("The output path is %d characters long; Windows paths over 260 characters "
                         "can make the run fail." % len(output_dir))

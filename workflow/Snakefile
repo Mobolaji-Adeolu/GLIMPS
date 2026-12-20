@@ -20,7 +20,7 @@
 #   * optional conda provisioning of the tool environment via
 #     environment.yml (run with --use-conda).
 # Stages INSIDE a run are not separate rules — the CLI exposes
-# no stage entry points. See PHASE5_NOTES.md (Item 5).
+# no stage entry points. See CHANGELOG.md (Item 5).
 
 import os
 
@@ -62,13 +62,13 @@ def expected_outputs(run):
 def glimps_command(run):
     p = RUNS[run]
     parts = [GLIMPS_CMD,
-             # Absolute paths: the legacy engine's RAxML stage
+             # Absolute paths: GLIMPS v1's RAxML stage
              # mishandles a relative -o directory (it rebuilds
              # the tree path as an absolute path from the root),
              # so the wrapper always passes absolute paths.
              "-i", os.path.abspath(p["input_dir"]),
              "-o", os.path.abspath("%s/%s" % (RESULTS, run)),
-             "--engine", p.get("engine", "modern"),
+             "--engine", p.get("engine", "v2"),
              "-t", str(p.get("threads", 4)),
              "--seed", str(p["seed"])]
     parts += p.get("matrices", [])
@@ -116,7 +116,7 @@ def _make_run_rule(run):
             ENV_YML
         # Live streaming + log file, via tee. Three pieces, each
         # load-bearing (all verified empirically — see
-        # PHASE5_NOTES.md Item 5, "Post-verification fix 2"):
+        # CHANGELOG.md, "Post-verification fix 2"):
         #   * `2>&1 | tee {log}` duplicates the run's output to
         #     the console AND the per-run log file. The previous
         #     form (`> {log} 2>&1`) left the console silent until

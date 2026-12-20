@@ -103,6 +103,21 @@ def check_memory_limit(value):
     return text[:-1] + text[-1].upper()
 
 
+# GLIMPS v1 / GLIMPS v2 naming (BJ, 2026-12-20). The internal engine
+# values stay "legacy" / "modern" so run manifests, Snakemake configs and
+# saved GUI settings keep working; v1 / v2 are the names users see.
+ENGINE_ALIASES = {"v1": "legacy", "legacy": "legacy", "v2": "modern", "modern": "modern"}
+ENGINE_NAMES = {"legacy": "GLIMPS v1", "modern": "GLIMPS v2"}
+
+
+def check_engine(value):
+    """--engine: v1 or v2, or the older names legacy and modern."""
+    engine = ENGINE_ALIASES.get(str(value).strip().lower())
+    if engine is None:
+        raise argparse.ArgumentTypeError("%s is not an engine; use v2 (default) or v1." % value)
+    return engine
+
+
 def check_arguments():
     """Reads command line arguments and generates help text"""
     return build_parser().parse_args()
@@ -206,15 +221,15 @@ def build_parser():
         action="store_true",
         default=False,
         required=False,
-        help="Skips the HMM-based iterative clustering steps after CD-Hit during the core genome identification process",
+        help="Skips the refinement rounds after the initial clustering during core genome identification (GLIMPS v1: the HMM-based rounds after CD-HIT; GLIMPS v2: the MMseqs2 profile-search merge rounds). Faster, with coarser families",
     )
     arguments.add_argument(
         "--Fast_Phylogeny",
         action="store_true",
         default=False,
         required=False,
-        help="Fast tree. Legacy engine: skips the RAxML step after FastTree (FastTree tree, SH-like "
-             "supports). Modern engine: the same as --No_UFBoot (IQ-TREE fast search, then SH-aLRT on "
+        help="Fast tree. GLIMPS v1: skips the RAxML step after FastTree (FastTree tree, SH-like "
+             "supports). GLIMPS v2: the same as --No_UFBoot (IQ-TREE fast search, then SH-aLRT on "
              "that tree held fixed, no UFBoot)",
     )
     arguments.add_argument(
@@ -316,22 +331,21 @@ def build_parser():
         required=False,
         metavar="Seed",
         help="Random seed for the RAxML tree searches. If not supplied, a seed is generated "
-             "as in legacy GLIMPS; either way the seed(s) used are recorded in the Pipeline Log",
+             "as in the original GLIMPS; either way the seed(s) used are recorded in the Pipeline Log",
     )
     arguments.add_argument(
         "--engine",
         action="store",
-        type=str,
+        type=check_engine,
         default="modern",
         required=False,
-        choices=["legacy", "modern"],
-        metavar="Engine",
-        help="Core-genome engine (Phase 4): 'modern' (default since 2026-12-14, BJ's "
-             "decision) uses MMseqs2 cascaded clustering and iterative-search merging "
-             "for core-genome identification and IQ-TREE 2 for tree inference; 'legacy' "
-             "is the validated CD-HIT cascade + HMM refinement + RAxML pipeline, kept "
-             "for reproducing pre-Phase-4 results. Marker and target-protein modes "
-             "are unaffected",
+        metavar="{v2,v1}",
+        help="Pipeline version. 'v2' (GLIMPS v2, the default) uses MMseqs2 cascaded "
+             "clustering and iterative-search merging for core-genome identification and "
+             "IQ-TREE 2 for tree inference; 'v1' (GLIMPS v1) is the validated CD-HIT cascade "
+             "+ HMM refinement + RAxML pipeline, kept for reproducing earlier results. "
+             "'modern' and 'legacy' are accepted as the older names for v2 and v1. "
+             "Marker and target-protein modes are unaffected",
     )
     arguments.add_argument(
         "--mmseqs",
@@ -339,7 +353,7 @@ def build_parser():
         type=str,
         default="mmseqs",
         required=False,
-        help="Path to the mmseqs executable (modern engine only)",
+        help="Path to the mmseqs executable (GLIMPS v2 only)",
     )
     arguments.add_argument(
         "--iqtree",
@@ -347,14 +361,14 @@ def build_parser():
         type=str,
         default="iqtree2",
         required=False,
-        help="Path to the IQ-TREE 2 executable (modern engine only)",
+        help="Path to the IQ-TREE 2 executable (GLIMPS v2 only)",
     )
     arguments.add_argument(
         "--gpu",
         action="store_true",
         default=False,
         required=False,
-        help="Request GPU (CUDA) acceleration for the MMseqs2 steps of the modern engine. "
+        help="Request GPU (CUDA) acceleration for the MMseqs2 steps of GLIMPS v2. "
              "Silently falls back to CPU when no CUDA device or no GPU-capable MMseqs build "
              "is available; the mode actually used is recorded in the run output",
     )
@@ -363,7 +377,7 @@ def build_parser():
         action="store_true",
         default=False,
         required=False,
-        help="Modern engine only (Phase 7): additionally compute gene and site "
+        help="GLIMPS v2 only (Phase 7): additionally compute gene and site "
              "concordance factors (gCF/sCF) for the final tree — per-family gene "
              "trees are built with FastTreeMP from the accepted families present "
              "in at least 4 genomes, then IQ-TREE 2 scores them against the "
@@ -377,7 +391,7 @@ def build_parser():
         action="store_true",
         default=False,
         required=False,
-        help="Modern engine only, for large trees: skip UFBoot and the second IQ-TREE "
+        help="GLIMPS v2 only, for large trees: skip UFBoot and the second IQ-TREE "
              "search. SH-aLRT is computed on the stage 1 (--fast) tree held fixed, so the "
              "final tree is the stage 1 tree. Much faster (the second search is most of "
              "the tree stage's time); UFBoot also tends towards 100%% on long supermatrices. "
@@ -390,7 +404,7 @@ def build_parser():
         default="",
         required=False,
         metavar="RAM",
-        help="Modern engine only: cap IQ-TREE's memory, e.g. 12G or 900M (passed to IQ-TREE as -mem). "
+        help="GLIMPS v2 only: cap IQ-TREE's memory, e.g. 12G or 900M (passed to IQ-TREE as -mem). "
              "IQ-TREE then stores fewer likelihood vectors and recomputes the rest: slower, same tree "
              "(measured 2026-12-18: 73%% less memory, 1.8x the time, identical tree and likelihood). "
              "Use it when the run's memory estimate (printed after IQ-TREE stage 1) exceeds the "
@@ -1180,7 +1194,7 @@ def _hmmer_hit_target_id(line):
     domain-annotation rows and pipeline-statistics lines do not match
     this shape and yield None. Validated against the legacy parser on
     the committed fixtures and on fresh hmmsearch/jackhmmer output
-    (baseline diff in PHASE3_NOTES.md, Phase 3 item 2).
+    (baseline diff in CHANGELOG.md, Phase 3 item 2).
     """
     fields = line.split()
     if len(fields) < 4:
@@ -1369,7 +1383,7 @@ def ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, MAFFT, HMMBU
 #     _Merge_Allowed.
 # Deliberate mechanism differences (threshold/coverage semantics, the
 # profile content of an iterative search vs a cluster-MSA HMM, and
-# MMseqs e-values vs HMMER e-values) are enumerated in PHASE4_NOTES.md.
+# MMseqs e-values vs HMMER e-values) are enumerated in CHANGELOG.md.
 # ---------------------------------------------------------------------------
 
 def _mmseqs_run(MMseqs, Args, Log_Dir):
@@ -1493,7 +1507,7 @@ def Run_MMseqs_Cascade(Genome_Dir, MMseqs, Log_Dir, ConcatenatedGenomeFile, Conc
 # some MMseqs2 builds' GPU kernels do not cover every device (BJ's
 # RTX 5070 Ti / Blackwell sm_120 validation: the libmarv PSSM kernel
 # has no image for the device and the prefilter aborts — see
-# PHASE4_NOTES.md item 2). Once set, later merge rounds of the run go
+# CHANGELOG.md). Once set, later merge rounds of the run go
 # straight to the CPU search instead of crashing repeatedly.
 _Mmseqs_GPU_Search_Unavailable = False
 
@@ -1553,7 +1567,7 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
         # profile search is GPU-supported (the search workflow keeps
         # --num-iterations under --gpu and prefilters every iteration,
         # profiles included, with the ungapped GPU prefilter), so the
-        # search parameters are unchanged. See PHASE4_NOTES.md item 2.
+        # search parameters are unchanged. See CHANGELOG.md.
         Search_Query_DB = Query_DB + "_pad"
         Search_Target_DB = Target_DB + "_pad"
         _mmseqs_run(MMseqs, ["makepaddedseqdb", Query_DB, Search_Query_DB], Log_Dir)
@@ -1567,7 +1581,7 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
     except PipelineError:
         if not GPU_Search:
             raise
-        # Graceful per-step fallback (PHASE4_NOTES.md item 2): the
+        # Graceful per-step fallback (CHANGELOG.md): the
         # GPU prefilter died — e.g. "no kernel image is available for
         # execution on the device" when the build's libmarv PSSM
         # kernels were not compiled for the device's compute
@@ -2237,7 +2251,7 @@ def Calculate_AIs(Alignment_Dir, Alignment, AIs):
     where multi-copy families still fed AAI. The Phase 6 version of
     this docstring documented the legacy mapping as a deliberate
     legacy-semantics preservation (fuzz-verified identical to legacy,
-    PHASE6_NOTES.md); BJ's 2026-12-16 decision reverses that
+    CHANGELOG.md); BJ's 2026-12-16 decision reverses that
     preservation. AAI values therefore change for any family carrying
     multiple proteins from one genome."""
     AI_Dict = {}
@@ -2358,7 +2372,7 @@ def Align_Proteins(Protein_Dir, Protein_File, Alignment_Dir, MAFFT, Count, First
     non-empty return as a failed job (see _Check_Alignments).
 
     Phase 3 item 5b: MAFFT replaced Clustal Omega as the aligner
-    (baseline diff in PHASE3_NOTES.md). MAFFT writes the alignment to
+    (baseline diff in CHANGELOG.md). MAFFT writes the alignment to
     stdout, so it is captured and written to the alignment file here;
     MAFFT's stderr progress output is discarded on success (the
     legacy Clustal Omega wrapper returned the tool's verbose output
@@ -3681,7 +3695,7 @@ def GenomeID2GenomeName(Protein_Dir, Alignment_Dir, Genome_Dictionary):
     4-char slice is equality and a line can match at most one key; a
     replaced line starts with the genome name and can never match a
     later key in the legacy rescans. Fuzz-verified byte-identical —
-    see PHASE6_NOTES.md."""
+    see CHANGELOG.md."""
     for Directory in (Protein_Dir, Alignment_Dir):
         for File_Name in os.listdir(Directory):
             File_Path = os.path.join(Directory, File_Name)
@@ -3842,6 +3856,9 @@ def Core_Pipeline(*args, **kwargs):
         config = args[0]
     else:
         config = PipelineConfig(*args, **kwargs)
+    # Accept the v1 / v2 names from library callers too (the CLI already
+    # normalises them in check_engine); internal values stay legacy/modern.
+    config.Engine = ENGINE_ALIASES.get(str(config.Engine).strip().lower(), config.Engine)
     Input_Directory = config.Input_Directory
     Target_Proteins = config.Target_Proteins
     Protein_Distribution = config.Protein_Distribution
@@ -3907,17 +3924,17 @@ def Core_Pipeline(*args, **kwargs):
         # the IQ-TREE tree stage; refuse the combinations that cannot
         # produce them, before any compute is spent.
         if Engine != "modern":
-            raise PipelineError("\n--Concordance is only available with the modern engine; the legacy engine does not produce concordance factors.\n")
+            raise PipelineError("\n--Concordance is only available with GLIMPS v2 (--engine v2); GLIMPS v1 does not produce concordance factors.\n")
         if No_Tree or Fast_Phylogeny:
-            raise PipelineError("\n--Concordance requires the modern IQ-TREE tree stage; it cannot be combined with --No_Tree.\n")
+            raise PipelineError("\n--Concordance requires the GLIMPS v2 IQ-TREE tree stage; it cannot be combined with --No_Tree.\n")
     if No_UFBoot:
         # The flag only changes the modern IQ-TREE support search.
         if Engine != "modern":
-            raise PipelineError("\n--No_UFBoot is only available with the modern engine; the legacy engine reports RAxML SH-like supports.\n")
+            raise PipelineError("\n--No_UFBoot is only available with GLIMPS v2 (--engine v2); GLIMPS v1 reports RAxML SH-like supports.\n")
         if No_Tree or Fast_Phylogeny:
-            raise PipelineError("\n--No_UFBoot requires the modern IQ-TREE tree stage; it cannot be combined with --No_Tree.\n")
+            raise PipelineError("\n--No_UFBoot requires the GLIMPS v2 IQ-TREE tree stage; it cannot be combined with --No_Tree.\n")
     if Max_Memory and (Engine != "modern" or No_Tree or Fast_Phylogeny):
-        raise PipelineError("\n--Max_Memory caps IQ-TREE's memory, so it needs the modern engine's IQ-TREE tree stage.\n")
+        raise PipelineError("\n--Max_Memory caps IQ-TREE's memory, so it needs the GLIMPS v2 IQ-TREE tree stage.\n")
     # Phase 7 --resume: verify (or write) the run manifest before any
     # stage runs. Resume_Active gates every stage skip below; without
     # --resume it stays False and the run is the historical fresh run.
@@ -3988,6 +4005,7 @@ def Core_Pipeline(*args, **kwargs):
         Tracker.Mark("input_processing", {})
         Output.write("Initial processing of input files complete.\n")
 
+    Output.write("\nPipeline version: %s.\n" % ENGINE_NAMES.get(Engine, Engine))
     Output.write("\n:::PROTEIN FAMILY IDENTIFICATION:::\n")
     Family_State = Tracker.Read("family_identification") if Resume_Active else None
     Family_Skipped = Family_State is not None and all(
@@ -4102,7 +4120,7 @@ def Core_Pipeline(*args, **kwargs):
     # engine's Trim/Weight behaviour is unchanged.
     No_Trim = (Engine == "modern" and Alignment_Filtering == "Trim")
     if not Concat_Skipped and Alignment_Filtering == "Trim" and No_Trim:
-        Output.write("Skipping alignment trimming (modern engine: trimAl stage dropped)...\n")
+        Output.write("Skipping alignment trimming (GLIMPS v2: trimAl stage dropped)...\n")
     elif not Concat_Skipped and Alignment_Filtering == "Trim":
         Output.write("Trimming alignments...\n")
         Create_Trimmed_Alignments(Alignment_Dir, Accepted_Proteins, TrimAl, Polymorphic, Output)
@@ -4180,7 +4198,7 @@ def Core_Pipeline(*args, **kwargs):
             FastTree_Time = 0
             IQTree_Start = time.time()
             if Modern_Fast_Phylogeny:
-                Output.write("Branch supports: SH-aLRT only (--Fast_Phylogeny on the modern engine "
+                Output.write("Branch supports: SH-aLRT only (--Fast_Phylogeny in GLIMPS v2 "
                              "runs as --No_UFBoot).\n")
             elif No_UFBoot:
                 Output.write("Branch supports: SH-aLRT only (--No_UFBoot).\n")

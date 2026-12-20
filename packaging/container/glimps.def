@@ -17,10 +17,10 @@ From: mambaorg/micromamba:1.5.10
 
 %labels
     Author Mobolaji Adeolu
-    Version 1.0.0
+    Version 2.0.0
 
 %help
-    GLIMPS 1.0.0 — core-genome phylogenomics pipeline (CLI).
+    GLIMPS 2.0.0 — core-genome phylogenomics pipeline (CLI).
     Build:  apptainer build glimps.sif packaging/container/glimps.def
             (run from the repository root)
     Run:    apptainer run glimps.sif -i <input dir> -o <output dir> \

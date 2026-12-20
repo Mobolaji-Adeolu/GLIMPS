@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # validate_gpu.sh — Phase 4 item 2: hardware validation for the GLIMPS
-# modern engine's --gpu path (MMseqs2-GPU). See PHASE4_NOTES.md, Item 2.
+# GLIMPS v2's --gpu path (MMseqs2-GPU). See CHANGELOG.md.
 #
 # The development VM has no GPU, so the --gpu plumbing ships as
 # "implemented, hardware validation pending". This script performs the
@@ -10,7 +10,7 @@
 #   2. probes a direct `mmseqs easy-cluster --gpu 1` run — this is the
 #      step that distinguishes a genuinely GPU-capable MMseqs build
 #      from a CPU-only build that merely parses the option;
-#   3. runs the GLIMPS modern engine twice on the synthetic seed-42
+#   3. runs GLIMPS v2 twice on the synthetic seed-42
 #      dataset (tests/test_e2e.py spec): once on CPU, once with --gpu,
 #      and compares core-family counts and the PA/PoCP matrices.
 #
@@ -70,7 +70,7 @@ fi
 echo "  $GPU_PROBE"
 echo
 
-echo "== 4. GLIMPS modern engine: CPU vs --gpu on the synthetic dataset =="
+echo "== 4. GLIMPS v2: CPU vs --gpu on the synthetic dataset =="
 python3 - "$WORK" <<'PYEOF'
 import os, random, sys
 work = sys.argv[1]
@@ -98,7 +98,7 @@ run_engine () {  # $1 = label, $2 = extra args
     local start end
     start=$(date +%s)
     python3 "$REPO/GLIMPS_Pipeline.py" -i "$WORK/input" -o "$WORK/${label}_out" \
-        --engine modern --PAMatrix --POCP --AAI -t 2 --seed 42 "$@" \
+        --engine v2 --PAMatrix --POCP --AAI -t 2 --seed 42 "$@" \
         > "$WORK/${label}.stdout.log" 2>&1
     local rc=$?
     end=$(date +%s)
@@ -127,7 +127,7 @@ for f in PA_Matrix.tsv PoCP_Matrix.tsv; do
         if cmp -s "$a" "$b"; then
             echo "  $f: byte-identical"
         else
-            echo "  $f: DIFFERS (inspect before trusting GPU results — see PHASE4_NOTES.md Item 2)"
+            echo "  $f: DIFFERS (inspect before trusting GPU results — see CHANGELOG.md)"
         fi
     else
         echo "  $f: missing in one of the runs (check the run logs in $WORK)"
@@ -163,12 +163,12 @@ except Exception as err:
 if maxdiff <= tol:
     print("identical within floating-point tolerance (max abs diff %.3e)" % maxdiff)
 else:
-    print("DIFFERS (max abs diff %.3e exceeds tolerance %.0e — inspect before trusting GPU results; see PHASE4_NOTES.md Item 2)" % (maxdiff, tol))
+    print("DIFFERS (max abs diff %.3e exceeds tolerance %.0e — inspect before trusting GPU results; see CHANGELOG.md)" % (maxdiff, tol))
 PYEOF
 )"
     echo "  $f: $AAI_VERDICT"
 else
-    echo "  $f: DIFFERS (byte comparison only — python3 unavailable for the numeric tolerance comparison; a ~1 ULP difference is expected from AAI summation order, see PHASE4_NOTES.md Item 2)"
+    echo "  $f: DIFFERS (byte comparison only — python3 unavailable for the numeric tolerance comparison; a ~1 ULP difference is expected from AAI summation order, see CHANGELOG.md)"
 fi
 
 echo
@@ -179,7 +179,7 @@ echo "  GLIMPS --gpu mode:  $(grep -h 'MMseqs compute mode' "$WORK/gpu.stdout.lo
 echo "  Work dir (kept):    $WORK"
 if [ "$HAS_GPU" = "1" ]; then
     echo "  => Hardware validation PERFORMED on this machine. Report the"
-    echo "     summary lines above back so PHASE4_NOTES.md can be updated."
+    echo "     summary lines above back so CHANGELOG.md can be updated."
 else
     echo "  => No CUDA device: only the CPU fallback path was exercised."
     echo "     Hardware validation is still pending a CUDA machine."

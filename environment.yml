@@ -18,8 +18,8 @@ dependencies:
   - raxml
   - trimal
   - dendropy
-  - mmseqs2=20.ae60e  # Phase 4: modern engine clustering/search. Pinned (2026-12-17): family
+  - mmseqs2=20.ae60e  # Phase 4: GLIMPS v2 clustering/search. Pinned (2026-12-17): family
                       # clustering and the PoCP search depend on the release; 20.ae60e is the
                       # release the review rounds were tested with.
-  - iqtree=2.3.6   # Phase 4: modern engine tree inference (IQ-TREE 2)
+  - iqtree=2.3.6   # Phase 4: GLIMPS v2 tree inference (IQ-TREE 2)
   - pytest  # for the test suite in tests/

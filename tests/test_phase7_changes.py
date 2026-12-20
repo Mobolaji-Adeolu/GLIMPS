@@ -323,7 +323,7 @@ def test_concordance_refused_for_legacy_engine(tmp_path):
         Log_Dir=str(tmp_path), GLIMPSe_Output_Dir=str(tmp_path), Marker_Dir=str(tmp_path),
         Threads=1, stdout_messenger=stdout_q, stderr_messenger=stderr_q,
         Engine="legacy", Concordance=True)
-    with pytest.raises(gp.PipelineError, match="only available with the modern engine"):
+    with pytest.raises(gp.PipelineError, match="only available with GLIMPS v2"):
         gp.Core_Pipeline(config)
 
 
@@ -335,7 +335,7 @@ def test_concordance_refused_without_iqtree_stage(tmp_path):
         Log_Dir=str(tmp_path), GLIMPSe_Output_Dir=str(tmp_path), Marker_Dir=str(tmp_path),
         Threads=1, stdout_messenger=stdout_q, stderr_messenger=stderr_q,
         Engine="modern", Concordance=True, No_Tree=True)
-    with pytest.raises(gp.PipelineError, match="requires the modern IQ-TREE tree stage"):
+    with pytest.raises(gp.PipelineError, match="requires the GLIMPS v2 IQ-TREE tree stage"):
         gp.Core_Pipeline(config)
 
 

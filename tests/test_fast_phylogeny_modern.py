@@ -64,4 +64,4 @@ def test_legacy_and_flag_off_manifest_values_unchanged(tmp_path):
 
 def test_help_describes_both_engines():
     help_text = " ".join(gp.build_parser().format_help().split())
-    assert "Modern engine: the same as --No_UFBoot" in help_text
+    assert "GLIMPS v2: the same as --No_UFBoot" in help_text

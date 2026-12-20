@@ -3,15 +3,16 @@
 
 Standard library only. Usage:
 
-    python3 scripts/compare_runs.py --modern ~/workspace/glimps-phase6/scaling50/mod50 \
-                                --legacy ~/workspace/glimps-phase6/scaling50/leg50
+    python3 scripts/compare_runs.py --v2 ~/workspace/glimps-phase6/scaling50/mod50 \
+                                --v1 ~/workspace/glimps-phase6/scaling50/leg50
 
-Point --modern/--legacy at the GLIMPS output folder (the one holding Data/,
-Logs/ and "GLIMPSe Output/"). Either may be given alone.
+Point --v2/--v1 at the GLIMPS output folder (the one holding Data/, Logs/
+and "GLIMPSe Output/"). Either may be given alone. --modern and --legacy
+are accepted as the older names for --v2 and --v1.
 
 What it reports
 ---------------
-Modern run
+GLIMPS v2 run
   1. Is the stage 1 (--fast) tree the same as the stage 2 (full-search) tree?
      This is the question --No_UFBoot rests on (it reports SH-aLRT on the
      stage 1 tree and skips the stage 2 search); so far it is shown only on
@@ -24,12 +25,12 @@ Modern run
   3. IQ-TREE's own RAM estimates ("NOTE: ... MB RAM ... is required").
   4. Support counts against the project thresholds (SH-aLRT >= 80,
      UFBoot >= 95).
-Legacy run
-  5. SH-like support counts. Before the 2026-12-18 fix, the legacy
+GLIMPS v1 run
+  5. SH-like support counts. Before the 2026-12-18 fix, the GLIMPS v1
      Final_Tree.nwk lost RAxML's supports whenever DendroPy was installed;
      the script then reads Data/Phylogenetic Trees/RAxML_fastTreeSH_Support.SH.
 Both
-  6. Do the two engines' final trees agree? RF distance and each differing
+  6. Do the GLIMPS v2 and v1 final trees agree? RF distance and each differing
      split with its support in the tree that has it.
 """
 
@@ -153,7 +154,7 @@ def iqtree_logs(run):
 
 def modern_report(run):
     print("=" * 72)
-    print("MODERN RUN:", run)
+    print("GLIMPS v2 RUN:", run)
     tree_dir = os.path.join(run, TREE_DIR)
     stage1_path = os.path.join(tree_dir, "IQTree_stage1.treefile")
     stage2_path = os.path.join(tree_dir, "IQTree.treefile")
@@ -224,7 +225,7 @@ def modern_report(run):
 
 def legacy_report(run):
     print("=" * 72)
-    print("LEGACY RUN:", run)
+    print("GLIMPS v1 RUN:", run)
     final_path = os.path.join(run, FINAL)
     raxml_path = os.path.join(run, TREE_DIR, "RAxML_fastTreeSH_Support.SH")
     source = None
@@ -268,7 +269,7 @@ def map_ids(run, tips):
 
 def compare(modern, legacy, modern_run, legacy_run):
     print("=" * 72)
-    print("6. Modern vs legacy final trees")
+    print("6. GLIMPS v2 vs GLIMPS v1 final trees")
     (sm, tm), (sl, tl) = modern, legacy
     if tm != tl:
         mm, ml = map_ids(modern_run, tm), map_ids(legacy_run, tl)
@@ -277,7 +278,7 @@ def compare(modern, legacy, modern_run, legacy_run):
             sl = {frozenset(ml[t] for t in k): v for k, v in sl.items()}
             tm, tl = frozenset(mm[t] for t in tm), frozenset(ml[t] for t in tl)
     if tm != tl:
-        print("  Tip names differ between the runs; cannot compare. Only in modern: %s; only in legacy: %s"
+        print("  Tip names differ between the runs; cannot compare. Only in v2: %s; only in v1: %s"
               % (sorted(tm - tl)[:5], sorted(tl - tm)[:5]))
         return
     # Re-key both on the same reference tip.
@@ -287,18 +288,18 @@ def compare(modern, legacy, modern_run, legacy_run):
     diff, norm = rf(sm, sl)
     print("  RF distance %d (normalised %.3f) over %d taxa" % (diff, norm, len(tm)))
     for key in sorted(set(sm) - set(sl), key=len):
-        print("  only in modern: %s  SH-aLRT/UFBoot %s" % (short(key, tm), sm[key] or "?"))
+        print("  only in v2: %s  SH-aLRT/UFBoot %s" % (short(key, tm), sm[key] or "?"))
     for key in sorted(set(sl) - set(sm), key=len):
-        print("  only in legacy: %s  SH-like %s" % (short(key, tl), sl[key] or "?"))
+        print("  only in v1: %s  SH-like %s" % (short(key, tl), sl[key] or "?"))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--modern", help="modern-engine GLIMPS output folder")
-    parser.add_argument("--legacy", help="legacy-engine GLIMPS output folder")
+    parser.add_argument("--v2", "--modern", dest="modern", help="GLIMPS v2 output folder")
+    parser.add_argument("--v1", "--legacy", dest="legacy", help="GLIMPS v1 output folder")
     args = parser.parse_args()
     if not args.modern and not args.legacy:
-        parser.error("give --modern and/or --legacy")
+        parser.error("give --v2 and/or --v1")
     modern = modern_report(os.path.expanduser(args.modern)) if args.modern else None
     legacy = legacy_report(os.path.expanduser(args.legacy)) if args.legacy else None
     if modern and legacy:

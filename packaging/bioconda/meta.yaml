@@ -1,4 +1,4 @@
-{% set version = "1.0.0" %}
+{% set version = "2.0.0" %}
 
 package:
   name: glimps
@@ -7,7 +7,7 @@ package:
 source:
   url: https://github.com/Mobolaji-Adeolu/GLIMPS/archive/refs/tags/v{{ version }}.tar.gz
   # PLACEHOLDER — replace with the real sha256 of the published
-  # v1.0.0 tag tarball at release time (the tag does not exist
+  # v2.0.0 tag tarball at release time (the tag does not exist
   # until the GitHub release is published):
   #   curl -sL <url above> | sha256sum
   sha256: 0000000000000000000000000000000000000000000000000000000000000000
@@ -25,7 +25,7 @@ requirements:
   run:
     - python >=3.10
     - dendropy
-    # External tools for the legacy engine:
+    # External tools for GLIMPS v1 (--engine v1):
     - cd-hit
     - hmmer
     - raxml
@@ -33,7 +33,7 @@ requirements:
     - mafft
     - trimal
     - fasttree
-    # External tools for the modern engine (default):
+    # External tools for GLIMPS v2 (default):
     - mmseqs2
     - iqtree ==2.3.6
 
@@ -58,9 +58,9 @@ about:
     identifies core protein families across bacterial genomes and
     builds concatenated-protein phylogenetic trees with
     presence/absence, percentage-of-conserved-proteins (PoCP) and
-    average amino-acid identity (AAI) matrices. The default modern
-    engine uses MMseqs2 + IQ-TREE 2; the legacy engine (CD-HIT +
-    HMMER + RAxML) is preserved via --engine legacy. Described in
+    average amino-acid identity (AAI) matrices. The default, GLIMPS
+    v2, uses MMseqs2 + IQ-TREE 2; GLIMPS v1 (CD-HIT + HMMER +
+    RAxML) is preserved via --engine v1. Described in
     Chapter 6 of: Adeolu, M. (2016). The Application of Molecular
     Signatures and Phylogenomic Techniques to The Classification
     and Identification of Prokaryotic Organisms (Doctoral
