@@ -52,7 +52,7 @@ GLIMPS contains two complete pipelines. They take the same input, offer the same
 | Cleaning up alignments | trimAl removes badly aligned columns (`Trim`) or down-weights them (`Weight`) | Alignments are used as they are in `Trim` mode, because testing found trimming changed no well-supported branch. `Weight` mode still uses trimAl |
 | Building the tree | FastTree makes a first tree, then RAxML 8 improves it | IQ-TREE 2 makes a quick first tree, then a thorough second search improves it and measures support |
 | Support values | One per branch (SH-like) | Two per branch, SH-aLRT and ultrafast bootstrap (UFBoot), written as `SH-aLRT/UFBoot` |
-| Fast option | `--Fast_Phylogeny`: FastTree tree only, no RAxML | `--Fast_Phylogeny` or `--No_UFBoot`: IQ-TREE's quick tree with SH-aLRT support only |
+| Fast option | `--Fast_Phylogeny`: FastTree tree only, no RAxML | `--Fast_Phylogeny`: one quick IQ-TREE search with SH-aLRT support only. `--No_UFBoot`: the two-stage run without UFBoot |
 | Extra features | none | `--Max_Memory` (memory cap), `--Concordance` (how many genes and sites agree with each branch), `--gpu` (graphics-card acceleration for MMseqs2), resume from inside the tree stage |
 | Programs needed | CD-HIT, HMMER, MAFFT, trimAl, FastTree, RAxML | MMseqs2, MAFFT, IQ-TREE 2 (plus trimAl for `Weight`, FastTree for `--Concordance`) |
 
@@ -248,7 +248,7 @@ PoCP and AAI are written as **fractions between 0 and 1**. Multiply by 100 for a
 The tree stage is usually the longest step, and with GLIMPS v2's default settings it grows steeply with the number of genomes. Options that help:
 
 - **`--No_UFBoot`** (GLIMPS v2): skips the thorough second IQ-TREE search and computes SH-aLRT support on the quick first tree. On 50 genomes it gave the same tree in 47 minutes instead of almost 6 hours. You lose the UFBoot values. Before relying on it for a large new dataset, it is worth checking one representative run against the default.
-- **`--Fast_Phylogeny`:** in GLIMPS v2 this is the same as `--No_UFBoot`. In GLIMPS v1 it uses the FastTree tree and skips RAxML.
+- **`--Fast_Phylogeny`:** in GLIMPS v2 this is a single quick IQ-TREE search — the quick first search, with SH-aLRT supports included — and no second search. It is a separate option from `--No_UFBoot`, which only changes the default two-stage run. In GLIMPS v1 it uses the FastTree tree and skips RAxML.
 - **`--Max_Memory`** (GLIMPS v2): limits IQ-TREE's memory, for example `--Max_Memory 12G`. IQ-TREE then recalculates instead of storing, so it is slower but gives the identical tree. Actual use peaks about 8% above the limit, so **set it to no more than about 90% of the memory that is free**. After its first stage GLIMPS prints how much memory the rest is expected to need, and warns with a suggested limit if that is more than is available. On WSL, the memory available is WSL's own limit (half the PC's memory by default, changeable in `.wslconfig`).
 - **`--resume`:** if a long run stops (a power cut, a closed laptop), run the same command again with `--resume`. Finished stages are skipped, and an interrupted IQ-TREE search continues from its last checkpoint. GLIMPS refuses to resume if the settings or input files have changed, so two different analyses are never mixed.
 - **`--Fast_Cluster`:** skips the two refinement rounds when finding families. Faster, but families may be split or merged less accurately.
@@ -273,7 +273,7 @@ Run `python3 GLIMPS_Pipeline.py -h` for the full, current list.
 | `-f`, `--Alignment_Filtering` | `Trim` | `Trim` or `Weight` (see the version table above) |
 | `--Polymorphic` | off | GLIMPS v1, `Trim` mode only: keep only alignment positions that vary between genomes |
 | `--Fast_Cluster` | off | Skip the family-refinement rounds (core mode: the HMMER rounds in v1, the MMseqs2 merge rounds in v2) |
-| `--Fast_Phylogeny` | off | v1: FastTree only, no RAxML. v2: the same as `--No_UFBoot` |
+| `--Fast_Phylogeny` | off | v1: FastTree only, no RAxML. v2: one quick IQ-TREE search, SH-aLRT support only |
 | `--No_UFBoot` | off | v2: skip UFBoot and the second IQ-TREE search; SH-aLRT support only |
 | `--No_Tree` | off | Don't build a tree |
 | `--Concordance` | off | v2: also measure how many genes (gCF) and sites (sCF) support each branch |

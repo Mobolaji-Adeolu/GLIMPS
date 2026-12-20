@@ -446,8 +446,9 @@ class FieldRow:
 
     # Values -------------------------------------------------------------------------
     def _show_implied(self, value):
-        """Shows a value another option fixes (e.g. Skip UFBoot under GLIMPS v2
-        Fast phylogeny) without losing the user's own choice."""
+        """Shows a value another option fixes, without losing the user's
+        own choice. (No option currently implies another — see
+        gui_model.IMPLIED.)"""
         forced = getattr(self, "_own_value", None) is not None
         if value is not None and not forced:
             self._own_value = (self.var.get(),)

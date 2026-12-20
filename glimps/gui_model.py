@@ -79,13 +79,9 @@ def _needs_tree(values):
 
 
 def _modern_full_tree(values):
-    # GLIMPS v2 --Fast_Phylogeny runs the IQ-TREE stage as --No_UFBoot
+    # GLIMPS v2 --Fast_Phylogeny is its own single-search mode
     # (2026-12-19), so it no longer rules out these options.
     return _modern_only(values) or _needs_tree(values)
-
-
-def _modern_no_ufboot_choice(values):
-    return _modern_full_tree(values) or ("On with Fast phylogeny" if values.get("Fast_Phylogeny") else None)
 
 
 def _legacy_trim_only(values):
@@ -96,17 +92,12 @@ def _legacy_trim_only(values):
     return None if values.get("Alignment_Filtering", "Trim") == "Trim" else "Trim filtering only"
 
 
-def _no_ufboot_implied(values):
-    # GLIMPS v2 runs --Fast_Phylogeny as --No_UFBoot (2026-12-19), so the
-    # form shows Skip UFBoot ticked (and greyed out) while that holds.
-    if values.get("engine") == "modern" and values.get("Fast_Phylogeny") and not values.get("No_Tree"):
-        return True
-    return None
-
-
 # Options whose effective value another option fixes: dest -> rule giving
 # the value to display, or None when the user's own choice applies.
-IMPLIED = {"No_UFBoot": _no_ufboot_implied}
+# Currently empty: GLIMPS v2 --Fast_Phylogeny no longer implies
+# --No_UFBoot (BJ's directive 2026-12-19 — the two are separate
+# settings), so no option fixes another's value.
+IMPLIED = {}
 
 
 def _all(*rules):
@@ -201,15 +192,16 @@ PAGES = (
         Section("Phylogeny", (
             Field("No_Tree", "Build a phylogenetic tree", "check", invert=True),
             Field("Fast_Phylogeny", "Fast phylogeny", "check",
-                  "GLIMPS v2: IQ-TREE fast search with SH-aLRT supports only (turns on Skip UFBoot). "
-                  "GLIMPS v1: FastTree tree only, no RAxML step.", applies=_needs_tree),
+                  "GLIMPS v2: one quick IQ-TREE search with SH-aLRT supports only — no UFBoot and "
+                  "no second search. GLIMPS v1: FastTree tree only, no RAxML step.",
+                  applies=_needs_tree),
         )),
     )),
     Page("tree", "Tree & supports", "How the tree is built and which support values are reported.", (
         Section("Support values", (
             Field("No_UFBoot", "Skip UFBoot (large trees)", "check",
                   "SH-aLRT only, scored on the fast-search tree with no second search: much faster. "
-                  "Departs from reporting both SH-aLRT and UFBoot.", applies=_modern_no_ufboot_choice),
+                  "Departs from reporting both SH-aLRT and UFBoot.", applies=_modern_full_tree),
             Field("Concordance", "Gene and site concordance factors", "check",
                   "Adds gCF/sCF from per-family gene trees: shows where genes disagree.",
                   applies=_modern_full_tree),
@@ -292,7 +284,9 @@ def uses_ufboot(values):
     """Whether the run will report UFBoot (GLIMPS v2 full tree stage)."""
     if values.get("engine") != "modern" or values.get("No_Tree"):
         return False
-    return not (values.get("No_UFBoot") or implied_value("No_UFBoot", values))
+    if values.get("Fast_Phylogeny"):
+        return False  # the fast stage 1 search reports SH-aLRT only
+    return not values.get("No_UFBoot")
 
 
 def disabled_reason(dest, values):
@@ -443,8 +437,9 @@ def validate(values):
     if (not disabled_reason("No_UFBoot", values)) and values.get("No_UFBoot"):
         warnings.append("Skip UFBoot reports SH-aLRT only, which departs from reporting both SH-aLRT "
                         "and UFBoot.")
-    elif implied_value("No_UFBoot", values):
-        warnings.append("Fast phylogeny with GLIMPS v2 skips UFBoot: the tree gets SH-aLRT supports only, "
+    elif (values.get("engine") == "modern" and values.get("Fast_Phylogeny")
+          and not values.get("No_Tree")):
+        warnings.append("Fast phylogeny with GLIMPS v2 reports SH-aLRT supports only (no UFBoot), "
                         "which departs from reporting both SH-aLRT and UFBoot.")
     if len(output_dir) > 100 and sys.platform.startswith("win"):
         warnings.append("The output path is %d characters long; Windows paths over 260 characters "
