@@ -222,13 +222,16 @@ def build_parser():
         help="Skips the refinement rounds after the initial clustering during core genome identification (GLIMPS v1: the HMM-based rounds after CD-HIT; GLIMPS v2: the MMseqs2 profile-search merge rounds). Faster, with coarser families",
     )
     arguments.add_argument(
-        "--Fast_Phylogeny",
+        "--Fast_Phylogeny", "--No_UFBoot",
         action="store_true",
         default=False,
         required=False,
-        help="Fast tree. GLIMPS v1: skips the RAxML step after FastTree (FastTree tree, SH-like "
-             "supports). GLIMPS v2: the fast IQ-TREE search (--fast), then SH-aLRT supports "
-             "scored on that tree — no UFBoot and no thorough second search",
+        help="Fast tree (--No_UFBoot is an alias, kept from the retired "
+             "SH-aLRT-only flag of 17-20 December 2026; both names select "
+             "exactly the same run). GLIMPS v1: skips the RAxML step after "
+             "FastTree (FastTree tree, SH-like supports). GLIMPS v2: the "
+             "fast IQ-TREE search (--fast), then SH-aLRT supports scored on "
+             "that tree — no UFBoot and no thorough second search",
     )
     arguments.add_argument(
         "--No_Tree",
@@ -542,10 +545,11 @@ def _Manifest_Fast_Phylogeny(config):
     """--Fast_Phylogeny's manifest value. On the modern engine the flag
     selects its own tree method (the two-stage SH-aLRT-only run), so a
     modern fast run records a distinct value, "iqtree-no-ufboot": the
-    method identifier the retired SH-aLRT-only flag recorded, kept
-    because the method is unchanged (BJ's merge, 2026-12-20), so runs
-    interrupted under that flag — and under the round-6 rewrite that
-    recorded the same value — resume under --Fast_Phylogeny. A run
+    method identifier the SH-aLRT-only flag recorded, kept because the
+    method is unchanged (BJ's merge, 2026-12-20). --No_UFBoot is now
+    an alias of --Fast_Phylogeny (2026-12-23), so runs interrupted
+    under either name — and under the round-6 rewrite that recorded
+    the same value — resume under either name. A run
     interrupted under the flag's other meanings (True for the
     FastTree era, "iqtree-stage1" for the single-search variant of
     2026-12-20) is refused on resume rather than finished with a
@@ -619,12 +623,13 @@ def _Manifest_Mismatches(Stored, Current):
     disagree (the input checksums are compared as a whole). Advisory
     fields (tool fingerprints) are excluded: see _Tool_Changes."""
     if Stored.get("no_ufboot") and not Stored.get("fast_phylogeny"):
-        # A run interrupted under the retired SH-aLRT-only flag
-        # (2026-12-17 to 2026-12-20) recorded that flag, not a
-        # fast-method marker. Its method is --Fast_Phylogeny now,
-        # which records "iqtree-no-ufboot": compare the stored run as
-        # that method, so it resumes under the new name — and is
-        # still refused for any other mode.
+        # A run interrupted under the SH-aLRT-only flag in its
+        # separate-flag era (2026-12-17 to 2026-12-20) recorded that
+        # flag, not a fast-method marker. Its method is the fast mode
+        # (--Fast_Phylogeny, alias --No_UFBoot), which records
+        # "iqtree-no-ufboot": compare the stored run as that method,
+        # so it resumes under either name — and is still refused for
+        # any other mode.
         Stored = dict(Stored, fast_phylogeny="iqtree-no-ufboot")
     Mismatches = []
     for Key, Value in Current.items():

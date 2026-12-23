@@ -47,8 +47,29 @@ def test_library_callers_may_pass_v1_v2(tmp_path):
         gp.Core_Pipeline(_mocked_modern_config(tmp_path, Engine="v1", Concordance=True))
 
 
-def test_no_ufboot_is_an_unknown_argument():
-    # The SH-aLRT-only flag was retired in the 2026-12-20 merge; its
-    # method is --Fast_Phylogeny now. The old name must not parse.
-    with pytest.raises(SystemExit):
-        gp.build_parser().parse_args(["-i", "in", "-o", "out", "--No_UFBoot"])
+# --No_UFBoot alias (2026-12-23): the SH-aLRT-only flag retired in the
+# 2026-12-20 merge is back as an exact alias of --Fast_Phylogeny. Both
+# names write the same dest, so the run config, the manifest method
+# marker ("iqtree-no-ufboot") and resume behaviour are identical under
+# either name — including nouf-era and round-6-era manifests resuming,
+# and single-run-era ("iqtree-stage1") manifests refusing, as pinned in
+# test_fast_phylogeny_modern.py.
+@pytest.mark.parametrize("engine", ["v1", "v2"])
+def test_no_ufboot_is_an_exact_alias_of_fast_phylogeny(engine):
+    base = ["-i", "in", "-o", "out", "--engine", engine]
+    alias = gp.build_parser().parse_args(base + ["--No_UFBoot"])
+    fast = gp.build_parser().parse_args(base + ["--Fast_Phylogeny"])
+    assert alias.Fast_Phylogeny is True
+    assert vars(alias) == vars(fast)
+
+
+def test_no_ufboot_and_fast_phylogeny_together():
+    args = gp.build_parser().parse_args(
+        ["-i", "in", "-o", "out", "--Fast_Phylogeny", "--No_UFBoot"])
+    assert args.Fast_Phylogeny is True
+
+
+def test_help_lists_the_no_ufboot_alias():
+    help_text = " ".join(gp.build_parser().format_help().split())
+    assert "--Fast_Phylogeny, --No_UFBoot" in help_text
+    assert "--No_UFBoot is an alias" in help_text

@@ -272,7 +272,7 @@ Run `python3 GLIMPS_Pipeline.py -h` for the full, current list.
 | `-f`, `--Alignment_Filtering` | `Trim` | `Trim` or `Weight` (see the version table above) |
 | `--Polymorphic` | off | GLIMPS v1, `Trim` mode only: keep only alignment positions that vary between genomes |
 | `--Fast_Cluster` | off | Skip the family-refinement rounds (core mode: the HMMER rounds in v1, the MMseqs2 merge rounds in v2) |
-| `--Fast_Phylogeny` | off | v1: FastTree only, no RAxML. v2: quick IQ-TREE search, then SH-aLRT support scored on that tree; no UFBoot |
+| `--Fast_Phylogeny` (`--No_UFBoot` also works) | off | v1: FastTree only, no RAxML. v2: quick IQ-TREE search, then SH-aLRT support scored on that tree; no UFBoot |
 | `--No_Tree` | off | Don't build a tree |
 | `--Concordance` | off | v2: also measure how many genes (gCF) and sites (sCF) support each branch |
 | `--Max_Memory` | none | v2: memory limit for IQ-TREE, for example `12G` or `8000M` |
