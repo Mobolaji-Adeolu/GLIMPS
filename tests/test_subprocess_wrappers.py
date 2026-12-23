@@ -82,12 +82,25 @@ def test_jackhmmer_command_and_empty_output(tmp_path, out):
     assert (tmp_path / "JACKHMMER.txt").exists()
 
 
-def test_marker_hmmsearch_command_and_empty_output(tmp_path, out):
+def test_marker_hmmsearch_commands_and_empty_output(tmp_path, out):
+    # Marker mode makes two searches, as GTDB-Tk does: TIGRFAM
+    # profiles at --cut_nc, Pfam profiles at --cut_ga. The former
+    # blanket -E/--incE threshold is gone.
+    marker_file = tmp_path / "markers.hmm"
+    marker_file.write_text(
+        "HMMER3/f\nNAME  PfamMarker\nACC   PF00001.1\n//\n"
+        "HMMER3/f\nNAME  TigrMarker\nACC   TIGR00001\n//\n")
     with mock.patch.object(gp.subprocess, "check_output", return_value="") as m:
-        result = gp.Marker_HMMSEARCH([], "markers.hmm", "all.fa", "hmmsearch", str(tmp_path), out)
-    assert result == {}
-    assert m.call_args[0][0] == ["hmmsearch", "-E", "1e-5", "--incE", "1e-20",
-                                  "--noali", "markers.hmm", "all.fa"]
+        result = gp.Marker_HMMSEARCH(
+            ["PfamMarker", "TigrMarker"], str(marker_file), "all.fa",
+            "hmmsearch", str(tmp_path), out)
+    assert result == {"PfamMarker": [], "TigrMarker": []}
+    assert [call[0][0] for call in m.call_args_list] == [
+        ["hmmsearch", "--cut_nc", "--noali",
+         str(tmp_path / "markers.tigrfam.hmm"), "all.fa"],
+        ["hmmsearch", "--cut_ga", "--noali",
+         str(tmp_path / "markers.pfam.hmm"), "all.fa"],
+    ]
 
 
 # --- MAFFT (Phase 3 item 5b; formerly Clustal Omega) -----------------------

@@ -441,6 +441,14 @@ def make_dir(dir_name, Output):
 GTDB_MARKER_FOLDER = "GTDB Marker Protein Families"
 GTDB_MARKER_PACKAGE = "gtdb_markers"
 
+#: Marker-mode score-threshold scheme recorded in run manifests.
+#: GTDB-Tk applies the two profile sources differently: TIGRFAM
+#: models at their NC (noise) cutoffs and Pfam models at their GA
+#: (gathering) cutoffs. A blanket --cut_ga would not be equivalent:
+#: in the shipped TIGRFAM profiles GA equals TC (the trusted cutoff),
+#: so it would impose a much stricter threshold than GTDB-Tk uses.
+MARKER_THRESHOLD_SCHEME = "gtdb-tk-tigr-nc-pfam-ga"
+
 
 def Locate_Marker_Dir():
     """The GTDB marker folder. An installed copy (pip, Bioconda, the
@@ -569,6 +577,8 @@ def _Run_Manifest(config):
         "engine": config.Engine,
         "target_proteins": config.Target_Proteins,
         "marker_proteins": config.Marker_Proteins,
+        "marker_thresholds": (MARKER_THRESHOLD_SCHEME
+                              if config.Marker_Proteins else ""),
         "protein_distribution": config.Protein_Distribution,
         "alignment_filtering": config.Alignment_Filtering,
         "single_copy": config.Single_Copy,
@@ -614,8 +624,11 @@ _MANIFEST_ADVISORY_KEYS = ("tools",)
 # Fields added after manifests were first written: a manifest from an
 # older version lacks them and is read with these defaults, so a resume
 # across the upgrade is not refused for a field that was never set.
-# (No field currently needs a default.)
-_MANIFEST_DEFAULTS = {}
+# marker_thresholds defaults to "" (no marker scheme): an old de novo
+# or target-protein manifest therefore still matches, while an old
+# marker manifest (written under the blanket --incE threshold, before
+# the field existed) mismatches the current scheme and refuses resume.
+_MANIFEST_DEFAULTS = {"marker_thresholds": ""}
 
 
 def _Manifest_Mismatches(Stored, Current):
@@ -1877,53 +1890,129 @@ def Find_Proteins(Genome_Dir, Protein_Dir, GLIMPSe_Output_Dir, Genome_Dictionary
     return Protein_Fams
 
 
+def _Marker_Profile_Records(Marker_File):
+    """Split an assembled marker HMM file into (name, accession, text)
+    records, preserving each profile exactly as shipped."""
+    Records = []
+    Current = []
+    Name = None
+    Accession = None
+    with open(Marker_File) as Marker_Profiles:
+        for Line in Marker_Profiles:
+            Current.append(Line)
+            if Line.startswith("NAME  "):
+                Name = Line[6:].strip()
+            elif Line.startswith("ACC   "):
+                Accession = Line[6:].strip()
+            elif Line.rstrip("\n") == "//":
+                Records.append((Name, Accession, "".join(Current)))
+                Current = []
+                Name = None
+                Accession = None
+    if Current and "".join(Current).strip():
+        raise PipelineError(
+            "\nGTDB marker profile file is incomplete: a profile has no "
+            "terminating // line.\n")
+    return Records
+
+
+def _Split_Marker_Profiles(Marker_Names, Marker_File, Log_Dir):
+    """Write TIGRFAM and Pfam subsets of an assembled marker file.
+
+    GTDB-Tk searches the sources at different per-model cutoffs
+    (TIGRFAM --cut_nc, Pfam --cut_ga), and hmmsearch accepts only one
+    model-specific threshold option per run, so marker mode makes two
+    searches. Records keep their assembled (TSV) order within each
+    subset; Marker_HMMSEARCH merges the hits back into Marker_Names
+    order, so family ordering downstream is unchanged.
+    """
+    Records = _Marker_Profile_Records(Marker_File)
+    if [Name for Name, _Accession, _Text in Records] != list(Marker_Names):
+        raise PipelineError(
+            "\nGTDB marker profile names do not match the marker list.\n")
+    Subsets = {"TIGR": ("--cut_nc", "tigrfam", []),
+               "PF": ("--cut_ga", "pfam", [])}
+    for Name, Accession, Text in Records:
+        for Prefix, (_Cutoff, _Label, Texts) in Subsets.items():
+            if Accession and Accession.startswith(Prefix):
+                Texts.append(Text)
+                break
+        else:
+            raise PipelineError(
+                "\nGTDB marker profile " + str(Name) + " has accession " +
+                str(Accession) + ", which is neither TIGRFAM (TIGR...) "
+                "nor Pfam (PF...); refusing to guess its score cutoff.\n")
+    Stem = os.path.splitext(os.path.basename(Marker_File))[0]
+    Searches = []
+    for _Prefix, (Cutoff, Label, Texts) in Subsets.items():
+        if not Texts:
+            continue
+        Subset_File = os.path.join(Log_Dir, Stem + "." + Label + ".hmm")
+        with open(Subset_File, "w") as Subset:
+            Subset.write("".join(Texts))
+        Searches.append((Cutoff, Subset_File))
+    return Searches
+
+
 def Marker_HMMSEARCH(Marker_Names, Marker_File, ConcatenatedGenomeFile, HMMSEARCH, Log_Dir, Output):
-    """Runs HMMSearch using GTDB Markers and parses output"""
-    Protein_Fams = {}
-    HMMSEARCH_Output = ""
-    cmd = [HMMSEARCH, "-E", "1e-5", "--incE", "1e-20", "--noali", Marker_File, ConcatenatedGenomeFile]
-    try:
-        HMMSEARCH_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True)
-    except subprocess.CalledProcessError as call_err:
-        with open(os.path.join(Log_Dir, "HMMSEARCH.txt"), "a") as HMMer_Log:
-            HMMer_Log.write(HMMSEARCH_Output)
-            HMMer_Log.write("\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(call_err.output))
-        Output.error("\nHMMSEARCH Error. Check Logs.\n")
-    except OSError as os_err:
-        with open(os.path.join(Log_Dir, "HMMSEARCH.txt"), "a") as HMMer_Log:
-            HMMer_Log.write(HMMSEARCH_Output)
-            HMMer_Log.write("\n" + str(os_err.strerror))
-        Output.error("\nHMMSEARCH Error. Check Logs.\n")
-    with open(os.path.join(Log_Dir, "HMMSEARCH.txt"), "a") as HMMer_Log:
-        HMMer_Log.write(HMMSEARCH_Output)
+    """Runs HMMSearch using GTDB Markers and parses output.
+
+    Each marker is judged by its own published score cutoff, applied
+    the way GTDB-Tk applies it (2026-12-23): TIGRFAM profiles with
+    --cut_nc, Pfam profiles with --cut_ga, replacing the former
+    blanket --incE 1e-20 (which missed genuine markers scoring below
+    that E-value, e.g. bac120's TIGR00964/secE). Two searches are
+    made over source subsets; hits are merged into the original
+    marker order. Within a family the first hit per genome is kept,
+    as before; a protein may still appear in more than one family.
+    """
+    Protein_Fams = {Replace_Chars(Name): [] for Name in Marker_Names}
+    if not Marker_Names:
+        return Protein_Fams
     Exit_Terms = ["------ inclusion threshold ------", "[No hits detected that satisfy reporting thresholds]", "Domain annotation for each sequence:"]
-    Prot_Found = False
-    Prot_Name = ""
-    for line in HMMSEARCH_Output.splitlines():
-        if "Query:" in line:
-            Prot_Found = True
-            # Match the query's profile name exactly (2026-12-23). The
-            # old substring test (query in Name) filed each query under
-            # the first profile whose name merely contained it: in ar53,
-            # Ribosomal_L1 (PF00687) hits went to Ribosomal_L10
-            # (PF00466), so L1 vanished as a family and genomes lacking
-            # L10 were reported with their L1 sequence as L10. bac120
-            # has no such name pair, so its results do not change.
-            Query_Name = line.split("Query:", 1)[1].split()[0]
-            Prot_Name = Replace_Chars(Query_Name) if Query_Name in Marker_Names else ""
-            if Prot_Name and Prot_Name not in Protein_Fams:
-                Protein_Fams[Prot_Name] = []
-            if not Prot_Name:
+    for Cutoff, Subset_File in _Split_Marker_Profiles(
+            Marker_Names, Marker_File, Log_Dir):
+        HMMSEARCH_Output = ""
+        cmd = [HMMSEARCH, Cutoff, "--noali", Subset_File, ConcatenatedGenomeFile]
+        try:
+            HMMSEARCH_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True)
+        except subprocess.CalledProcessError as call_err:
+            with open(os.path.join(Log_Dir, "HMMSEARCH.txt"), "a") as HMMer_Log:
+                HMMer_Log.write(HMMSEARCH_Output)
+                HMMer_Log.write("\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(call_err.output))
+            Output.error("\nHMMSEARCH Error. Check Logs.\n")
+        except OSError as os_err:
+            with open(os.path.join(Log_Dir, "HMMSEARCH.txt"), "a") as HMMer_Log:
+                HMMer_Log.write(HMMSEARCH_Output)
+                HMMer_Log.write("\n" + str(os_err.strerror))
+            Output.error("\nHMMSEARCH Error. Check Logs.\n")
+        with open(os.path.join(Log_Dir, "HMMSEARCH.txt"), "a") as HMMer_Log:
+            HMMer_Log.write(HMMSEARCH_Output)
+        Prot_Found = False
+        Prot_Name = ""
+        for line in HMMSEARCH_Output.splitlines():
+            if "Query:" in line:
+                Prot_Found = True
+                # Match the query's profile name exactly (2026-12-23). The
+                # old substring test (query in Name) filed each query under
+                # the first profile whose name merely contained it: in ar53,
+                # Ribosomal_L1 (PF00687) hits went to Ribosomal_L10
+                # (PF00466), so L1 vanished as a family and genomes lacking
+                # L10 were reported with their L1 sequence as L10. bac120
+                # has no such name pair, so its results do not change.
+                Query_Name = line.split("Query:", 1)[1].split()[0]
+                Prot_Name = Replace_Chars(Query_Name) if Query_Name in Marker_Names else ""
+                if not Prot_Name:
+                    Prot_Found = False
+            elif Exit_Terms[0] in line or Exit_Terms[1] in line:
                 Prot_Found = False
-        elif Exit_Terms[0] in line or Exit_Terms[1] in line:
-            Prot_Found = False
-        elif Prot_Found and _hmmer_hit_target_id(line) is not None:
-            Hit_ID = _hmmer_hit_target_id(line)
-            for ID in Protein_Fams[Prot_Name]:
-                if Hit_ID.startswith(ID[1:5]):
-                    break
-            else:
-                Protein_Fams[Prot_Name].append(">" + Hit_ID)
+            elif Prot_Found and _hmmer_hit_target_id(line) is not None:
+                Hit_ID = _hmmer_hit_target_id(line)
+                for ID in Protein_Fams[Prot_Name]:
+                    if Hit_ID.startswith(ID[1:5]):
+                        break
+                else:
+                    Protein_Fams[Prot_Name].append(">" + Hit_ID)
     return Protein_Fams
 
 

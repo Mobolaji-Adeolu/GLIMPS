@@ -182,6 +182,33 @@ def test_matching_gtdb_manifest_has_no_marker_mismatch():
         _manifest("ar53"), _manifest("ar53"))
 
 
+def test_manifest_records_the_marker_threshold_scheme():
+    assert _manifest("bac120")["marker_thresholds"] == \
+        "gtdb-tk-tigr-nc-pfam-ga"
+    assert _manifest("ar53")["marker_thresholds"] == \
+        "gtdb-tk-tigr-nc-pfam-ga"
+    assert _manifest("")["marker_thresholds"] == ""
+
+
+def test_blanket_threshold_marker_manifest_refuses_resume():
+    # A marker run from before per-model cutoffs has no
+    # marker_thresholds field (it used the blanket --incE 1e-20);
+    # resuming it under the GTDB-Tk split would mix two schemes.
+    stored = _manifest("bac120")
+    del stored["marker_thresholds"]
+    assert "marker_thresholds" in gp._Manifest_Mismatches(
+        stored, _manifest("bac120"))
+
+
+def test_old_non_marker_manifest_has_no_threshold_mismatch():
+    # De novo and target-protein runs do not use marker thresholds,
+    # so a pre-field manifest for them must still resume.
+    stored = _manifest("")
+    del stored["marker_thresholds"]
+    assert "marker_thresholds" not in gp._Manifest_Mismatches(
+        stored, _manifest(""))
+
+
 # --- Locating the markers in an installed copy (2026-12-23) ---------------
 
 def test_checkout_marker_dir_found_from_any_working_directory(monkeypatch, tmp_path):

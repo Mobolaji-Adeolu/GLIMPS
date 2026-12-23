@@ -28,6 +28,16 @@ def hit_line(prot_id):
     return line
 
 
+def marker_file(tmp_path, profiles):
+    """Write a minimal assembled marker file: (name, accession) pairs."""
+    path = tmp_path / "markers.hmm"
+    path.write_text("".join(
+        "HMMER3/f\nNAME  %s\nACC   %s\nGA    40.0 40.0\n"
+        "TC    50.0 50.0\nNC    20.0 20.0\n//\n" % profile
+        for profile in profiles))
+    return str(path)
+
+
 HIT_TABLE_HEADER = (
     "Scores for complete sequences (score includes all domains):\n"
     "   E-value  score  bias    E-value  score  bias    exp  N  Sequence  Description\n"
@@ -87,8 +97,11 @@ def test_marker_hmmsearch_parsing_fixture(tmp_path, out):
         + hit_line("0004000009") + "\n"   # below threshold: ignored
     )
     with mock.patch.object(gp.subprocess, "check_output", return_value=fixture):
-        result = gp.Marker_HMMSEARCH(["Alpha", "Beta"], "markers.hmm", "all.fa",
-                                     "hmmsearch", str(tmp_path), out)
+        result = gp.Marker_HMMSEARCH(
+            ["Alpha", "Beta"],
+            marker_file(tmp_path, [("Alpha", "TIGR00001"),
+                                   ("Beta", "TIGR00002")]),
+            "all.fa", "hmmsearch", str(tmp_path), out)
     assert result == {"Alpha": [">0001000001", ">0002000003"],
                       "Beta": [">0003000002"]}
 
@@ -106,10 +119,45 @@ def test_marker_names_match_exactly_not_by_substring(tmp_path, out):
         + hit_line("0002000001") + "\n"
     )
     with mock.patch.object(gp.subprocess, "check_output", return_value=fixture):
-        result = gp.Marker_HMMSEARCH(["Ribosomal_L10", "Ribosomal_L1"], "markers.hmm", "all.fa",
-                                     "hmmsearch", str(tmp_path), out)
+        result = gp.Marker_HMMSEARCH(
+            ["Ribosomal_L10", "Ribosomal_L1"],
+            marker_file(tmp_path, [("Ribosomal_L10", "PF00466.21"),
+                                   ("Ribosomal_L1", "PF00687.22")]),
+            "all.fa", "hmmsearch", str(tmp_path), out)
     assert result == {"Ribosomal_L10": [">0001000002"],
                       "Ribosomal_L1": [">0001000001", ">0002000001"]}
+
+
+def test_marker_search_uses_gtdbtk_cutoff_split(tmp_path, out):
+    # GTDB-Tk applies TIGRFAM models at --cut_nc and Pfam models at
+    # --cut_ga. The TIGR hit below scores between this fixture's NC
+    # (20) and GA (40), so --cut_nc accepts it; the Pfam hit scores
+    # below its GA, so --cut_ga does not report it. Input order is
+    # Pfam-first to pin that merged families keep marker order even
+    # though the TIGRFAM search runs first.
+    commands = []
+
+    def router(cmd, **kwargs):
+        commands.append(cmd)
+        subset = open(cmd[3]).read()
+        if "--cut_nc" in cmd:
+            assert "TigrMarker" in subset and "PfamMarker" not in subset
+            return ("Query:       TigrMarker [M=100]\n" + HIT_TABLE_HEADER
+                    + hit_line("0001000001") + "\n")
+        assert "--cut_ga" in cmd
+        assert "PfamMarker" in subset and "TigrMarker" not in subset
+        return ("Query:       PfamMarker [M=100]\n" + HIT_TABLE_HEADER
+                + "   [No hits detected that satisfy reporting thresholds]\n")
+
+    with mock.patch.object(gp.subprocess, "check_output", side_effect=router):
+        result = gp.Marker_HMMSEARCH(
+            ["PfamMarker", "TigrMarker"],
+            marker_file(tmp_path, [("PfamMarker", "PF00001.1"),
+                                   ("TigrMarker", "TIGR00001")]),
+            "all.fa", "hmmsearch", str(tmp_path), out)
+    assert [cmd[1] for cmd in commands] == ["--cut_nc", "--cut_ga"]
+    assert list(result) == ["PfamMarker", "TigrMarker"]
+    assert result == {"PfamMarker": [], "TigrMarker": [">0001000001"]}
 
 
 def test_shipped_marker_names_are_unique_and_parse_exactly():
