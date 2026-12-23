@@ -431,6 +431,33 @@ def make_dir(dir_name, Output):
                 raise PipelineError("\nUnable to access directory: " + dir_name)
 
 
+#: Folder name of the GTDB marker profiles in a source checkout (next
+#: to the glimps package) and, as GTDB_MARKER_PACKAGE, inside an
+#: installed glimps package (pyproject.toml maps the checkout folder
+#: onto glimps/gtdb_markers as package data).
+GTDB_MARKER_FOLDER = "GTDB Marker Protein Families"
+GTDB_MARKER_PACKAGE = "gtdb_markers"
+
+
+def Locate_Marker_Dir():
+    """The GTDB marker folder. An installed copy (pip, Bioconda, the
+    container) carries it inside the package; a source checkout keeps
+    it next to the package. The folder beside the running script
+    (sys.argv[0]), the only place looked before 2026-12-23, is kept
+    as the last resort, so a checkout run through GLIMPS_Pipeline.py
+    from elsewhere still works. Returns the first that exists, else
+    the installed-copy path (Marker_Set_Available then reports the
+    set as missing)."""
+    Package_Dir = os.path.dirname(os.path.abspath(__file__))
+    Candidates = [os.path.join(Package_Dir, GTDB_MARKER_PACKAGE),
+                  os.path.join(os.path.dirname(Package_Dir), GTDB_MARKER_FOLDER),
+                  os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), GTDB_MARKER_FOLDER)]
+    for Candidate in Candidates:
+        if os.path.isdir(Candidate):
+            return Candidate
+    return Candidates[0]
+
+
 def Build_Output_Dirs(Output_Directory, stdout_messenger, stderr_messenger, Resume=False):
     """Builds output directory structure
 
@@ -449,7 +476,7 @@ def Build_Output_Dirs(Output_Directory, stdout_messenger, stderr_messenger, Resu
     Log_Dir = os.path.join(Output_Directory, "Logs")
     GLIMPSe_Output_Dir = os.path.join(Output_Directory, "GLIMPSe Output")
     Dependency_Dir = os.path.join(os.path.dirname(sys.argv[0]), "Dependencies")
-    Marker_Dir = os.path.join(os.path.dirname(sys.argv[0]), "GTDB Marker Protein Families")
+    Marker_Dir = Locate_Marker_Dir()
     if not os.path.exists(Output_Directory):
         os.mkdir(Output_Directory)
     if Resume:
@@ -1870,12 +1897,19 @@ def Marker_HMMSEARCH(Marker_Names, Marker_File, ConcatenatedGenomeFile, HMMSEARC
     for line in HMMSEARCH_Output.splitlines():
         if "Query:" in line:
             Prot_Found = True
-            for Name in Marker_Names:
-                if re.search(r" \w.+? ", line).group(0).strip() in Name:
-                    Prot_Name = Replace_Chars(Name)
-                    if Prot_Name not in Protein_Fams.keys():
-                        Protein_Fams[Prot_Name] = []
-                    break
+            # Match the query's profile name exactly (2026-12-23). The
+            # old substring test (query in Name) filed each query under
+            # the first profile whose name merely contained it: in ar53,
+            # Ribosomal_L1 (PF00687) hits went to Ribosomal_L10
+            # (PF00466), so L1 vanished as a family and genomes lacking
+            # L10 were reported with their L1 sequence as L10. bac120
+            # has no such name pair, so its results do not change.
+            Query_Name = line.split("Query:", 1)[1].split()[0]
+            Prot_Name = Replace_Chars(Query_Name) if Query_Name in Marker_Names else ""
+            if Prot_Name and Prot_Name not in Protein_Fams:
+                Protein_Fams[Prot_Name] = []
+            if not Prot_Name:
+                Prot_Found = False
         elif Exit_Terms[0] in line or Exit_Terms[1] in line:
             Prot_Found = False
         elif Prot_Found and _hmmer_hit_target_id(line) is not None:
@@ -2803,6 +2837,10 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
     else:
         Seed_ML = random.randrange(1, 100000)
         Seed_SH = random.randrange(1, 100000)
+    # RAxML 8 prefixes a relative -w with "/" ("/my_results/Data/...")
+    # and then cannot open its output files, so a run with a relative
+    # -o stopped here (2026-12-23). Pass the working directory absolute.
+    RAxML_Work_Dir = os.path.abspath(Tree_Dir)
     cmd = [RAxML,
             "-f",
             "d",
@@ -2820,7 +2858,7 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
             "-s",
             RAxML_Alignment,
             "-w",
-            Tree_Dir
+            RAxML_Work_Dir
            ]
     cmd_ML = cmd
     try:
@@ -2855,7 +2893,7 @@ def Run_RAxML(Tree_Dir, Concatenated_Dir, RAxML, Threads, Log_Dir, GLIMPSe_Outpu
                "-s",
                RAxML_Alignment,
                "-w",
-               Tree_Dir
+               RAxML_Work_Dir
                ]
         SH_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True)
         with open(os.path.join(Log_Dir, "RAxML.txt"), "w") as RAxML_Log:

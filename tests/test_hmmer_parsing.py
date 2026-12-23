@@ -93,6 +93,37 @@ def test_marker_hmmsearch_parsing_fixture(tmp_path, out):
                       "Beta": [">0003000002"]}
 
 
+def test_marker_names_match_exactly_not_by_substring(tmp_path, out):
+    # ar53 lists Ribosomal_L10 (PF00466) before Ribosomal_L1 (PF00687).
+    # The old substring test filed L1's hits under L10 (2026-12-23).
+    fixture = (
+        "Query:       Ribosomal_L10  [M=100]\n"
+        + HIT_TABLE_HEADER
+        + hit_line("0001000002") + "\n"
+        + "Query:       Ribosomal_L1  [M=200]\n"
+        + HIT_TABLE_HEADER
+        + hit_line("0001000001") + "\n"
+        + hit_line("0002000001") + "\n"
+    )
+    with mock.patch.object(gp.subprocess, "check_output", return_value=fixture):
+        result = gp.Marker_HMMSEARCH(["Ribosomal_L10", "Ribosomal_L1"], "markers.hmm", "all.fa",
+                                     "hmmsearch", str(tmp_path), out)
+    assert result == {"Ribosomal_L10": [">0001000002"],
+                      "Ribosomal_L1": [">0001000001", ">0002000001"]}
+
+
+def test_shipped_marker_names_are_unique_and_parse_exactly():
+    # Every shipped profile name must be distinct, so exact matching
+    # gives each marker its own family.
+    import glob
+    import os
+    for set_name in ("bac120", "ar53"):
+        names = []
+        for path in glob.glob(os.path.join(gp.Locate_Marker_Dir(), set_name, "*.hmm")):
+            names.extend(gp.Parse_HMM(path))
+        assert len(names) == len(set(names)) > 0
+
+
 class _FakeResult:
     def __init__(self, value):
         self._value = value

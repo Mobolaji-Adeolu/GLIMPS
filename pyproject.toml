@@ -31,7 +31,17 @@ glimps-gui = "glimps.ui:main"
 
 [tool.setuptools]
 py-modules = ["GLIMPS_Pipeline", "GLIMPS_UI"]
-packages = ["glimps"]
+# The GTDB marker profiles live in the checkout's "GTDB Marker Protein
+# Families" folder and are installed as glimps/gtdb_markers, so marker
+# mode works in pip, Bioconda and container installs
+# (glimps.pipeline.Locate_Marker_Dir).
+packages = ["glimps", "glimps.gtdb_markers"]
+
+[tool.setuptools.package-dir]
+"glimps.gtdb_markers" = "GTDB Marker Protein Families"
+
+[tool.setuptools.package-data]
+"glimps.gtdb_markers" = ["*.tsv", "*.md", "ar53/*.hmm", "bac120/*.hmm"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

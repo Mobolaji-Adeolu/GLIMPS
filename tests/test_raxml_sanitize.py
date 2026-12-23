@@ -18,6 +18,8 @@ case; B, Z and X are accepted.
 import os
 from unittest import mock
 
+import pytest
+
 import GLIMPS_Pipeline as gp
 
 
@@ -149,3 +151,33 @@ def test_run_raxml_feeds_sanitized_copy_to_both_searches(tmp_path, out):
     # ...and the canonical supermatrix is untouched.
     assert (concat_dir / "Concatenated_Alignment.fasta").read_text() \
         == canonical_text
+
+
+def test_raxml_working_directory_is_absolute_for_a_relative_output(tmp_path, monkeypatch):
+    # RAxML 8 turns a relative -w into "/<path>" and cannot write its
+    # files, so GLIMPS v1 with a relative -o stopped at RAxML
+    # (2026-12-23). The -w argument must be absolute.
+    monkeypatch.chdir(tmp_path)
+    os.makedirs(os.path.join("my_results", "trees"))
+    os.makedirs(os.path.join("my_results", "concat"))
+    os.makedirs(os.path.join("my_results", "logs"))
+    with open(os.path.join("my_results", "concat", "Concatenated_Alignment.fasta"), "w") as handle:
+        handle.write(">A\nMKV\n>B\nMKV\n>C\nMKI\n>D\nMRI\n")
+    seen = []
+
+    class FakeProc:
+        returncode = 1
+
+        def __init__(self, cmd, **kwargs):
+            seen.append(cmd)
+
+        def communicate(self):
+            return ("stopped by test", None)
+
+    monkeypatch.setattr(gp.subprocess, "Popen", FakeProc)
+    with pytest.raises(gp.PipelineError):
+        gp.Run_RAxML(os.path.join("my_results", "trees"), os.path.join("my_results", "concat"),
+                     "raxmlHPC-PTHREADS", 1, os.path.join("my_results", "logs"), "unused", None, Seed=1)
+    work_dir = seen[0][seen[0].index("-w") + 1]
+    assert os.path.isabs(work_dir)
+    assert work_dir == os.path.abspath(os.path.join("my_results", "trees"))

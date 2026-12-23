@@ -180,3 +180,44 @@ def test_phyeco_manifest_mismatches_a_gtdb_run():
 def test_matching_gtdb_manifest_has_no_marker_mismatch():
     assert "marker_proteins" not in gp._Manifest_Mismatches(
         _manifest("ar53"), _manifest("ar53"))
+
+
+# --- Locating the markers in an installed copy (2026-12-23) ---------------
+
+def test_checkout_marker_dir_found_from_any_working_directory(monkeypatch, tmp_path):
+    # Not beside sys.argv[0] (an installed launcher in an env's bin/):
+    # the folder is found from the package's own location.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", [str(tmp_path / "bin" / "glimps")])
+    assert os.path.samefile(gp.Locate_Marker_Dir(), MARKER_DIR)
+
+
+def test_installed_package_marker_dir_preferred(monkeypatch, tmp_path):
+    package = tmp_path / "site-packages" / "glimps"
+    (package / gp.GTDB_MARKER_PACKAGE / "ar53").mkdir(parents=True)
+    monkeypatch.setattr(gp, "__file__", str(package / "pipeline.py"))
+    monkeypatch.setattr("sys.argv", [str(tmp_path / "bin" / "glimps")])
+    assert gp.Locate_Marker_Dir() == str(package / gp.GTDB_MARKER_PACKAGE)
+
+
+def test_wheel_carries_the_marker_profiles(tmp_path):
+    # pip, Bioconda and the container all install a built copy, so the
+    # wheel itself must contain every profile.
+    pytest.importorskip("setuptools")
+    import subprocess
+    import sys
+    import zipfile
+    build = subprocess.run(
+        [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation",
+         "-w", str(tmp_path), REPO_ROOT],
+        capture_output=True, text=True)
+    if build.returncode != 0:
+        pytest.skip("wheel build unavailable here: " + build.stderr[-300:])
+    wheel = next(tmp_path.glob("glimps-*.whl"))
+    names = zipfile.ZipFile(wheel).namelist()
+    for set_name, count in (("bac120", 120), ("ar53", 53)):
+        profiles = [n for n in names if n.startswith("glimps/gtdb_markers/%s/" % set_name)
+                    and n.endswith(".hmm")]
+        assert len(profiles) == count
+        assert "glimps/gtdb_markers/%s_msa_marker_info_r232.tsv" % set_name in names
+    assert "glimps/gtdb_markers/LICENCE_AND_ATTRIBUTION.md" in names
