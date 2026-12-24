@@ -1,55 +1,105 @@
-# PREPARED WORKFLOW — NOT LIVE.
+# GLIMPS container image workflow (GHCR).
 #
-# This file is the GitHub Actions workflow that publishes the
-# GLIMPS container image to GHCR. It takes effect only when it
-# exists at .github/workflows/container.yml in the repository.
-# It is kept under packaging/ because the project's GitHub App
-# cannot create workflow files; it is added via the GitHub web
-# UI when BJ chooses to publish container images.
+# This file takes effect only when it exists at
+# .github/workflows/container.yml in the repository. The copy
+# under packaging/ is the prepared source; it is added to
+# .github/workflows/ via the GitHub web UI because the project's
+# GitHub App cannot create workflow files.
 #
-# Trigger: publishing a GitHub release builds
-# packaging/container/Dockerfile and pushes
-# ghcr.io/mobolaji-adeolu/glimps:<version>, plus :latest for
-# full (non-prerelease) releases only. There is deliberately no
-# tag-push trigger: a release already creates its tag, and
-# triggering on both would build and push the image twice.
+# Triggers:
+#   - Publishing a GitHub release builds packaging/container/
+#     Dockerfile from that release's tag and pushes
+#     ghcr.io/mobolaji-adeolu/glimps:<version>, plus :latest for
+#     full (non-prerelease) releases only. There is deliberately
+#     no tag-push trigger: a release already creates its tag, and
+#     triggering on both would build and push the image twice.
+#   - Manual run (Actions tab -> container -> Run workflow)
+#     builds from the given release tag. This exists because the
+#     v2.0.0 release predates this workflow; building from the
+#     tag (not master) means the image contains exactly the
+#     released code.
+#
+# The built image is smoke-tested (--help, --version, GTDB
+# marker counts) BEFORE login/push, so an image that does not
+# run can never be published. The container definitions were
+# not build-tested before this workflow; this gate is the test.
 
 name: container
 
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build (e.g. v2.0.0)
+        required: true
+        default: v2.0.0
 
 permissions:
   contents: read
   packages: write
 
 jobs:
-  build-and-push:
+  build-test-push:
     runs-on: ubuntu-latest
     steps:
+      - name: Resolve tag and version
+        id: ver
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          TAG="${RELEASE_TAG:-$INPUT_TAG}"
+          VERSION="${TAG#v}"
+          IMAGE="ghcr.io/mobolaji-adeolu/glimps:${VERSION}"
+          # :latest only for full releases (no prerelease flag,
+          # no semver prerelease suffix like 2.1.0-rc1).
+          LATEST=false
+          if [ "$PRERELEASE" != "true" ]; then
+            case "$VERSION" in
+              *-*) ;;
+              *) LATEST=true ;;
+            esac
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
+          echo "Building $IMAGE from $TAG (latest=$LATEST)"
+
       - uses: actions/checkout@v5
-
-      - uses: docker/setup-buildx-action@v3
-
-      - uses: docker/login-action@v3
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          ref: ${{ steps.ver.outputs.tag }}
 
-      - uses: docker/metadata-action@v5
-        id: meta
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/glimps
-          tags: |
-            type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
+      - name: Build image
+        run: |
+          docker build \
+            -f packaging/container/Dockerfile \
+            -t "${{ steps.ver.outputs.image }}" .
 
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: packaging/container/Dockerfile
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+      - name: Smoke-test image (gate before push)
+        run: |
+          IMAGE="${{ steps.ver.outputs.image }}"
+          docker run --rm "$IMAGE" --help > /dev/null
+          docker run --rm "$IMAGE" --version \
+            | grep -Fx "GLIMPS ${{ steps.ver.outputs.version }}"
+          docker run --rm --entrypoint micromamba "$IMAGE" \
+            run -n glimps python -c "import os, glimps.pipeline as p; d = p.Locate_Marker_Dir(); assert all(len([f for f in os.listdir(os.path.join(d, s)) if f.endswith('.hmm')]) == n for s, n in (('bac120', 120), ('ar53', 53))), d"
+
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io \
+            -u "${{ github.actor }}" --password-stdin
+
+      - name: Push image
+        run: |
+          IMAGE="${{ steps.ver.outputs.image }}"
+          docker push "$IMAGE"
+          if [ "${{ steps.ver.outputs.latest }}" = "true" ]; then
+            docker tag "$IMAGE" ghcr.io/mobolaji-adeolu/glimps:latest
+            docker push ghcr.io/mobolaji-adeolu/glimps:latest
+          fi
