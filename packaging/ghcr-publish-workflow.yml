@@ -74,8 +74,14 @@ jobs:
           ref: ${{ steps.ver.outputs.tag }}
 
       - name: Build image
+        # The source label links the GHCR package to this
+        # repository (authorising Actions pushes to it). It is
+        # set here as well as in the Dockerfile because manual
+        # runs build from a release tag whose Dockerfile may
+        # predate the label (v2.0.0 does).
         run: |
           docker build \
+            --label "org.opencontainers.image.source=https://github.com/Mobolaji-Adeolu/GLIMPS" \
             -f packaging/container/Dockerfile \
             -t "${{ steps.ver.outputs.image }}" .
 

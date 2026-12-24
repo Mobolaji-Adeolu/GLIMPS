@@ -11,6 +11,10 @@
 # entrypoint; the GUI is not usable in a container (no display).
 FROM mambaorg/micromamba:1.5.10
 
+# Links the GHCR package to this repository, so pushes from the
+# repository's Actions workflow are authorised for the package.
+LABEL org.opencontainers.image.source="https://github.com/Mobolaji-Adeolu/GLIMPS"
+
 USER root
 WORKDIR /opt/glimps
 
