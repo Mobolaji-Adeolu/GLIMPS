@@ -16,6 +16,23 @@ TOOLS = ["cd-hit", "hmmsearch", "hmmbuild", "jackhmmer", "mafft",
          "trimal", "FastTreeMP", "raxmlHPC-PTHREADS", "mmseqs", "iqtree2"]
 
 
+def glimps_version():
+    """The GLIMPS release version, best-effort like everything here:
+    the installed package metadata, then the importable package
+    (source checkout), then the console script's --version."""
+    try:
+        from importlib.metadata import version
+        return version("glimps")
+    except Exception:
+        pass
+    try:
+        from glimps import __version__
+        return __version__
+    except Exception:
+        pass
+    return tool_version("glimps")
+
+
 def tool_version(tool):
     for args in (["--version"], ["-h"]):
         try:
@@ -44,6 +61,7 @@ def main():
     out_path = sys.argv[1]
     lines = [
         "GLIMPS Snakemake run manifest",
+        "glimps version: %s" % glimps_version(),
         "generated: %s" % datetime.now(timezone.utc).isoformat(),
         "platform: %s" % platform.platform(),
         "python: %s" % sys.version.split()[0],

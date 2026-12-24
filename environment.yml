@@ -11,6 +11,13 @@ channels:
   - defaults
 dependencies:
   - python>=3.10
+  - pip  # the README install steps and both container definitions
+         # run `pip install` inside this environment
+  - setuptools>=77  # builds the GLIMPS package (pyproject.toml
+                    # requires it for the SPDX licence expression);
+                    # also lets `pip install --no-build-isolation .`
+                    # work offline
+  - tk  # the graphical interface (glimps-gui / GLIMPS_UI.py)
   - cd-hit
   - mafft
   - hmmer

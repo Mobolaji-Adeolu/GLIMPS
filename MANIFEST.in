@@ -1,0 +1,8 @@
+# The sdist should be a complete source tree, not just the
+# importable package: docs, environment spec, workflow, packaging
+# recipes and the test suite (including conftest.py) travel with it.
+include CHANGELOG.md CITATION.cff environment.yml .zenodo.json
+recursive-include workflow *
+recursive-include packaging *
+recursive-include scripts *
+recursive-include tests *.py

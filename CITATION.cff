@@ -1,0 +1,39 @@
+cff-version: 1.2.0
+message: "If you use GLIMPS, please cite it as below, and also cite the external programs it ran for you (see README.md)."
+title: "GLIMPS: Gupta Lab Integrated Microbial Phylogeny and Supermatrix Pipeline"
+version: "2.0.0"
+date-released: 2026-12-23
+license: GPL-3.0-or-later
+repository-code: "https://github.com/Mobolaji-Adeolu/GLIMPS"
+authors:
+  - family-names: Adeolu
+    given-names: Mobolaji
+    affiliation: "Department of Biochemistry and Biomedical Sciences, McMaster University"
+abstract: >-
+  GLIMPS identifies core protein families across bacterial or archaeal
+  genomes and builds concatenated-protein phylogenetic trees, with
+  presence/absence, percentage-of-conserved-proteins (PoCP) and
+  average amino-acid identity (AAI) matrices. Version 2.0.0 contains
+  two pipelines: GLIMPS v2 (MMseqs2/IQ-TREE 2, the default) and
+  GLIMPS v1 (the original 2016 CD-HIT/HMMER/RAxML pipeline, preserved
+  for reproducing earlier results). The GLIMPS code is GPL-3.0-or-later; the
+  bundled GTDB marker profiles are CC BY-SA 4.0 data (see
+  GTDB Marker Protein Families/LICENCE_AND_ATTRIBUTION.md).
+keywords:
+  - phylogenomics
+  - core genome
+  - prokaryotes
+  - supermatrix
+  - PoCP
+  - AAI
+references:
+  - type: thesis
+    authors:
+      - family-names: Adeolu
+        given-names: Mobolaji
+    title: "The Application of Molecular Signatures and Phylogenomic Techniques to The Classification and Identification of Prokaryotic Organisms"
+    year: 2016
+    institution:
+      name: "McMaster University"
+    url: "https://macsphere.mcmaster.ca/items/cf688d71-fb22-48e3-b530-5af116e77880"
+    notes: "Doctoral dissertation. Chapter 6 covers GLIMPS."

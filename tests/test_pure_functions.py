@@ -1,5 +1,6 @@
 """Pure-function characterisation tests."""
 import argparse
+import os
 import sys
 
 import pytest
@@ -113,8 +114,10 @@ def test_parse_clusters(tmp_path):
 def test_check_arguments_defaults(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["GLIMPS_Pipeline.py"])
     args = gp.check_arguments()
-    assert args.Input_Directory.endswith("Input")
-    assert args.Output_Directory.endswith("Output")
+    # Defaults are in the current working directory (2026-12-23),
+    # not beside the script/executable.
+    assert args.Input_Directory == os.path.join(".", "Input")
+    assert args.Output_Directory == os.path.join(".", "Output")
     assert args.Protein_Distribution == 0.8
     assert args.Threads == 0
     assert args.Alignment_Filtering == "Trim"

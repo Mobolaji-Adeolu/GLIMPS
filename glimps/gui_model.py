@@ -44,7 +44,10 @@ ENGINE_CLI = {"legacy": "v1", "modern": "v2"}
 
 
 def _parser_actions():
-    return {action.dest: action for action in pipeline.build_parser()._actions if action.dest != "help"}
+    # --help and --version are not run options and get no form
+    # control (the release version is shown in the sidebar).
+    return {action.dest: action for action in pipeline.build_parser()._actions
+            if action.dest not in ("help", "version")}
 
 
 ACTIONS = _parser_actions()
@@ -89,16 +92,6 @@ def _legacy_trim_only(values):
 # the value to display, or None when the user's own choice applies.
 # Currently empty: no option fixes another's value.
 IMPLIED = {}
-
-
-def _all(*rules):
-    def rule(values):
-        for each in rules:
-            reason = each(values)
-            if reason:
-                return reason
-        return None
-    return rule
 
 
 @dataclass(frozen=True)

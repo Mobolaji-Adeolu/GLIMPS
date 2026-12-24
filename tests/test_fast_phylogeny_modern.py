@@ -255,6 +255,8 @@ def test_legacy_and_flag_off_manifest_values_unchanged(tmp_path):
 
 
 def test_help_describes_the_fast_modes():
-    help_text = " ".join(gp.build_parser().format_help().split())
+    # Normalise argparse line-wrap hyphen breaks ("SH- aLRT") so the
+    # assertions do not depend on where the help text happens to wrap.
+    help_text = " ".join(gp.build_parser().format_help().split()).replace("- ", "-")
     assert "then SH-aLRT supports scored on that tree" in help_text
     assert "a single IQ-TREE fast search" not in help_text

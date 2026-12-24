@@ -56,6 +56,8 @@ GLIMPS contains two complete pipelines. They take the same input, offer the same
 | Extra features | none | `--Max_Memory` (memory cap), `--Concordance` (how many genes and sites agree with each branch), `--gpu` (graphics-card acceleration for MMseqs2), resume from inside the tree stage |
 | Programs needed | CD-HIT, HMMER, MAFFT, trimAl, FastTree, RAxML | MMseqs2, MAFFT, IQ-TREE 2 (plus trimAl for `Weight`, FastTree for `--Concordance`) |
 
+In both versions, marker mode also needs HMMER's `hmmsearch` and target mode its `jackhmmer`, and `--POCP` needs MMseqs2. GLIMPS checks for exactly the programs your settings use before it starts.
+
 **How long does it take?** On 50 Enterobacterales genomes on a 12-thread desktop:
 
 | | GLIMPS v1 | GLIMPS v2 | GLIMPS v2 with `--Fast_Phylogeny` |
@@ -94,7 +96,7 @@ You need:
 
 - **Linux, macOS or Windows.** On Windows, the external programs are easiest to install under WSL (Windows Subsystem for Linux).
 - **Python 3.10 or newer.** The graphical window also needs Tkinter, which comes with Python from python.org. On Ubuntu/Debian Linux install it with `sudo apt-get install python3-tk`.
-- **The external programs** listed in the table above. They are not included in GLIMPS. The easy way to get all of them at the right versions is the Conda environment file that comes with GLIMPS.
+- **The external programs** listed in the table above. They are not included in GLIMPS. The easy way to get all of them is the Conda environment file that comes with GLIMPS. It pins MMseqs2 and IQ-TREE 2, the two programs whose exact version most affects GLIMPS v2's results.
 - **Optional:** DendroPy. If it is installed, GLIMPS tidies the final tree's layout (ladderizes it). Otherwise the tree is written as the tree program produced it.
 
 **Steps:**
@@ -125,7 +127,7 @@ You need:
 
 If you prefer to install the programs another way, that works too, as long as they are on your `PATH` or you tell GLIMPS where they are (with the `--mafft`, `--iqtree` and similar options, or on the Tools page of the window).
 
-A Bioconda package, container images and a Snakemake workflow are prepared in `packaging/` and `workflow/` but not yet published.
+For batch runs there is a Snakemake workflow in `workflow/`. The `packaging/` folder holds a Bioconda recipe (to be submitted to Bioconda following this release) and Docker/Apptainer container definitions you can build yourself.
 
 ---
 
@@ -149,7 +151,7 @@ A Bioconda package, container images and a Snakemake workflow are prepared in `p
 python3 GLIMPS_UI.py        # or glimps-gui after pip install .
 ```
 
-**From the command line**, the simplest run reads a folder called `Input` next to the script and writes to `Output`:
+**From the command line**, the simplest run reads a folder called `Input` in the current working directory and writes to `Output` there:
 
 ```bash
 python3 GLIMPS_Pipeline.py
@@ -209,7 +211,7 @@ Options that don't apply to your current settings are greyed out with the reason
 
 1. **Automatic core genome (default).** GLIMPS finds the shared protein families itself. This is the slowest mode, and the only one where `--Single_Copy`, `--POCP` and `--Fast_Cluster` apply.
 2. **Your own target proteins (`-p file.fasta`).** You supply example proteins. GLIMPS searches each genome for relatives of each one (with HMMER's jackhmmer) and builds the tree from those families.
-3. **GTDB marker proteins (`-m set`).** GLIMPS uses one of the two marker sets of the Genome Taxonomy Database (GTDB), the standard, regularly updated sets used to classify bacteria and archaea: `bac120` (120 marker proteins for bacteria) or `ar53` (53 marker proteins for archaea). The profiles ship with GLIMPS (GTDB release R232; see `GTDB Marker Protein Families/LICENCE_AND_ATTRIBUTION.md` for where they come from and their licence). Pick the set that matches your organisms — the archaeal set also finds the markers that archaea and bacteria share, but most of its markers only occur in archaea.
+3. **GTDB marker proteins (`-m set`).** GLIMPS uses one of the two marker sets of the Genome Taxonomy Database (GTDB), the standard, regularly updated sets used to classify bacteria and archaea: `bac120` (120 marker proteins for bacteria) or `ar53` (53 marker proteins for archaea). The profiles ship with GLIMPS (GTDB release R232; see `GTDB Marker Protein Families/LICENCE_AND_ATTRIBUTION.md` for where they come from and their licence) and are included in every install — pip, Bioconda and container installs carry them inside the package, so marker mode works wherever you run GLIMPS from. Each marker is judged by its own published score cutoff, applied the way GTDB-Tk applies them, so genuine markers are kept and distant relatives that merely resemble a marker are rejected. Pick the set that matches your organisms — the archaeal set also finds the markers that archaea and bacteria share, but most of its markers only occur in archaea.
 
 In all three modes, `-d` (default 0.8) sets how widespread a family must be to be used: 0.8 means present in at least 80% of genomes. If no family passes, the run stops; lower `-d` and try again. In the target and marker modes the check counts proteins rather than distinct genomes, so a family with several copies in a few genomes can pass.
 
@@ -283,6 +285,7 @@ Run `python3 GLIMPS_Pipeline.py -h` for the full, current list.
 | `-t`, `--Threads` | all cores | Number of threads |
 | `--gpu` | off | v2: use an NVIDIA graphics card for MMseqs2 if one is available, otherwise the CPU |
 | `--resume` | off | Continue an interrupted run in the same output folder |
+| `--version` | | Print the GLIMPS version and exit |
 | `--mmseqs`, `--mafft`, `--iqtree`, `--trimal`, `--fasttree`, `--raxml`, `--cdhit`, `--hmmbuild`, `--hmmsearch`, `--jackhmmer` | program name | Location of each external program, if it isn't on your `PATH` |
 
 GLIMPS only asks for the programs your chosen settings actually use, and checks for them before it starts. The command exits with status 0 on success and 1 on failure, so it can be used in scripts.
@@ -328,8 +331,8 @@ The end-to-end tests run the real programs when they are installed and skip them
 
 > Adeolu, M. *GLIMPS: Gupta Lab Integrated Microbial Phylogeny and Supermatrix Pipeline*, version 2.0.0 (2026; originally version 0.8, 2016). https://github.com/Mobolaji-Adeolu/GLIMPS
 >
-> Adeolu, M. (2016). *The Application of Molecular Signatures and Phylogenomic Techniques to The Classification and Identification of Prokaryotic Organisms* (Doctoral dissertation, McMaster University), Chapter 6. https://macsphere.mcmaster.ca/items/cf688d71-fb22-48e3-b530-5af116e77880
+> Adeolu, M. (2016). *The Application of Molecular Signatures and Phylogenomic Techniques to The Classification and Identification of Prokaryotic Organisms* (Doctoral dissertation). MacSphere: https://macsphere.mcmaster.ca/items/cf688d71-fb22-48e3-b530-5af116e77880 (Chapter 6 covers GLIMPS).
 
 Early versions of GLIMPS were used in several published studies (Campbell et al., 2015; Gupta et al., 2015; Naushad et al., 2015; Gupta et al., 2016; Zhang et al., 2016).
 
-**Licence:** GNU General Public License v3. Copyright (c) 2016 Mobolaji Adeolu. See `LICENSE`.
+**Licence:** the GLIMPS code is under the GNU General Public License version 3 or any later version, Copyright (c) 2016 Mobolaji Adeolu (see `LICENSE`). The GTDB marker profiles shipped in `GTDB Marker Protein Families/` are GTDB data under the Creative Commons Attribution-ShareAlike 4.0 licence (CC BY-SA 4.0); see `LICENCE_AND_ATTRIBUTION.md` in that folder for attribution and citations.

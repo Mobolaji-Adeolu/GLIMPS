@@ -11,6 +11,7 @@ import time
 
 import pytest
 
+from glimps import __version__
 from glimps import gui_model as model
 from glimps import pipeline
 
@@ -345,10 +346,11 @@ def test_validate_warns_that_v2_fast_phylogeny_lacks_ufboot(tmp_path, monkeypatc
 
 
 def test_sidebar_shows_the_selected_version(app):
-    assert app.version_label.cget("text") == "GLIMPS v2"
+    # Engine (v1/v2) and release version (2.0.0) side by side.
+    assert app.version_label.cget("text") == "GLIMPS v2 · %s" % __version__
     app.rows["engine"].var.set("legacy")
     app.refresh()
-    assert app.version_label.cget("text") == "GLIMPS v1"
+    assert app.version_label.cget("text") == "GLIMPS v1 · %s" % __version__
 
 
 def test_pixel_sizes_follow_the_screen_scale(monkeypatch):

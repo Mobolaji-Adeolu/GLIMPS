@@ -32,6 +32,7 @@ except ImportError:  # pragma: no cover - depends on the Python build
 import os
 import time
 
+from glimps import __version__ as GLIMPS_VERSION
 from glimps import gui_model as model
 
 
@@ -801,8 +802,9 @@ class App(ttk.Frame):
             for dest, (needed, resolved) in model.tool_status(self.values).items():
                 self.rows[dest].show_status(needed, resolved)
             self.command_var.set(model.format_command(model.build_argv(self.values)))
-            self.version_label.configure(text=dict(model.field_by_dest()["engine"].choices).get(
-                self.values.get("engine"), ""))
+            self.version_label.configure(text="%s · %s" % (
+                dict(model.field_by_dest()["engine"].choices).get(
+                    self.values.get("engine"), ""), GLIMPS_VERSION))
         finally:
             self._refreshing = False
 

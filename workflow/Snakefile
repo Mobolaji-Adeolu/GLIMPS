@@ -62,10 +62,10 @@ def expected_outputs(run):
 def glimps_command(run):
     p = RUNS[run]
     parts = [GLIMPS_CMD,
-             # Absolute paths: GLIMPS v1's RAxML stage
-             # mishandles a relative -o directory (it rebuilds
-             # the tree path as an absolute path from the root),
-             # so the wrapper always passes absolute paths.
+             # Absolute paths, so the recorded command lines are
+             # unambiguous wherever Snakemake was invoked from.
+             # (GLIMPS itself also accepts relative -i/-o; its
+             # defaults are ./Input and ./Output.)
              "-i", os.path.abspath(p["input_dir"]),
              "-o", os.path.abspath("%s/%s" % (RESULTS, run)),
              "--engine", p.get("engine", "v2"),

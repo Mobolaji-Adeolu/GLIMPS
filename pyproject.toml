@@ -1,5 +1,6 @@
 [build-system]
-requires = ["setuptools>=61"]
+# setuptools>=77 for the PEP 639 SPDX licence expression below.
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,11 +9,32 @@ version = "2.0.0"
 description = "Gupta Lab Integrated Microbial Phylogeny and Supermatrix (GLIMPS) Pipeline — core-genome phylogenomics (Python 3)"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "GPL-3.0" }
+# GPL-3.0-or-later code (LICENSE); the bundled GTDB marker profiles are
+# CC BY-SA 4.0 (GTDB Marker Protein Families/LICENCE_AND_ATTRIBUTION.md).
+license = "GPL-3.0-or-later AND CC-BY-SA-4.0"
+license-files = ["LICENSE", "GTDB Marker Protein Families/LICENCE_AND_ATTRIBUTION.md"]
 authors = [
     { name = "Mobolaji Adeolu" },
 ]
+keywords = ["phylogenomics", "core genome", "prokaryotes", "supermatrix", "PoCP", "AAI"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/Mobolaji-Adeolu/GLIMPS"
+Repository = "https://github.com/Mobolaji-Adeolu/GLIMPS"
+Changelog = "https://github.com/Mobolaji-Adeolu/GLIMPS/blob/master/CHANGELOG.md"
+Issues = "https://github.com/Mobolaji-Adeolu/GLIMPS/issues"
 
 [project.optional-dependencies]
 # DendroPy is used opportunistically by the FastTree/RAxML steps to
@@ -34,11 +56,17 @@ py-modules = ["GLIMPS_Pipeline", "GLIMPS_UI"]
 # The GTDB marker profiles live in the checkout's "GTDB Marker Protein
 # Families" folder and are installed as glimps/gtdb_markers, so marker
 # mode works in pip, Bioconda and container installs
-# (glimps.pipeline.Locate_Marker_Dir).
-packages = ["glimps", "glimps.gtdb_markers"]
+# (glimps.pipeline.Locate_Marker_Dir). The two profile subfolders are
+# declared as (data-only) subpackages so setuptools does not warn
+# that they look like importable namespace packages missing from the
+# configuration; they contain no Python modules.
+packages = ["glimps", "glimps.gtdb_markers",
+            "glimps.gtdb_markers.ar53", "glimps.gtdb_markers.bac120"]
 
 [tool.setuptools.package-dir]
 "glimps.gtdb_markers" = "GTDB Marker Protein Families"
+"glimps.gtdb_markers.ar53" = "GTDB Marker Protein Families/ar53"
+"glimps.gtdb_markers.bac120" = "GTDB Marker Protein Families/bac120"
 
 [tool.setuptools.package-data]
 "glimps.gtdb_markers" = ["*.tsv", "*.md", "ar53/*.hmm", "bac120/*.hmm"]

@@ -1,0 +1,20 @@
+# Keep local state out of the container build context
+# (packaging/container/Dockerfile copies the whole checkout).
+.git
+.github
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+*.egg-info
+build
+dist
+Input
+Output
+Data
+Logs
+GLIMPSe Output
+.idea
+.vscode
+.DS_Store

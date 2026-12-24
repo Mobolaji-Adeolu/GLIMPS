@@ -131,23 +131,30 @@ def build_parser():
         description="Gupta Lab Integrated Microbial Phylogeny and Supermatrix Pipeline",
         epilog="Written by Mobolaji Adeolu (Adeolum@McMaster.ca), Department of Biochemistry and Biomedical Sciences, McMaster University. Copyright 2016.")
     Gene_Select = arguments.add_mutually_exclusive_group()
+    # Default folders are in the current working directory
+    # (2026-12-23, BJ's decision): beside sys.argv[0] meant an
+    # installed `glimps` looked in its own bin/ folder, which may
+    # not be writable. The README's option table always said
+    # ./Input and ./Output; now the code agrees.
     arguments.add_argument(
         "-i", "--Input_Directory",
         action="store",
         type=str,
-        default=os.path.join(os.path.dirname(sys.argv[0]), "Input"),
+        default=os.path.join(".", "Input"),
         required=False,
         metavar="Input Directory",
-        help="The directory in which input genome files are located",
+        help="The directory in which input genome files are located "
+             "(default: ./Input, in the current working directory)",
     )
     arguments.add_argument(
         "-o", "--Output_Directory",
         action="store",
         type=str,
-        default=os.path.join(os.path.dirname(sys.argv[0]), "Output"),
+        default=os.path.join(".", "Output"),
         required=False,
         metavar="Output Directory",
-        help="The directory in which Output files are to be placed",
+        help="The directory in which Output files are to be placed "
+             "(default: ./Output, in the current working directory)",
     )
     arguments.add_argument(
         "-d", "--Protein_Distribution",
@@ -228,7 +235,10 @@ def build_parser():
         required=False,
         help="Fast tree (--No_UFBoot is an alias, kept from the retired "
              "SH-aLRT-only flag of 17-20 December 2026; both names select "
-             "exactly the same run). GLIMPS v1: skips the RAxML step after "
+             "exactly the same run. The --No_UFBoot name only describes "
+             "the GLIMPS v2 behaviour — GLIMPS v1 never reports UFBoot, "
+             "and there both names mean the FastTree-only tree). "
+             "GLIMPS v1: skips the RAxML step after "
              "FastTree (FastTree tree, SH-like supports). GLIMPS v2: the "
              "fast IQ-TREE search (--fast), then SH-aLRT supports scored on "
              "that tree — no UFBoot and no thorough second search",
@@ -331,8 +341,9 @@ def build_parser():
         default=None,
         required=False,
         metavar="Seed",
-        help="Random seed for the RAxML tree searches. If not supplied, a seed is generated "
-             "as in the original GLIMPS; either way the seed(s) used are recorded in the Pipeline Log",
+        help="Random seed for the tree search (RAxML in GLIMPS v1, IQ-TREE in GLIMPS v2), "
+             "for reproducible trees. If not supplied, a seed is generated as in the "
+             "original GLIMPS; either way the seed(s) used are recorded in the Pipeline Log",
     )
     arguments.add_argument(
         "--engine",
@@ -413,6 +424,13 @@ def build_parser():
              "The manifest must match this invocation's configuration and "
              "inputs or the run stops. Without --resume the output directory "
              "is wiped and the run starts fresh, as before",
+    )
+    from glimps import __version__ as _glimps_version
+    arguments.add_argument(
+        "--version",
+        action="version",
+        version="GLIMPS %s" % _glimps_version,
+        help="Print the GLIMPS release version and exit",
     )
     return arguments
 
@@ -896,7 +914,7 @@ def Replace_Chars(Text):
         Text = Text.replace(target, replacement)
     return Text
 
-# TODO Detect and tranlate nucleotide sequences
+# TODO Detect and translate nucleotide sequences
 def Process_Genome_Files(Input_Dir, Genome_Dir, Log_Dir, Output):
     """Copies genome files to data directory and assigns IDs to proteins"""
     Genome_Dictionary = {}
@@ -4023,6 +4041,40 @@ class PipelineConfig:
     Max_Memory: str = ""
 
 
+def Inapplicable_Option_Warnings(config):
+    """Warnings for options the chosen mode/engine will ignore.
+
+    These combinations used to be silently dropped (the GUI greys
+    them out, so only CLI and library callers could hit them). They
+    warn rather than refuse: scripts may pass the flags harmlessly
+    for every mode, and the run's results are unaffected. The
+    combinations that cannot work at all (--Concordance or
+    --Max_Memory without the GLIMPS v2 tree stage) still refuse in
+    Core_Pipeline. config.Engine must already be normalised to
+    legacy/modern.
+    """
+    Warnings = []
+    if config.Target_Proteins or config.Marker_Proteins:
+        Mode = "target-protein" if config.Target_Proteins else "marker"
+        for Flag, Chosen in (("--POCP", config.POCP),
+                             ("--Single_Copy", config.Single_Copy),
+                             ("--Fast_Cluster", config.Fast_Cluster)):
+            if Chosen:
+                Warnings.append(
+                    "%s only applies to core-genome mode; it will be "
+                    "ignored in %s mode." % (Flag, Mode))
+    if config.Polymorphic and not (config.Engine == "legacy"
+                                   and config.Alignment_Filtering == "Trim"):
+        Warnings.append(
+            "--Polymorphic only applies to GLIMPS v1 with Trim "
+            "alignment filtering; it will be ignored.")
+    if config.GPU and config.Engine == "legacy":
+        Warnings.append(
+            "--gpu only applies to GLIMPS v2 (MMseqs2); it will be "
+            "ignored with GLIMPS v1.")
+    return Warnings
+
+
 def Core_Pipeline(*args, **kwargs):
     """Main pipeline.
 
@@ -4106,6 +4158,8 @@ def Core_Pipeline(*args, **kwargs):
             raise PipelineError("\n--Concordance requires the GLIMPS v2 IQ-TREE tree stage; it cannot be combined with --No_Tree.\n")
     if Max_Memory and (Engine != "modern" or No_Tree):
         raise PipelineError("\n--Max_Memory caps IQ-TREE's memory, so it needs the GLIMPS v2 IQ-TREE tree stage.\n")
+    for Warning in Inapplicable_Option_Warnings(config):
+        Output.write("WARNING: %s\n" % Warning)
     # Phase 7 --resume: verify (or write) the run manifest before any
     # stage runs. Resume_Active gates every stage skip below; without
     # --resume it stays False and the run is the historical fresh run.
