@@ -127,7 +127,22 @@ You need:
 
 If you prefer to install the programs another way, that works too, as long as they are on your `PATH` or you tell GLIMPS where they are (with the `--mafft`, `--iqtree` and similar options, or on the Tools page of the window).
 
-For batch runs there is a Snakemake workflow in `workflow/`. The `packaging/` folder holds a Bioconda recipe (to be submitted to Bioconda following this release) and Docker/Apptainer container definitions you can build yourself.
+**Or use the container.** A ready-made Docker image with GLIMPS and all the external programs is published for each release, so nothing else needs installing:
+
+```bash
+docker pull ghcr.io/mobolaji-adeolu/glimps:2.0.0
+docker run --rm ghcr.io/mobolaji-adeolu/glimps:2.0.0 --version
+```
+
+To run it on your own genomes, share your working folder with the container. From the folder that holds your `Input` folder:
+
+```bash
+docker run --rm -v "$PWD:/work" -w /work ghcr.io/mobolaji-adeolu/glimps:2.0.0 -i Input -o Output
+```
+
+Any GLIMPS options can follow the image name (for example `-m bac120`). The graphical window is not available in the container.
+
+For batch runs there is a Snakemake workflow in `workflow/`. The `packaging/` folder holds the Bioconda recipe (submitted to Bioconda and awaiting review) and the Docker/Apptainer container definitions, if you prefer to build the image yourself.
 
 ---
 
@@ -211,7 +226,7 @@ Options that don't apply to your current settings are greyed out with the reason
 
 1. **Automatic core genome (default).** GLIMPS finds the shared protein families itself. This is the slowest mode, and the only one where `--Single_Copy`, `--POCP` and `--Fast_Cluster` apply.
 2. **Your own target proteins (`-p file.fasta`).** You supply example proteins. GLIMPS searches each genome for relatives of each one (with HMMER's jackhmmer) and builds the tree from those families.
-3. **GTDB marker proteins (`-m set`).** GLIMPS uses one of the two marker sets of the Genome Taxonomy Database (GTDB), the standard, regularly updated sets used to classify bacteria and archaea: `bac120` (120 marker proteins for bacteria) or `ar53` (53 marker proteins for archaea). The profiles ship with GLIMPS (GTDB release R232; see `GTDB Marker Protein Families/LICENCE_AND_ATTRIBUTION.md` for where they come from and their licence) and are included in every install — pip, Bioconda and container installs carry them inside the package, so marker mode works wherever you run GLIMPS from. Each marker is judged by its own published score cutoff, applied the way GTDB-Tk applies them, so genuine markers are kept and distant relatives that merely resemble a marker are rejected. Pick the set that matches your organisms — the archaeal set also finds the markers that archaea and bacteria share, but most of its markers only occur in archaea.
+3. **GTDB marker proteins (`-m set`).** GLIMPS uses one of the two marker sets of the Genome Taxonomy Database (GTDB), the standard, regularly updated sets used to classify bacteria and archaea: `bac120` (120 marker proteins for bacteria) or `ar53` (53 marker proteins for archaea). The profiles ship with GLIMPS (GTDB release R232; see `GTDB Marker Protein Families/LICENCE_AND_ATTRIBUTION.md` for where they come from and their licence) and are included in every install — pip and container installs carry them inside the package, so marker mode works wherever you run GLIMPS from. Each marker is judged by its own published score cutoff, applied the way GTDB-Tk applies them, so genuine markers are kept and distant relatives that merely resemble a marker are rejected. Pick the set that matches your organisms — the archaeal set also finds the markers that archaea and bacteria share, but most of its markers only occur in archaea.
 
 In all three modes, `-d` (default 0.8) sets how widespread a family must be to be used: 0.8 means present in at least 80% of genomes. If no family passes, the run stops; lower `-d` and try again. In the target and marker modes the check counts proteins rather than distinct genomes, so a family with several copies in a few genomes can pass.
 
