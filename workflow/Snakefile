@@ -1,0 +1,144 @@
+# GLIMPS Snakemake wrapper (Phase 5, item 5).
+#
+# The GLIMPS CLI is monolithic — one invocation runs every
+# pipeline stage — so this wrapper works at whole-run
+# granularity: one rule per configured run, plus a provenance
+# manifest rule. What Snakemake adds on top of the CLI:
+#   * batch execution of multiple configured runs;
+#   * resume semantics: completed runs (all declared outputs
+#     present) are skipped on re-invocation; an interrupted run
+#     leaves incomplete outputs and is restarted cleanly with
+#     --rerun-incomplete (GLIMPS recreates its output directory
+#     at startup, so a restart is safe);
+#   * per-run benchmark files and logs;
+#   * live progress: a run's output streams to the console as
+#     it happens (exactly as when running the CLI directly)
+#     while simultaneously being written to its per-run log —
+#     see the shell: comment in _make_run_rule for how and why;
+#   * a run manifest (tool versions, seeds, command lines,
+#     environment export) per batch;
+#   * optional conda provisioning of the tool environment via
+#     environment.yml (run with --use-conda).
+# Stages INSIDE a run are not separate rules — the CLI exposes
+# no stage entry points. See CHANGELOG.md (Item 5).
+
+import os
+
+# The config path is joined to workflow.basedir (this Snakefile's
+# directory), NOT left as a bare "config.yaml": Snakemake resolves
+# a bare configfile path against the invocation working directory,
+# so `snakemake -s workflow/Snakefile` from the repository root
+# failed with "Workflow defines configfile config.yaml but it is
+# not present or accessible" (BJ's Phase 5 test, 2026-12-14).
+# The basedir-joined form works from the repository root and from
+# inside workflow/ alike (verified on Snakemake 9.24.0 and
+# 9.27.2). A --configfile given on the command line still
+# overrides/merges as usual.
+configfile: os.path.join(workflow.basedir, "config.yaml")
+
+RESULTS = config.get("results_dir", "results")
+GLIMPS_CMD = config.get("glimps_cmd", "glimps")
+RUNS = config["runs"]
+ENV_YML = os.path.join(workflow.basedir, "..", "environment.yml")
+MANIFEST_PY = os.path.join(workflow.basedir, "scripts", "make_manifest.py")
+
+
+def expected_outputs(run):
+    """Declared outputs for a run, derived from its config so the
+    DAG matches what the invocation will actually produce."""
+    p = RUNS[run]
+    outdir = "%s/%s/GLIMPSe Output" % (RESULTS, run)
+    outs = []
+    if "--No_Tree" not in p.get("extra_args", ""):
+        outs.append(outdir + "/Final_Tree.nwk")
+    for flag, fname in (("--PAMatrix", "PA_Matrix.tsv"),
+                        ("--POCP", "PoCP_Matrix.tsv"),
+                        ("--AAI", "AAI_Matrix.tsv")):
+        if flag in p.get("matrices", []):
+            outs.append(outdir + "/" + fname)
+    return outs
+
+
+def glimps_command(run):
+    p = RUNS[run]
+    parts = [GLIMPS_CMD,
+             # Absolute paths, so the recorded command lines are
+             # unambiguous wherever Snakemake was invoked from.
+             # (GLIMPS itself also accepts relative -i/-o; its
+             # defaults are ./Input and ./Output.)
+             "-i", os.path.abspath(p["input_dir"]),
+             "-o", os.path.abspath("%s/%s" % (RESULTS, run)),
+             "--engine", p.get("engine", "v2"),
+             "-t", str(p.get("threads", 4)),
+             "--seed", str(p["seed"])]
+    parts += p.get("matrices", [])
+    if p.get("extra_args"):
+        parts.append(p["extra_args"])
+    return " ".join(parts)
+
+
+rule all:
+    input:
+        "%s/run_manifest.txt" % RESULTS,
+        [out for run in RUNS for out in expected_outputs(run)],
+
+
+rule make_manifest:
+    output:
+        "%s/run_manifest.txt" % RESULTS
+    run:
+        import subprocess
+        import sys
+        descr = ["%s: %s" % (run, glimps_command(run)) for run in RUNS]
+        subprocess.run([sys.executable, MANIFEST_PY, output[0], GLIMPS_CMD] + descr,
+                       check=True)
+
+
+# One rule per configured run. The rule is defined inside a
+# function so each run's values are bound in that call's scope:
+# with a bare for-loop, Snakemake evaluates the shell expression
+# lazily and every generated rule ends up executing the LAST
+# run's command (observed in testing — two jobs raced in one
+# output directory).
+def _make_run_rule(run):
+    rule:
+        name:
+            "glimps_" + run
+        input:
+            RUNS[run]["input_dir"]
+        output:
+            expected_outputs(run)
+        benchmark:
+            "%s/benchmarks/%s.tsv" % (RESULTS, run)
+        log:
+            "%s/logs/%s.log" % (RESULTS, run)
+        conda:
+            ENV_YML
+        # Live streaming + log file, via tee. Three pieces, each
+        # load-bearing (all verified empirically — see
+        # CHANGELOG.md, "Post-verification fix 2"):
+        #   * `2>&1 | tee {log}` duplicates the run's output to
+        #     the console AND the per-run log file. The previous
+        #     form (`> {log} 2>&1`) left the console silent until
+        #     the job finished.
+        #   * PYTHONUNBUFFERED=1 is what makes the stream LIVE
+        #     rather than dumped at exit: GLIMPS writes progress
+        #     via sys.stdout.write() without flushing, so through
+        #     any pipe (tee included) Python block-buffers it.
+        #     With unbuffered stdout each line passes through tee
+        #     as it is written. Harmless for a non-Python
+        #     glimps_cmd (the variable is simply ignored).
+        #   * `set -o pipefail` keeps a failing GLIMPS from being
+        #     masked by tee's exit status (Snakemake 9's strict
+        #     shell mode already sets pipefail; stating it here
+        #     keeps the guarantee if shell settings are changed).
+        # No terminal is required: with no tty the stream flows
+        # to whatever Snakemake's own stdout is (pipe, file, CI
+        # log) and the run is unaffected.
+        shell:
+            "set -o pipefail; PYTHONUNBUFFERED=1 "
+            + glimps_command(run) + " 2>&1 | tee {log}"
+
+
+for _run in RUNS:
+    _make_run_rule(_run)

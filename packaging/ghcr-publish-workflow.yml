@@ -1,0 +1,55 @@
+# PREPARED WORKFLOW — NOT LIVE.
+#
+# This file is the GitHub Actions workflow that publishes the
+# GLIMPS container image to GHCR. It takes effect only when it
+# exists at .github/workflows/container.yml in the repository.
+# It is kept under packaging/ because the project's GitHub App
+# cannot create workflow files; it is added via the GitHub web
+# UI when BJ chooses to publish container images.
+#
+# Trigger: publishing a GitHub release builds
+# packaging/container/Dockerfile and pushes
+# ghcr.io/mobolaji-adeolu/glimps:<version>, plus :latest for
+# full (non-prerelease) releases only. There is deliberately no
+# tag-push trigger: a release already creates its tag, and
+# triggering on both would build and push the image twice.
+
+name: container
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/glimps
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packaging/container/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

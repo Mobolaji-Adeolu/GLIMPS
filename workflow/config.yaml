@@ -1,0 +1,47 @@
+# GLIMPS Snakemake wrapper configuration (Phase 5, item 5).
+#
+# Each entry under `runs` is one GLIMPS invocation. The wrapper
+# runs them as independent Snakemake jobs: completed runs are
+# skipped on re-invocation, interrupted runs are restarted
+# cleanly (GLIMPS recreates its output directory at startup),
+# and a provenance manifest is written per batch. See
+# CHANGELOG.md (Item 5) for the granularity this provides
+# and its limits (the GLIMPS CLI is monolithic; stages inside a
+# run are not separate rules).
+#
+# Invocation (both work; the Snakefile locates this config file
+# relative to its own directory, not the working directory):
+#   from the repository root:  snakemake -s workflow/Snakefile --cores 6
+#   from inside workflow/:     snakemake --cores 6
+# Relative paths below (results_dir, a relative glimps_cmd, a
+# relative input_dir) are interpreted against the directory you
+# invoke Snakemake from — so `results/` lands under the
+# repository root in the first form and under workflow/ in the
+# second.
+#
+# While a run executes, its progress streams live to the
+# console (as with the CLI directly) and is simultaneously
+# written to results/logs/<run>.log. If several runs execute
+# in parallel their console output interleaves; the per-run
+# log files always stay separate and complete.
+
+results_dir: results
+
+# Command used to invoke GLIMPS. The default is the installed
+# console script (Bioconda/pip install). From a source checkout
+# invoked from the repository root, use e.g.
+# "python GLIMPS_Pipeline.py"; invoked from inside workflow/,
+# that becomes "python ../GLIMPS_Pipeline.py". An env-wrapped
+# form such as "micromamba run -n glimps python
+# GLIMPS_Pipeline.py" works from anywhere if the script path is
+# absolute.
+glimps_cmd: "glimps"
+
+runs:
+  example:
+    input_dir: "path/to/protein_fastas"   # one protein FASTA per genome
+    engine: v2                            # v2 (GLIMPS v2) | v1 (GLIMPS v1); modern/legacy also accepted
+    seed: 42
+    threads: 4
+    matrices: ["--PAMatrix", "--POCP", "--AAI"]
+    extra_args: ""

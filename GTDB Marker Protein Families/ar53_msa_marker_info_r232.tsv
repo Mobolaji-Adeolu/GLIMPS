@@ -1,0 +1,54 @@
+Marker Id	Name	Description	Length (bp)	Single copy (%)	Ubiquity (%)
+PFAM_PF00410.20	Ribosomal_S8	Ribosomal protein S8	126	91.95	92.79
+PFAM_PF00466.21	Ribosomal_L10	Ribosomal protein L10	100	90.60	91.35
+PFAM_PF00687.22	Ribosomal_L1	Ribosomal protein L1p/L10e family	204	91.04	92.28
+PFAM_PF00827.18	Ribosomal_L15e	Ribosomal L15	189	89.91	92.28
+PFAM_PF00900.21	Ribosomal_S4e	Ribosomal family S4e	75	90.60	91.08
+PFAM_PF01000.27	RNA_pol_A_bac	RNA polymerase Rpb3/RpoA insert domain	112	92.23	92.79
+PFAM_PF01015.19	Ribosomal_S3Ae	Ribosomal S3Ae family	195	90.43	91.82
+PFAM_PF01090.20	Ribosomal_S19e	Ribosomal protein S19e	137	91.71	92.51
+PFAM_PF01200.19	Ribosomal_S28e	Ribosomal protein S28e	64	92.22	92.78
+PFAM_PF01280.21	Ribosomal_L19e	Ribosomal protein L19e	144	92.02	93.00
+PFAM_PF04919.13	DUF655	Protein of unknown function (DUF655)	181	92.87	94.22
+PFAM_PF07541.13	EIF_2_alpha	Eukaryotic translation initiation factor 2 alpha subunit	114	89.49	90.83
+TIGR_TIGR00037	eIF_5A	translation elongation factor IF5A	130	91.32	91.90
+TIGR_TIGR00064	ftsY	signal recognition particle-docking protein FtsY	279	89.00	89.48
+TIGR_TIGR00111	pelota	mRNA surveillance protein pelota	351	77.60	78.16
+TIGR_TIGR00134	gatE_arch	glutamyl-tRNA(Gln) amidotransferase, subunit E	622	89.57	92.02
+TIGR_TIGR00279	uL16_euk_arch	ribosomal protein uL16	172	90.52	91.31
+TIGR_TIGR00291	RNA_SBDS	rRNA metabolism protein, SBDS family	231	92.34	92.99
+TIGR_TIGR00323	eIF-6	putative translation initiation factor eIF-6	215	74.86	75.13
+TIGR_TIGR00335	primase_sml	putative DNA primase, eukaryotic-type, small subunit	324	69.07	70.02
+TIGR_TIGR00373	TIGR00373	transcription factor E	162	68.87	71.54
+TIGR_TIGR00405	KOW_elon_Spt5	transcription elongation factor Spt5	145	91.76	92.76
+TIGR_TIGR00448	rpoE	DNA-directed RNA polymerase	179	92.08	92.48
+TIGR_TIGR00483	EF-1_alpha	translation elongation factor EF-1, subunit alpha	427	83.45	86.45
+TIGR_TIGR00491	aIF-2	translation initiation factor aIF-2	594	91.17	91.54
+TIGR_TIGR00522	dph5	diphthine synthase	258	83.37	83.91
+TIGR_TIGR00967	3a0501s007	preprotein translocase, SecY subunit	414	80.80	81.37
+TIGR_TIGR00982	uS12_E_A	ribosomal protein uS12	139	90.49	91.14
+TIGR_TIGR01008	uS3_euk_arch	ribosomal protein uS3	195	90.54	90.88
+TIGR_TIGR01012	uS2_euk_arch	ribosomal protein uS2	196	92.64	93.32
+TIGR_TIGR01018	uS4_arch	ribosomal protein uS4	162	91.86	92.58
+TIGR_TIGR01020	uS5_euk_arch	ribosomal protein uS5	212	92.05	92.59
+TIGR_TIGR01028	uS7_euk_arch	ribosomal protein uS7	186	90.78	91.27
+TIGR_TIGR01046	uS10_euk_arch	ribosomal protein uS10	99	87.44	88.19
+TIGR_TIGR01052	top6b	DNA topoisomerase VI, B subunit	488	81.48	86.41
+TIGR_TIGR01171	rplB_bact	ribosomal protein uL2	275	8.95	9.01
+TIGR_TIGR01213	pseudo_Pus10arc	tRNA pseudouridine(54/55) synthase	387	66.86	68.88
+TIGR_TIGR01952	nusA_arch	NusA family KH domain protein, archaeal	141	75.87	80.10
+TIGR_TIGR02236	recomb_radA	DNA repair and recombination protein RadA	311	81.73	88.92
+TIGR_TIGR02338	gimC_beta	prefoldin, beta subunit	110	87.57	88.07
+TIGR_TIGR02389	RNA_pol_rpoA2	DNA-directed RNA polymerase, subunit A''	367	68.98	69.42
+TIGR_TIGR02390	RNA_pol_rpoA1	DNA-directed RNA polymerase subunit A'	867	82.65	83.06
+TIGR_TIGR03626	L3_arch	ribosomal protein uL3	331	78.54	78.70
+TIGR_TIGR03627	uS9_arch	ribosomal protein uS9	130	59.58	59.75
+TIGR_TIGR03628	arch_S11P	ribosomal protein uS11	117	61.59	61.87
+TIGR_TIGR03629	uS13_arch	ribosomal protein uS13	144	49.73	49.86
+TIGR_TIGR03670	rpoB_arch	DNA-directed RNA polymerase subunit B	599	81.61	82.07
+TIGR_TIGR03671	cca_archaeal	CCA-adding enzyme	410	86.10	86.88
+TIGR_TIGR03672	rpl4p_arch	50S ribosomal protein uL4	251	69.35	69.45
+TIGR_TIGR03673	uL14_arch	50S ribosomal protein uL14	131	42.23	42.38
+TIGR_TIGR03674	fen_arch	flap structure-specific endonuclease	338	80.83	84.12
+TIGR_TIGR03676	aRF1/eRF1	peptide chain release factor 1, archaeal and eukaryotic forms	403	87.49	92.48
+TIGR_TIGR03680	eif2g_arch	translation initiation factor 2, gamma subunit	407	80.13	80.26

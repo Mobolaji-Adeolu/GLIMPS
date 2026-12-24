@@ -1,0 +1,32 @@
+# GLIMPS runtime environment (Bioconda).
+#
+# This environment is the supported way to install the external tools:
+# since Phase 3 the branch no longer bundles the legacy 2016 binaries,
+# so the tools below (found on PATH, or via the pipeline's
+# --cdhit/--hmmsearch/... command-line options) are required to run.
+name: glimps
+channels:
+  - bioconda
+  - conda-forge
+  - defaults
+dependencies:
+  - python>=3.10
+  - pip  # the README install steps and both container definitions
+         # run `pip install` inside this environment
+  - setuptools>=77  # builds the GLIMPS package (pyproject.toml
+                    # requires it for the SPDX licence expression);
+                    # also lets `pip install --no-build-isolation .`
+                    # work offline
+  - tk  # the graphical interface (glimps-gui / GLIMPS_UI.py)
+  - cd-hit
+  - mafft
+  - hmmer
+  - fasttree
+  - raxml
+  - trimal
+  - dendropy
+  - mmseqs2=20.ae60e  # Phase 4: GLIMPS v2 clustering/search. Pinned (2026-12-17): family
+                      # clustering and the PoCP search depend on the release; 20.ae60e is the
+                      # release the review rounds were tested with.
+  - iqtree=2.3.6   # Phase 4: GLIMPS v2 tree inference (IQ-TREE 2)
+  - pytest  # for the test suite in tests/
