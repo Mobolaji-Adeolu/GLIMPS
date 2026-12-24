@@ -8,6 +8,7 @@ fails the batch — a tool that cannot be probed is recorded as
 "not captured".
 """
 import platform
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -16,21 +17,21 @@ TOOLS = ["cd-hit", "hmmsearch", "hmmbuild", "jackhmmer", "mafft",
          "trimal", "FastTreeMP", "raxmlHPC-PTHREADS", "mmseqs", "iqtree2"]
 
 
-def glimps_version():
-    """The GLIMPS release version, best-effort like everything here:
-    the installed package metadata, then the importable package
-    (source checkout), then the console script's --version."""
+def glimps_version(command="glimps"):
+    """The release version reported by the configured glimps_cmd, so
+    the manifest names the copy that ran the batch and not another
+    one that happens to be installed. The command goes through the
+    shell, as in the run rules (it may hold arguments or a wrapper
+    such as "micromamba run ...")."""
     try:
-        from importlib.metadata import version
-        return version("glimps")
+        out = subprocess.run(command + " --version", shell=True,
+                             capture_output=True, text=True, timeout=60)
+        match = re.search(r"(?m)^GLIMPS (\S+)\s*$", out.stdout)
+        if out.returncode == 0 and match:
+            return match.group(1)
     except Exception:
         pass
-    try:
-        from glimps import __version__
-        return __version__
-    except Exception:
-        pass
-    return tool_version("glimps")
+    return "not captured"
 
 
 def tool_version(tool):
@@ -58,17 +59,18 @@ def env_export():
 
 
 def main():
-    out_path = sys.argv[1]
+    # make_manifest.py OUTPUT GLIMPS_CMD [run description ...]
+    out_path, glimps_cmd = sys.argv[1:3]
     lines = [
         "GLIMPS Snakemake run manifest",
-        "glimps version: %s" % glimps_version(),
+        "glimps version: %s" % glimps_version(glimps_cmd),
         "generated: %s" % datetime.now(timezone.utc).isoformat(),
         "platform: %s" % platform.platform(),
         "python: %s" % sys.version.split()[0],
         "",
         "batch configuration and command lines:",
     ]
-    lines += ["  " + arg for arg in sys.argv[2:]]
+    lines += ["  " + arg for arg in sys.argv[3:]]
     lines += ["", "tool versions:"]
     lines += ["  %s: %s" % (tool, tool_version(tool)) for tool in TOOLS]
     lines += ["", "environment export:", env_export()]

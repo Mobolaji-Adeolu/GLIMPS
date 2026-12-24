@@ -1,13 +1,14 @@
 """The release version has one source (pyproject.toml) and several
-hard-coded copies that must agree with it: the source-checkout
-fallback in glimps/__init__.py (via glimps.__version__ when the
-package is not installed), CITATION.cff, the Bioconda recipe, the
+hard-coded copies that must agree with it: glimps.__version__
+(the literal in glimps/__init__.py), CITATION.cff, the Bioconda recipe, the
 container definitions and .zenodo.json. A release bump that misses
 one of them fails here instead of shipping inconsistent metadata.
 """
 import json
 import os
 import re
+import subprocess
+import sys
 
 import glimps
 
@@ -26,9 +27,39 @@ def _pyproject_version():
 
 
 def test_package_version_matches_pyproject():
-    # Installed: importlib.metadata reads the built metadata.
-    # Source checkout: the literal fallback in glimps/__init__.py.
     assert glimps.__version__ == _pyproject_version()
+
+
+def _fake_other_install(tmp_path):
+    """An environment where a different GLIMPS (9.9.9) is installed."""
+    info = tmp_path / "site" / "glimps-9.9.9.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: glimps\nVersion: 9.9.9\n")
+    return dict(os.environ, PYTHONPATH=str(tmp_path / "site"))
+
+
+def test_checkout_reports_its_own_version_beside_another_install(tmp_path):
+    proc = subprocess.run(
+        [sys.executable, os.path.join(ROOT, "GLIMPS_Pipeline.py"), "--version"],
+        env=_fake_other_install(tmp_path), cwd=str(tmp_path),
+        capture_output=True, text=True, timeout=120)
+    assert proc.stdout.strip() == "GLIMPS %s" % _pyproject_version(), proc.stderr
+
+
+def test_snakemake_manifest_records_the_configured_command(tmp_path):
+    env = _fake_other_install(tmp_path)
+    script = os.path.join(ROOT, "workflow", "scripts", "make_manifest.py")
+    for command, expected in (
+            ('"%s" "%s"' % (sys.executable, os.path.join(ROOT, "GLIMPS_Pipeline.py")),
+             _pyproject_version()),
+            ("no-such-glimps-command", "not captured")):
+        manifest = tmp_path / "run_manifest.txt"
+        subprocess.run([sys.executable, script, str(manifest), command, "run1: x"],
+                       env=env, cwd=str(tmp_path), check=True, timeout=300)
+        lines = manifest.read_text().splitlines()
+        assert "glimps version: %s" % expected in lines
+        assert "  run1: x" in lines
 
 
 def test_citation_cff_version_matches():

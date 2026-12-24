@@ -90,7 +90,7 @@ rule make_manifest:
         import subprocess
         import sys
         descr = ["%s: %s" % (run, glimps_command(run)) for run in RUNS]
-        subprocess.run([sys.executable, MANIFEST_PY, output[0]] + descr,
+        subprocess.run([sys.executable, MANIFEST_PY, output[0], GLIMPS_CMD] + descr,
                        check=True)
 
 

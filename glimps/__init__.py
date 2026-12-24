@@ -14,18 +14,8 @@ deliberately light (no submodule imports) so that importing
 ``glimps`` never pulls in tkinter or the pipeline's dependencies.
 """
 
-def _version():
-    """The release version: the installed package metadata when
-    GLIMPS is installed (pip/Bioconda/container), else the literal
-    below for a source checkout. The literal must match
-    pyproject.toml; tests/test_version_consistency.py checks it and
-    the other hard-coded copies (CITATION.cff, Bioconda recipe,
-    container definitions, .zenodo.json)."""
-    try:
-        from importlib.metadata import version
-        return version("glimps")
-    except Exception:
-        return "2.0.0"
-
-
-__version__ = _version()
+# The release version of THIS copy of the code. A plain literal, not
+# importlib.metadata: a source checkout run where another GLIMPS is
+# installed would get that other copy's version. Must match
+# pyproject.toml; tests/test_version_consistency.py checks it.
+__version__ = "2.0.0"
