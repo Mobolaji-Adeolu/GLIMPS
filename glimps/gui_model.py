@@ -128,7 +128,7 @@ class Page:
 
 TOOLS = (
     ("mafft", "MAFFT", "Aligns every protein family."),
-    ("mmseqs", "MMseqs2", "GLIMPS v2 clustering; also the PoCP search."),
+    ("mmseqs", "MMseqs2", "GLIMPS v2 clustering; also the PoCP search and the report."),
     ("iqtree", "IQ-TREE 2", "GLIMPS v2 tree and supports."),
     ("fasttree", "FastTree", "GLIMPS v1 trees; concordance gene trees."),
     ("raxml", "RAxML", "GLIMPS v1 tree."),
@@ -164,7 +164,7 @@ PAGES = (
                   applies=_core_only),
         )),
     )),
-    Page("outputs", "Outputs", "Matrices and the tree.", (
+    Page("outputs", "Outputs", "Matrices, the report and the tree.", (
         Section("Matrices", (
             Field("PAMatrix", "Presence/absence matrix", "check", "Which families each genome has."),
             Field("POCP", "PoCP matrix", "check",
@@ -172,6 +172,11 @@ PAGES = (
                   applies=_core_only),
             Field("AAI", "Average amino acid identity matrix", "check",
                   "Aligns every family, not just the core set, so it adds run time."),
+        )),
+        Section("Report", (
+            Field("Genome_Report", "Genome comparison report", "check",
+                  "Clade-specific proteins, pan-genome summary and genome quality flags, as a web page and tables.",
+                  applies=_core_only),
         )),
         Section("Phylogeny", (
             Field("No_Tree", "Build a phylogenetic tree", "check", invert=True),

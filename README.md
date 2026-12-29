@@ -56,7 +56,7 @@ GLIMPS contains two complete pipelines. They take the same input, offer the same
 | Extra features | none | `--Max_Memory` (memory cap), `--Concordance` (how many genes and sites agree with each branch), `--gpu` (graphics-card acceleration for MMseqs2), resume from inside the tree stage |
 | Programs needed | CD-HIT, HMMER, MAFFT, trimAl, FastTree, RAxML | MMseqs2, MAFFT, IQ-TREE 2 (plus trimAl for `Weight`, FastTree for `--Concordance`) |
 
-In both versions, marker mode also needs HMMER's `hmmsearch` and target mode its `jackhmmer`, and `--POCP` needs MMseqs2. GLIMPS checks for exactly the programs your settings use before it starts.
+In both versions, marker mode also needs HMMER's `hmmsearch` and target mode its `jackhmmer`, and `--POCP` and `--Genome_Report` need MMseqs2. GLIMPS checks for exactly the programs your settings use before it starts.
 
 **How long does it take?** On 50 Enterobacterales genomes on a 12-thread desktop:
 
@@ -84,7 +84,7 @@ Until December 2026 the two versions were called the *legacy* and *modern* engin
 | 5. Clean-up | Badly aligned columns are trimmed or weighted | trimAl | skipped in `Trim` mode |
 | 6. Supermatrix | Alignments are joined. A genome missing from a family gets gaps (`-`) there | GLIMPS | GLIMPS |
 | 7. Tree | The tree is built from the supermatrix | FastTree, then RAxML | IQ-TREE 2, two stages |
-| 8. Tables | Optional comparison tables (presence/absence, PoCP, AAI) | GLIMPS (MMseqs2 for PoCP) | GLIMPS (MMseqs2 for PoCP) |
+| 8. Tables | Optional comparison tables (presence/absence, PoCP, AAI) and genome comparison report | GLIMPS (MMseqs2 for PoCP and the report) | GLIMPS (MMseqs2 for PoCP and the report) |
 
 You can skip parts: `--Fast_Cluster` skips the refinement rounds in step 2, `--Fast_Phylogeny` makes step 7 much faster, and `--No_Tree` skips step 7 entirely.
 
@@ -207,6 +207,9 @@ python3 GLIMPS_Pipeline.py -i my_genomes -o my_results -p my_proteins.fasta -d 0
 # Comparison tables only, no tree
 python3 GLIMPS_Pipeline.py -i my_genomes -o my_results --Single_Copy --PAMatrix --POCP --AAI --No_Tree
 
+# Genome comparison report alongside the tree
+python3 GLIMPS_Pipeline.py -i my_genomes -o my_results --Genome_Report
+
 # Reproducible tree (the same seed repeats the same search), 8 threads
 python3 GLIMPS_Pipeline.py -i my_genomes -o my_results --seed 12345 -t 8
 
@@ -221,7 +224,7 @@ python3 GLIMPS_Pipeline.py -i my_genomes -o my_results --resume
 The window has a sidebar with five settings pages and a Run page:
 
 - **Run setup:** input and output folders, GLIMPS version (v2 or v1), how proteins are chosen, the `-d` threshold and resume.
-- **Outputs:** which comparison tables to make.
+- **Outputs:** which comparison tables to make, and the genome comparison report.
 - **Tree & supports:** whether to build a tree, the fast options, UFBoot, concordance, alignment clean-up and the random seed.
 - **Performance:** threads, IQ-TREE memory cap and GPU.
 - **Tools:** which external programs your settings need, and whether each was found. You can point to a program's location here.
@@ -233,7 +236,7 @@ Options that don't apply to your current settings are greyed out with the reason
 
 ## The three ways of choosing proteins
 
-1. **Automatic core genome (default).** GLIMPS finds the shared protein families itself. This is the slowest mode, and the only one where `--Single_Copy`, `--POCP` and `--Fast_Cluster` apply.
+1. **Automatic core genome (default).** GLIMPS finds the shared protein families itself. This is the slowest mode, and the only one where `--Single_Copy`, `--POCP`, `--Genome_Report` and `--Fast_Cluster` apply.
 2. **Your own target proteins (`-p file.fasta`).** You supply example proteins. GLIMPS searches each genome for relatives of each one (with HMMER's jackhmmer) and builds the tree from those families.
 3. **GTDB marker proteins (`-m set`).** GLIMPS uses one of the two marker sets of the Genome Taxonomy Database (GTDB), the standard, regularly updated sets used to classify bacteria and archaea: `bac120` (120 marker proteins for bacteria) or `ar53` (53 marker proteins for archaea). The profiles ship with GLIMPS (GTDB release R232; see `GTDB Marker Protein Families/LICENCE_AND_ATTRIBUTION.md` for where they come from and their licence) and are included in every install — pip, Bioconda and container installs carry them inside the package, so marker mode works wherever you run GLIMPS from. Each marker is judged by its own published score cutoff, applied the way GTDB-Tk applies them, so genuine markers are kept and distant relatives that merely resemble a marker are rejected. Pick the set that matches your organisms — the archaeal set also finds the markers that archaea and bacteria share, but most of its markers only occur in archaea.
 
@@ -250,7 +253,8 @@ my_results/
 │   ├── Concatenated_Alignment.fasta the supermatrix it was built from
 │   ├── PA_Matrix.tsv                presence/absence table (--PAMatrix)
 │   ├── PoCP_Matrix.tsv              PoCP table (--POCP)
-│   └── AAI_Matrix.tsv               AAI table (--AAI)
+│   ├── AAI_Matrix.tsv               AAI table (--AAI)
+│   └── Genome_Report/               genome comparison report (--Genome_Report): open Genome_Report.html
 ├── Data/                            working files: each family's proteins and alignment, tree-program files
 ├── Logs/                            Pipeline Log.txt (summary and timings), each program's own output,
 │                                    Genome_ID.tsv (genome number key), MMseqs_Merges.tsv (v2 family merges)
@@ -264,6 +268,12 @@ my_results/
 - **AAI (`AAI_Matrix.tsv`):** average amino-acid identity between each pair of genomes, over their shared families.
 
 PoCP and AAI are written as **fractions between 0 and 1**. Multiply by 100 for a percentage.
+
+**Reading the genome comparison report (`--Genome_Report`):** open `Genome_Report.html` in a web browser. The tables behind it are in the same folder. It covers:
+
+- **Pan-genome:** how many families are in every genome (core), in some (accessory) or in only one (unique), and whether new genomes would still add new families. `Pan_Genome_Curve.tsv` has the curve.
+- **Genome quality:** each genome is checked against families that at least 90% of the *other* genomes have. A genome missing more than 10% of them is flagged, as it may be incomplete. So is one with extra copies of more than 5% of the families that are normally single-copy, as it may be contaminated or have broken genes. A flag is a reason to look, not a verdict: a distant or reduced genome can be flagged too, and contamination from an unrelated organism mostly shows up as many unique proteins instead. Needs at least 4 genomes. See `Genome_Quality.tsv`.
+- **Clade-specific proteins:** families found in every genome of a group on the tree and in no other genome. `Clade_Specific_Proteins.tsv` gives an example protein, with its original name, for each. The tree is unrooted, so both sides of every branch are listed and you decide which side is the clade. "Specific" refers to the family, so GLIMPS also searches the example protein against the other genomes and tells you when a related protein exists elsewhere. The rule is strict: one incomplete genome in a clade is enough to hide a family. This part needs a tree. `Clades.tsv` lists the members of every group.
 
 **Reading the tree's support values:** GLIMPS v2 labels each branch `SH-aLRT/UFBoot`, for example `98.5/100`. A common rule of thumb treats a branch as well supported when SH-aLRT is at least 80 and UFBoot at least 95. With `--Fast_Phylogeny` there is only the SH-aLRT value. GLIMPS v1 gives one SH-like value per branch. With `--Concordance`, an extra tree, `Data/Phylogenetic Trees/Concordance.cf.tree`, has labels `SH-aLRT/UFBoot/gCF/sCF`, where gCF and sCF are the percentages of genes and of alignment sites that agree with the branch.
 
@@ -306,6 +316,7 @@ Run `python3 GLIMPS_Pipeline.py -h` for the full, current list.
 | `--PAMatrix` | off | Make the presence/absence table |
 | `--POCP` | off | Make the PoCP table (core mode; needs MMseqs2 in both versions) |
 | `--AAI` | off | Make the AAI table |
+| `--Genome_Report` | off | Make the genome comparison report: clade-specific proteins, pan-genome summary and genome quality flags (core mode; needs MMseqs2 in both versions) |
 | `-t`, `--Threads` | all cores | Number of threads |
 | `--gpu` | off | v2: use an NVIDIA graphics card for MMseqs2 if one is available, otherwise the CPU |
 | `--resume` | off | Continue an interrupted run in the same output folder |
@@ -335,7 +346,7 @@ GLIMPS only asks for the programs your chosen settings actually use, and checks 
 
 ## For developers
 
-The code is in the `glimps` package: `glimps/pipeline.py` (the pipeline), `glimps/gui_model.py` (the window's options, rules and run control, testable without a display) and `glimps/ui.py` (the Tk window). `GLIMPS_Pipeline.py` and `GLIMPS_UI.py` are small launchers. Other folders: `tests/` (pytest suite), `scripts/` (`compare_runs.py` to compare finished runs, and `validate_gpu.sh`), `workflow/` (Snakemake), `packaging/` (Bioconda recipe and containers) and `GTDB Marker Protein Families/` (the GTDB marker profiles, their marker lists and their licence note).
+The code is in the `glimps` package: `glimps/pipeline.py` (the pipeline), `glimps/genome_report.py` (the genome comparison report), `glimps/gui_model.py` (the window's options, rules and run control, testable without a display) and `glimps/ui.py` (the Tk window). `GLIMPS_Pipeline.py` and `GLIMPS_UI.py` are small launchers. Other folders: `tests/` (pytest suite), `scripts/` (`compare_runs.py` to compare finished runs, and `validate_gpu.sh`), `workflow/` (Snakemake), `packaging/` (Bioconda recipe and containers) and `GTDB Marker Protein Families/` (the GTDB marker profiles, their marker lists and their licence note).
 
 Run the tests with:
 

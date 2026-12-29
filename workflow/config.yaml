@@ -43,5 +43,5 @@ runs:
     engine: v2                            # v2 (GLIMPS v2) | v1 (GLIMPS v1); modern/legacy also accepted
     seed: 42
     threads: 4
-    matrices: ["--PAMatrix", "--POCP", "--AAI"]
+    matrices: ["--PAMatrix", "--POCP", "--AAI"]   # also available: "--Genome_Report"
     extra_args: ""

@@ -53,7 +53,8 @@ def expected_outputs(run):
         outs.append(outdir + "/Final_Tree.nwk")
     for flag, fname in (("--PAMatrix", "PA_Matrix.tsv"),
                         ("--POCP", "PoCP_Matrix.tsv"),
-                        ("--AAI", "AAI_Matrix.tsv")):
+                        ("--AAI", "AAI_Matrix.tsv"),
+                        ("--Genome_Report", "Genome_Report/Genome_Report.html")):
         if flag in p.get("matrices", []):
             outs.append(outdir + "/" + fname)
     return outs
