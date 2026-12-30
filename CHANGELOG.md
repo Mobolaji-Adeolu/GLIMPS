@@ -43,6 +43,15 @@ The GLIMPS v2 runs gave the same tree. The GLIMPS v1 tree differed from them at 
 
 ---
 
+## Unreleased
+
+- **Fixed: `--resume` could reuse bad alignments from an interrupted run. [changes results]**, but only for runs that were interrupted and resumed. A run that was never interrupted gives the same results as before.
+  - *GLIMPS v1, stopped while finding families:* the resumed run kept alignments from the earlier attempt, although v1 renumbers families as it goes. It could finish normally with families missing. In a test on 669 proteins from five real genomes it found 142 families instead of 275. These files are now cleared.
+  - *Both versions, stopped while aligning families with `--AAI`:* an alignment cut off halfway was kept, which gave wrong AAI values or a crash later on. Each alignment is now compared with its family's proteins on resume, and incomplete ones are made again.
+  - If you have resumed a run after an interruption at either point, run it again from the start to be sure of its results.
+
+---
+
 ## 2.0.0 (23 December 2026)
 
 The first release since 0.8. The version number 2.0.0 was chosen so that it is not confused with "GLIMPS v1": this release contains both GLIMPS v1 and GLIMPS v2. Everything below, down to 0.8, is part of it.
