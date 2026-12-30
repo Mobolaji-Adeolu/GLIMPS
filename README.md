@@ -208,7 +208,7 @@ python3 GLIMPS_Pipeline.py -i my_genomes -o my_results -p my_proteins.fasta -d 0
 python3 GLIMPS_Pipeline.py -i my_genomes -o my_results --Single_Copy --PAMatrix --POCP --AAI --No_Tree
 
 # Genome comparison report alongside the tree
-python3 GLIMPS_Pipeline.py -i my_genomes -o my_results --Genome_Report
+python3 GLIMPS_Pipeline.py -i my_genomes -o my_results --Genome_Report --POCP --AAI
 
 # Reproducible tree (the same seed repeats the same search), 8 threads
 python3 GLIMPS_Pipeline.py -i my_genomes -o my_results --seed 12345 -t 8
@@ -269,10 +269,11 @@ my_results/
 
 PoCP and AAI are written as **fractions between 0 and 1**. Multiply by 100 for a percentage.
 
-**Reading the genome comparison report (`--Genome_Report`):** open `Genome_Report.html` in a web browser. It is ready as soon as the families are found, before the tree is built, so you can check your genomes early. It covers:
+**Reading the genome comparison report (`--Genome_Report`):** open `Genome_Report.html` in a web browser. The first two parts are ready as soon as the families are found, before the tree is built, so you can check your genomes early. It covers:
 
 - **Pan-genome:** how many families are in every genome (core), in some (accessory) or in only one (unique), and whether new genomes would still add new families.
 - **Genome quality:** each genome is checked against families that at least 90% of the *other* genomes have. A genome missing more than 10% of them is flagged, as it may be incomplete. So is one with extra copies of more than 5% of the families that are normally single-copy, as it may be contaminated or have broken genes. A flag is a reason to look, not a verdict: a distant or reduced genome can be flagged too, and contamination from an unrelated organism mostly shows up as many unique proteins instead. Needs at least 4 genomes.
+- **Genus and species summary:** needs `--AAI`, `--POCP` or both, and is added when the tree is finished. It shows each table as a heatmap in the order of the tree, and lists the genome pairs near the usual cut-offs: AAI of 95% for the same species (Konstantinidis et al., 2017) and PoCP of 50% for the same genus (Qin et al., 2014). "Near" means within 1 point for AAI and 5 points for PoCP. These are guides, not verdicts: cut-offs differ between groups, and in some groups genomes from different genera also pass 50% PoCP. GLIMPS's AAI leaves out proteins too different to share a family, so it reads high for distant genomes. That is why it is not compared with a genus cut-off.
 
 The same folder has the data for further analysis in R, Python or a spreadsheet. All files are tab-separated with one header row, and family names match across them (and match `PA_Matrix.tsv`). A protein that belongs to no family is listed as its own family, named `Unclustered_` plus its GLIMPS ID.
 
@@ -283,6 +284,7 @@ The same folder has the data for further analysis in R, Python or a spreadsheet.
 | `Genome_Quality.tsv` | One row per genome: counts, percentages and a yes/no column for each flag |
 | `Families.tsv` | One row per family: category, number of genomes and proteins, and an example protein |
 | `Family_Copy_Numbers.tsv` | Number of copies of every family (rows) in every genome (columns). Unlike `PA_Matrix.tsv`, it includes families found in one genome |
+| `Genome_Pairs.tsv` | With `--AAI` or `--POCP`: one row per pair of genomes, with each value in percent, whether it reaches the cut-off and whether it is near it |
 | `Family_Members.tsv` | One row per protein: family, genome, and the protein's original name and description |
 
 **Reading the tree's support values:** GLIMPS v2 labels each branch `SH-aLRT/UFBoot`, for example `98.5/100`. A common rule of thumb treats a branch as well supported when SH-aLRT is at least 80 and UFBoot at least 95. With `--Fast_Phylogeny` there is only the SH-aLRT value. GLIMPS v1 gives one SH-like value per branch. With `--Concordance`, an extra tree, `Data/Phylogenetic Trees/Concordance.cf.tree`, has labels `SH-aLRT/UFBoot/gCF/sCF`, where gCF and sCF are the percentages of genes and of alignment sites that agree with the branch.
@@ -326,7 +328,7 @@ Run `python3 GLIMPS_Pipeline.py -h` for the full, current list.
 | `--PAMatrix` | off | Make the presence/absence table |
 | `--POCP` | off | Make the PoCP table (core mode; needs MMseqs2 in both versions) |
 | `--AAI` | off | Make the AAI table |
-| `--Genome_Report` | off | Make the genome comparison report: pan-genome summary, genome quality flags and data files (core mode) |
+| `--Genome_Report` | off | Make the genome comparison report: pan-genome summary, genome quality flags and data files, plus a genus and species summary with `--AAI` or `--POCP` (core mode) |
 | `-t`, `--Threads` | all cores | Number of threads |
 | `--gpu` | off | v2: use an NVIDIA graphics card for MMseqs2 if one is available, otherwise the CPU |
 | `--resume` | off | Continue an interrupted run in the same output folder |

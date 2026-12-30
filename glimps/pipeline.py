@@ -229,8 +229,8 @@ def build_parser():
         default=False,
         required=False,
         help="Core-genome mode: writes a genome comparison report (a web page and data files) with "
-             "a pan-genome summary and genome quality flags. It is ready before the tree is built, "
-             "and does not change any other result",
+             "a pan-genome summary and genome quality flags. With --AAI and --POCP it also compares "
+             "the genomes with the usual species and genus cut-offs. Does not change any other result",
     )
     arguments.add_argument(
         "--Fast_Cluster",
@@ -4282,7 +4282,8 @@ def Core_Pipeline(*args, **kwargs):
             genome_report.write_report(
                 Report_Dir, Genome_Dictionary, genome_report.all_families(HMM_Clusters, Concat_Gen_Dict),
                 Protein_Distribution,
-                genome_report.original_headers(Input_Directory, (".fasta", ".fsa", ".faa", ".fas")))
+                genome_report.original_headers(Input_Directory, (".fasta", ".fsa", ".faa", ".fas")),
+                requested=[Name for Name, Chosen in (("aai", AAI), ("pocp", POCP)) if Chosen])
         Filtered_Clusters = Protein_Family_Filter(Protein_Dir, Alignment_Dir, Concat_Gen_Dict, HMM_Clusters, GLIMPSe_Output_Dir, Genome_Dictionary, PAMatrix, POCP, Single_Copy, Output)
         if POCP:
             Output.write("Producing Percentage of Conserved Proteins (PoCP) Matrix (Qin et al. 2014 criteria, MMseqs2 search)...\n")
@@ -4453,6 +4454,15 @@ def Core_Pipeline(*args, **kwargs):
     if not Tree_Skipped:
         Tracker.Mark("tree", {"fasttree_time": FastTree_Time, "raxml_time": RAxML_Time,
                               "raxml_info": RAxML_Info, "tree_info": Tree_Info})
+
+    if Genome_Report and (AAI or POCP):
+        Output.write("Adding the genus and species summary to the genome comparison report...\n")
+        Newick = ""
+        if not No_Tree:
+            with open(os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk"), "r") as Tree_File:
+                Newick = Tree_File.read()
+        genome_report.add_genus_summary(Report_Dir, GLIMPSe_Output_Dir,
+                                        [Genome_Dictionary[ID] for ID in sorted(Genome_Dictionary)], Newick)
 
     # Concordance is its own resumable stage (review fix, 2026-12-17):
     # previously it lived inside the tree stage, so a concordance

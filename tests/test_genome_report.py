@@ -99,7 +99,7 @@ def test_data_files_agree_with_each_other(tmp_path):
     gr.write_report(str(tmp_path), names, families, 0.8, {"0003000040": "p40 odd protein"})
     page = (tmp_path / gr.REPORT_FILE).read_text(encoding="utf-8")
     assert "&lt;b&gt;x" in page and "<b>x" not in page
-    assert "<svg" not in page and "<script" not in page
+    assert "<svg" not in page and "Run GLIMPS with --AAI and --POCP" in page
     assert sorted(os.listdir(tmp_path)) == sorted([gr.REPORT_FILE] + [name for name, _ in gr.DATA_FILES])
 
     def rows(name):
@@ -117,6 +117,39 @@ def test_data_files_agree_with_each_other(tmp_path):
                            "description": "odd protein"}
     assert (summary["families"], summary["core_families"], summary["proteins"]) == ("32", "30", str(len(members)))
     assert summary["growth_alpha"] == "NA"  # four genomes are too few
+
+
+def test_tree_order():
+    names = ["A", "E.coli+K", "C", "D"]
+    assert gr.tree_order("((D:1,'E.coli_K':2)98.5/100:1,A:1);", names) == [3, 1, 0, 2]  # C left out of the tree
+    assert gr.tree_order("((D:1,X:2)9:1,A:1);", names) is None
+    assert gr.tree_order("(a_b,c,d);", ["a+b", "a_b", "c", "d"]) is None
+
+
+def test_genus_summary_is_added_to_the_page_and_can_be_repeated(tmp_path):
+    names = ["</script>x", "B", "C"]
+    folder = tmp_path / "r"
+    gr.write_report(str(folder), dict(zip(IDS, names)), {"Protein_Family_1": ["0001000001"]}, 0.8, {}, ["aai"])
+    before = (folder / gr.REPORT_FILE).read_text(encoding="utf-8")
+    assert "added when the run finishes" in before
+    (tmp_path / "AAI_Matrix.tsv").write_text(
+        "\t" + "\t".join(names) + "\n%s\t1\t0.955\tN/A\nB\t0.955\t1\t0.93\nC\tN/A\t0.93\t1" % names[0])
+    (tmp_path / "PoCP_Matrix.tsv").write_text(
+        "\t" + "\t".join(names) + "\n%s\t1.0\t0.8\t0.449\nB\t0.8\t1.0\t0.45\nC\t0.449\t0.45\t1.0" % names[0])
+    pages = []
+    for _ in range(2):
+        gr.add_genus_summary(str(folder), str(tmp_path), names, "")
+        pages.append((folder / gr.REPORT_FILE).read_text(encoding="utf-8"))
+    assert pages[0] == pages[1]
+    assert "added when the run finishes" not in pages[0] and "no tree was built" in pages[0]
+    assert pages[0].count("<svg") == 2 and "</script>x" not in pages[0]
+    marks = [svg.rindex("<path") == svg.index('<path class="mark"') for svg in pages[0].split("<svg")[1:]]
+    assert marks == [True, True]  # drawn last, so the squares do not cover them
+    assert pages[0].count('class="na" d="M') == 1  # only the AAI heatmap has a gap
+    assert (folder / gr.PAIRS_FILE).read_text().splitlines()[1:] == [
+        "</script>x\tB\t95.50\tyes\tyes\t80.00\tyes\tno",
+        "</script>x\tC\tNA\tNA\tNA\t44.90\tno\tno",
+        "B\tC\t93.00\tno\tno\t45.00\tno\tyes"]
 
 
 # --- In the pipeline ---------------------------------------------------------
@@ -143,9 +176,9 @@ def test_end_to_end_report(tmp_path, monkeypatch):
     from test_e2e import _write_dataset
     _write_dataset(str(tmp_path / "in"))
     monkeypatch.setattr(sys, "argv", ["g", "-i", str(tmp_path / "in"), "-o", str(tmp_path / "out"), "-t", "2",
-                                      "--seed", "42", "--Fast_Phylogeny", "--Genome_Report"])
+                                      "--seed", "42", "--Fast_Phylogeny", "--Genome_Report", "--POCP"])
     gp.main()
     folder = tmp_path / "out" / "GLIMPSe Output" / gr.REPORT_DIR
-    assert sorted(os.listdir(folder)) == sorted([gr.REPORT_FILE] + [name for name, _ in gr.DATA_FILES])
+    assert sorted(os.listdir(folder)) == sorted([gr.REPORT_FILE, gr.PAIRS_FILE] + [name for name, _ in gr.DATA_FILES])
     with open(folder / "Families.tsv") as handle:
         assert sum(r["category"] == "core" for r in csv.DictReader(handle, delimiter="\t")) == 6

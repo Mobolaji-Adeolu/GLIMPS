@@ -1,22 +1,29 @@
 """The optional genome comparison report (--Genome_Report).
 
-Two analyses built from the protein families a core-genome run has
-already found, written to "GLIMPSe Output/Genome_Report" as a web page
+Built from the protein families a core-genome run has already found,
+written to "GLIMPSe Output/Genome_Report" as a web page
 and as data files for further analysis:
 
 * pan-genome summary: core, accessory and genome-unique families, and
   how both counts change as genomes are added;
 * genome quality flags: genomes missing families nearly all the others
   have, or holding extra copies of families that are single-copy in
-  nearly all the others.
+  nearly all the others;
+* genus and species summary, when the run makes the AAI or PoCP table:
+  both as heatmaps in tree order, with the genome pairs near the
+  commonly used cut-offs. It needs the finished tree, so it is added to
+  the page at the end of the run; the rest is written before the
+  alignments start.
 
 Nothing here feeds back into the run: families, supermatrix, tree and
 the other tables are the same with or without the report.
 """
 
 import html
+import json
 import math
 import os
+import re
 
 REPORT_DIR = "Genome_Report"
 REPORT_FILE = "Genome_Report.html"
@@ -36,6 +43,23 @@ MISSING, DUPLICATED = "Missing expected families", "Unexpected duplicates"
 MIN_QUALITY_GENOMES = 4
 MIN_EXPECTED_FAMILIES = 20
 MIN_GROWTH_GENOMES = 5
+
+# Cut-offs of the genus and species summary, in percent, each with the
+# distance from it that counts as "near".
+# AAI: genomes of one species share 95-100% (Konstantinidis et al. 2017,
+# ISME J 11:2399). PoCP: 50% as the genus boundary (Qin et al. 2014, J
+# Bacteriol 196:2210). The AAI genus boundary (65%) is left out on
+# purpose: GLIMPS averages identity over the families two genomes share,
+# and clustering stops at 60% identity, so its AAI of distant genomes
+# reads higher than the AAI those boundaries were set with.
+CUTOFFS = {
+    "aai": {"file": "AAI_Matrix.tsv", "option": "--AAI", "label": "AAI", "rank": "species", "cutoff": 95, "near": 1,
+            "edges": (70, 80, 85, 90, 95, 98)},
+    "pocp": {"file": "PoCP_Matrix.tsv", "option": "--POCP", "label": "PoCP", "rank": "genus", "cutoff": 50, "near": 5,
+             "edges": (30, 40, 50, 60, 70, 80)},
+}
+PAIRS_FILE = "Genome_Pairs.tsv"
+MAX_PAIRS_SHOWN = 20
 
 
 # --- Family membership ------------------------------------------------------
@@ -224,9 +248,11 @@ def category(genomes, genome_count):
     return "unique" if len(genomes) == 1 else "accessory"
 
 
-def write_report(folder, names, families, distribution, headers):
+def write_report(folder, names, families, distribution, headers, requested=()):
     """Writes the data files and then the HTML page (last, so that its
-    presence means the report is complete)."""
+    presence means this part is complete). requested names the CUTOFFS
+    tables the run will make: their summary is added by
+    add_genus_summary at the end of the run."""
     os.makedirs(folder, exist_ok=True)
     genome_ids = sorted(names)
     count = len(genome_ids)
@@ -264,7 +290,7 @@ def write_report(folder, names, families, distribution, headers):
           ((name, names[ID[:4]]) + _split_header(headers.get(ID, ID))
            for name, members in families.items() for ID in sorted(members)))
     with open(os.path.join(folder, REPORT_FILE), "w", encoding="utf-8") as out:
-        out.write(_page(names, pan, quality, distribution))
+        out.write(_page(names, pan, quality, distribution, requested))
 
 
 def _split_header(header):
@@ -287,17 +313,192 @@ DATA_FILES = (
 )
 
 _STYLE = """
-:root{color-scheme:light;--bg:#fff;--text:#191919;--soft:#666;--line:#ddd}
-@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#191919;--text:#efefef;--soft:#9c9c9c;--line:#3a3a3a}}
+:root{color-scheme:light;--bg:#fff;--text:#191919;--soft:#666;--line:#ddd;
+--s0:#cce3fd;--s1:#9dc8f7;--s2:#6aabf1;--s3:#338ced;--s4:#2370cd;--s5:#1757ac;--s6:#0e3d7e}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#191919;--text:#efefef;--soft:#9c9c9c;--line:#3a3a3a;
+--s0:#0e3d7e;--s1:#1757ac;--s2:#2370cd;--s3:#338ced;--s4:#6aabf1;--s5:#9dc8f7;--s6:#cce3fd}}
 body{background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif;max-width:1000px;
 margin:0 auto;padding:24px 16px}
-h1{font-size:26px;margin:0}h2{font-size:20px;margin:40px 0 8px}
+h1{font-size:26px;margin:0}h2{font-size:20px;margin:40px 0 8px}h3{font-size:16px;margin:28px 0 4px}
 .soft,.note{color:var(--soft)}.note{font-size:14px}
 .tiles{display:flex;flex-wrap:wrap;gap:32px;margin:16px 0}.tiles b{display:block;font-size:28px;line-height:1.2}
 .scroll{overflow-x:auto}table{border-collapse:collapse;font-size:14px;width:100%}
 th,td{text-align:right;padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--soft);font-weight:600}.l{text-align:left}td.l{overflow-wrap:anywhere;min-width:140px}
+.key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--soft);margin:8px 0}
+.key i{display:inline-block;width:14px;height:14px;margin-right:5px;vertical-align:-2px}
+svg{display:block}svg text{fill:var(--soft)}
+.s0{fill:var(--s0);background:var(--s0)}.s1{fill:var(--s1);background:var(--s1)}
+.s2{fill:var(--s2);background:var(--s2)}.s3{fill:var(--s3);background:var(--s3)}
+.s4{fill:var(--s4);background:var(--s4)}.s5{fill:var(--s5);background:var(--s5)}
+.s6{fill:var(--s6);background:var(--s6)}.na{fill:var(--line);background:var(--line)}
+.mark{fill:#f47230;background:#f47230}
 """
+
+_SCRIPT = """
+document.querySelectorAll('.heat').forEach(function(box){var d=JSON.parse(box.querySelector('script').textContent),
+s=box.querySelector('svg'),o=box.querySelector('.read');s.addEventListener('pointermove',function(e){
+var r=s.getBoundingClientRect(),c=Math.floor((e.clientX-r.left-d.left)/d.cell),w=Math.floor((e.clientY-r.top-d.top)/d.cell);
+if(c<0||w<0||c>=d.names.length||w>=d.names.length)return;var v=d.values[w][c];
+o.textContent=d.names[w]+' and '+d.names[c]+': '+(v===null?'no value':v.toFixed(1)+'%');});});
+"""
+
+_BEGIN, _END = "<!--genus-summary-->", "<!--/genus-summary-->"
+
+
+# --- Genus and species summary --------------------------------------------------
+
+def read_matrix(path):
+    """A GLIMPS genome-by-genome matrix as percentages, row by row; None
+    where there is no value (GLIMPS writes N/A)."""
+    with open(path) as handle:
+        next(handle)
+        return [[None if cell == "N/A" else 100 * float(cell) for cell in line.rstrip("\n").split("\t")[1:]]
+                for line in handle if line.strip()]
+
+
+def _plain(name):
+    """A genome name with everything but letters and digits made "_":
+    tree programs rewrite some characters in the names they print."""
+    return re.sub(r"[^A-Za-z0-9]", "_", name.strip().strip("'"))
+
+
+def tree_order(newick, names):
+    """The positions of names in the order the tree lists them, with
+    genomes left out of the tree last; None when a tree name matches no
+    genome, or more than one."""
+    positions = {}
+    for position, name in enumerate(names):
+        if _plain(name) in positions:
+            return None
+        positions[_plain(name)] = position
+    tips = [_plain(tip) for tip in re.findall(r"[(,]\s*([^\s(),:;][^(),:;]*)", newick)]
+    if not tips or len(set(tips)) != len(tips) or not set(tips) <= set(positions):
+        return None
+    order = [positions[tip] for tip in tips]
+    return order + sorted(set(positions.values()) - set(order))
+
+
+def genome_pairs(names, matrices, order):
+    """One record per genome pair, in tree order: {"a", "b", <key>:
+    value or None}."""
+    return [dict({"a": names[i], "b": names[j]}, **{key: matrix[i][j] for key, matrix in matrices.items()})
+            for at, i in enumerate(order) for j in order[at + 1:]]
+
+
+def is_near(key, value):
+    return value is not None and abs(value - CUTOFFS[key]["cutoff"]) <= CUTOFFS[key]["near"] + 1e-9
+
+
+def add_genus_summary(folder, output_folder, names, newick):
+    """Writes Genome_Pairs.tsv and puts the summary into the finished
+    page. names are in genome ID order, as in the matrices; newick is
+    "" when no tree was built. Can be repeated on the same page."""
+    matrices = {key: read_matrix(os.path.join(output_folder, info["file"])) for key, info in CUTOFFS.items()
+                if os.path.exists(os.path.join(output_folder, info["file"]))}
+    if not matrices:
+        return
+    order = tree_order(newick, names) if newick else None
+    if order:
+        order_note = "Genomes are in the order of the final tree."
+    else:
+        order = list(range(len(names)))
+        order_note = "Genomes are in input order, because %s." % (
+            "the names in the tree could not be matched" if newick else "no tree was built")
+    pairs = genome_pairs(names, matrices, order)
+    header = ["genome_a", "genome_b"]
+    for key in matrices:
+        rank = CUTOFFS[key]["rank"]
+        header += [key + "_percent", key + "_reaches_%s_cutoff" % rank, key + "_near_%s_cutoff" % rank]
+
+    def cells(pair):
+        for key in matrices:
+            value = pair[key]
+            yield "NA" if value is None else "%.2f" % value
+            yield "NA" if value is None else ("yes" if value >= CUTOFFS[key]["cutoff"] else "no")
+            yield "NA" if value is None else ("yes" if is_near(key, value) else "no")
+    _write_tsv(os.path.join(folder, PAIRS_FILE), header, ([p["a"], p["b"]] + list(cells(p)) for p in pairs))
+    section = _BEGIN + _genus_section(names, matrices, order, pairs, order_note) + _END
+    path = os.path.join(folder, REPORT_FILE)
+    with open(path, encoding="utf-8") as handle:
+        page = handle.read()
+    start, end = page.index(_BEGIN), page.index(_END) + len(_END)
+    with open(path + ".tmp", "w", encoding="utf-8") as out:
+        out.write(page[:start] + section + page[end:])
+    os.replace(path + ".tmp", path)
+
+
+def _genus_section(names, matrices, order, pairs, order_note):
+    parts = ["<h2>Genus and species summary</h2><p>%s Orange marks are pairs near a cut-off. Cut-offs are guides, "
+             "not verdicts: they differ between groups of organisms.</p>" % html.escape(order_note)]
+    for key, info in CUTOFFS.items():
+        if key not in matrices:
+            parts.append("<h3>%s</h3><p>Not made. Add %s to the run to include it.</p>" % (info["label"], info["option"]))
+            continue
+        cutoff, near = info["cutoff"], info["near"]
+        valued = [p for p in pairs if p[key] is not None]
+        close = sorted((p for p in valued if is_near(key, p[key])), key=lambda p: abs(p[key] - cutoff))
+        parts.append("<h3>%s</h3><p>%s of %s pairs reach %d%%, the usual %s cut-off. %s within %d point%s of it.</p>" % (
+            info["label"], _number(sum(p[key] >= cutoff for p in valued)), _number(len(pairs)), cutoff, info["rank"],
+            "None are" if not close else "%s %s" % (_number(len(close)), "is" if len(close) == 1 else "are"), near, "" if near == 1 else "s"))
+        parts.append(_heatmap(key, [names[i] for i in order], [[matrices[key][i][j] for j in order] for i in order]))
+        if close:
+            if len(close) > MAX_PAIRS_SHOWN:
+                parts.append("<p>The %d closest to the cut-off:</p>" % MAX_PAIRS_SHOWN)
+            parts.append(_table(("Genome", "Genome", info["label"], "Side of the cut-off"), (
+                (p["a"], p["b"], "%.1f%%" % p[key], "at or above" if p[key] >= cutoff else "below")
+                for p in close[:MAX_PAIRS_SHOWN]), left=2))
+    parts.append('<p class="note">AAI: average identity of the proteins in the families two genomes share. GLIMPS '
+                 'leaves out proteins too different to share a family, so AAI reads high for distant genomes and is '
+                 'compared with the species cut-off only. PoCP: the share of proteins two genomes have in common, by '
+                 'the method of Qin et al. (2014). In some groups genomes from different genera also pass 50%%. '
+                 'Table: %s</p><script>%s</script>' % (PAIRS_FILE, _SCRIPT))
+    return "".join(parts)
+
+
+def _heatmap(key, names, rows):
+    """The matrix as an SVG: one path per colour step, which stays small
+    at 150 genomes. Rows are named and numbered, columns numbered."""
+    info, count = CUTOFFS[key], len(names)
+    cell = max(8, min(24, 640 // count))
+    font = min(12, cell)
+    left, top = 24 + int(font * 0.62 * (max(len(name) for name in names) + 5)), 8 + 2 * font
+    shapes, marks = {}, []
+    for w, row in enumerate(rows):
+        for c, value in enumerate(row):
+            step = "na" if value is None else "s%d" % sum(value >= edge for edge in info["edges"])
+            x, y = left + c * cell, top + w * cell
+            shapes.setdefault(step, []).append("M%d %dh%dv%dh-%dz" % (x, y, cell - 1, cell - 1, cell - 1))
+            if w != c and is_near(key, value):
+                size = max(3, cell // 4)
+                marks.append("M%d %dh%dv%dh-%dz" % (x + (cell - 1 - size) // 2, y + (cell - 1 - size) // 2,
+                                                    size, size, size))
+    shapes["mark"] = marks
+    parts = ['<div class="heat"><div class="key">']
+    edges = info["edges"]
+    for step, text in enumerate(["below %d%%" % edges[0]] + ["%d\u2013%d%%" % pair for pair in zip(edges, edges[1:])]
+                                + ["%d%% or more" % edges[-1]]):
+        parts.append('<span><i class="s%d"></i>%s</span>' % (step, text))
+    if "na" in shapes:
+        parts.append('<span><i class="na"></i>no shared families</span>')
+    parts.append('<span><i class="mark"></i>near the %s cut-off (%d%%)</span></div>' % (info["rank"], info["cutoff"]))
+    parts.append('<div class="scroll"><svg width="%d" height="%d" role="img" aria-label="%s between every pair of '
+                 'genomes; the values are in %s">' % (left + count * cell, top + count * cell, info["label"], PAIRS_FILE))
+    for step in sorted(shapes, key=lambda step: step == "mark"):  # the marks go on top
+        parts.append('<path class="%s" d="%s"/>' % (step, "".join(shapes[step])))
+    every = 1 if cell >= 16 else 5
+    for i, name in enumerate(names):
+        parts.append('<text x="%d" y="%d" font-size="%d" text-anchor="end">%s %d</text>' % (
+            left - 5, top + i * cell + (cell + font * 0.7) / 2, font, html.escape(name), i + 1))
+        if (i + 1) % every == 0 or i == 0:
+            parts.append('<text x="%.1f" y="%d" font-size="%d" text-anchor="middle">%d</text>' % (
+                left + (i + 0.5) * cell, top - 5, font, i + 1))
+    data = {"names": names, "left": left, "top": top, "cell": cell,
+            "values": [[None if value is None else round(value, 1) for value in row] for row in rows]}
+    parts.append('</svg></div><p class="note read" aria-live="polite">Point at a square for its value.</p>'
+                 '<script type="application/json">%s</script></div>'
+                 % json.dumps(data, separators=(",", ":")).replace("<", "\\u003c"))
+    return "".join(parts)
 
 
 def _table(header, rows, left=1):
@@ -309,7 +510,7 @@ def _table(header, rows, left=1):
         cells("th", header), "".join("<tr>%s</tr>" % cells("td", row) for row in rows))
 
 
-def _page(names, pan, quality, distribution):
+def _page(names, pan, quality, distribution, requested):
     count = len(names)
     parts = ['<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
              'content="width=device-width,initial-scale=1"><title>GLIMPS genome comparison report</title>'
@@ -353,6 +554,12 @@ def _page(names, pan, quality, distribution):
                      'instead.</p>'
                      % (100 * EXPECTED_SHARE, 100 * EXPECTED_SHARE, 100 * MAX_MISSING, 100 * MAX_DUPLICATED))
 
+    if requested:
+        waiting = "This section is added when the run finishes."
+    else:
+        waiting = ("Not made. Run GLIMPS with --AAI and --POCP as well as --Genome_Report to add it. "
+                   "AAI aligns every family, so it adds run time.")
+    parts.append("%s<h2>Genus and species summary</h2><p>%s</p>%s" % (_BEGIN, waiting, _END))
     parts.append("<h2>Data files</h2><p>Tab-separated, in the same folder as this page. Family names match across "
                  "all of them.</p>")
     parts.append(_table(("File", "Contents"), DATA_FILES, left=2))
