@@ -19,6 +19,7 @@ import glob
 import hashlib
 import json
 import multiprocessing
+import multiprocessing.pool
 import os
 import random
 import re
@@ -820,6 +821,8 @@ def Required_Tools(deps):
       stage in Phase 6.
     - --POCP (core mode, either engine) runs MMseqs2 for its
       all-against-all search.
+    - --Genome_Report (core mode, either engine) runs HMMSEARCH for
+      its marker-gene check.
     - Tree tools follow the tree stage that will run: FastTree alone
       under legacy --Fast_Phylogeny, FastTree + RAxML for the legacy
       engine, IQ-TREE 2 for the modern engine (with or without
@@ -847,6 +850,9 @@ def Required_Tools(deps):
             Required.update(("hmmbuild", "hmmsearch"))
     else:
         Required.add("mmseqs")
+    if getattr(deps, "Genome_Report", False) and not Target and not Marker:
+        # The report counts marker genes with hmmsearch in both engines.
+        Required.add("hmmsearch")
     if getattr(deps, "POCP", False) and not Target and not Marker:
         # PoCP's own Qin-criteria search runs on MMseqs2 in both
         # engines (review fix, 2026-12-17).
@@ -2102,6 +2108,62 @@ def Find_Marker_Proteins(Genome_Dir, Protein_Dir, GLIMPSe_Output_Dir, Genome_Dic
         Output.write("Producing Presence Absence Matrix...\n")
         Build_PAMatrix(Protein_Fams, GLIMPSe_Output_Dir, Genome_Dictionary, Output)
     return Protein_Fams
+
+
+def Check_Marker_Copies(Genome_Dictionary, Genome_Dir, HMMSEARCH, Log_Dir, Marker_Dir, Threads, Output):
+    """Marker-gene records for the genome report's quality section,
+    {genome ID: genome_report.marker_check record}: both GTDB sets are
+    searched in every genome, at the score cut-offs marker mode uses,
+    and all copies are counted (marker mode keeps one per genome).
+
+    The searches write to Logs/Report_Markers and touch nothing the
+    rest of the run reads."""
+    Work_Dir = os.path.join(Log_Dir, "Report_Markers")
+    if os.path.exists(Work_Dir):
+        shutil.rmtree(Work_Dir)
+    os.mkdir(Work_Dir)
+    Sizes, Searches = {}, []
+    for Marker_Set in genome_report.MARKER_SETS:
+        Marker_File = Assemble_Marker_File(Marker_Dir, Marker_Set, os.path.join(Work_Dir, Marker_Set + ".hmm"))
+        Marker_Names = Parse_HMM(Marker_File)
+        Sizes[Marker_Set] = len(Marker_Names)
+        Searches += [(Marker_Set, Cutoff, Subset_File)
+                     for Cutoff, Subset_File in _Split_Marker_Profiles(Marker_Names, Marker_File, Work_Dir)]
+    # Process_Genome_Files wrote one file per genome; the ID in its
+    # first header says which genome it is.
+    Genome_Files = {}
+    for Name in os.listdir(Genome_Dir):
+        Path = os.path.join(Genome_Dir, Name)
+        if Name != "ConcatenatedGenomeFiles" and os.path.isfile(Path):
+            with open(Path) as Genome:
+                ID = Genome.readline()[1:5]
+            if ID in Genome_Dictionary:
+                Genome_Files[ID] = Path
+
+    def Search(Job):
+        ID, (Marker_Set, Cutoff, Subset_File) = Job
+        Table = os.path.join(Work_Dir, "%s.%s.tbl" % (ID, os.path.basename(Subset_File)))
+        subprocess.run([HMMSEARCH, "--cpu", "0", Cutoff, "--noali", "-o", os.devnull, "--tblout", Table,
+                        Subset_File, Genome_Files[ID]], check=True, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, text=True)
+        return ID, Marker_Set, Table
+
+    Tables = {ID: {Marker_Set: [] for Marker_Set in Sizes} for ID in Genome_Dictionary}
+    try:
+        with multiprocessing.pool.ThreadPool(Threads) as Pool:
+            for ID, Marker_Set, Table in Pool.imap_unordered(
+                    Search, [(ID, Job) for ID in sorted(Genome_Files) for Job in Searches]):
+                Tables[ID][Marker_Set].append(Table)
+    except (OSError, subprocess.CalledProcessError) as err:
+        with open(os.path.join(Log_Dir, "HMMSEARCH.txt"), "a") as HMMer_Log:
+            HMMer_Log.write("\nGenome report marker search: %s\n%s" % (err, getattr(err, "output", "") or ""))
+        raise PipelineError("\nHMMSEARCH Error. Check Logs.\n")
+    Records = {}
+    for ID, Sets in Tables.items():
+        Hits = {Marker_Set: genome_report.marker_hits(Files, {}) for Marker_Set, Files in Sets.items()}
+        Records[ID] = genome_report.marker_check(Hits, Sizes)
+    shutil.rmtree(Work_Dir)
+    return Records
 
 
 def Create_Named_Prot_Files(Protein_Dir, Concat_Gen_Dict, Protein_Fams, Output):
@@ -4222,6 +4284,10 @@ def Core_Pipeline(*args, **kwargs):
         # unpack, so a missing set means a broken installation.
         if not Marker_Set_Available(Marker_Dir, Marker_Proteins):
             raise PipelineError("Cannot locate selected GTDB marker set HMM profiles.\n")
+    if Genome_Report:
+        for Marker_Set in genome_report.MARKER_SETS:
+            if not Marker_Set_Available(Marker_Dir, Marker_Set):
+                raise PipelineError("Cannot locate the GTDB marker profiles that --Genome_Report uses.\n")
     Input_State = Tracker.Read("input_processing") if Resume_Active else None
     if Input_State is not None and os.path.exists(os.path.join(Log_Dir, "Genome_ID.tsv")) \
             and os.path.exists(os.path.join(Genome_Dir, "ConcatenatedGenomeFiles")):
@@ -4277,12 +4343,16 @@ def Core_Pipeline(*args, **kwargs):
             HMM_Clusters, Concat_Gen_Dict = ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, MAFFT, HMMBUILD, HMMSEARCH, Log_Dir, Threads, Output, Fast_Cluster)
         HMMer_Time = time.time() - HMMer_Start
         if Genome_Report:
+            Output.write("Checking marker genes for the genome comparison report...\n")
+            Marker_Records = Check_Marker_Copies(Genome_Dictionary, Genome_Dir, HMMSEARCH, Log_Dir, Marker_Dir,
+                                                 Threads, Output)
             Output.write("Writing genome comparison report...\n")
             genome_report.write_report(
                 GLIMPSe_Output_Dir, Genome_Dictionary, genome_report.all_families(HMM_Clusters, Concat_Gen_Dict),
                 Protein_Distribution,
                 genome_report.original_headers(Input_Directory, (".fasta", ".fsa", ".faa", ".fas")),
-                requested=[Name for Name, Chosen in (("aai", AAI), ("pocp", POCP)) if Chosen])
+                requested=[Name for Name, Chosen in (("aai", AAI), ("pocp", POCP)) if Chosen],
+                markers=Marker_Records)
         Filtered_Clusters = Protein_Family_Filter(Protein_Dir, Alignment_Dir, Concat_Gen_Dict, HMM_Clusters, GLIMPSe_Output_Dir, Genome_Dictionary, PAMatrix, POCP, Single_Copy, Output)
         if POCP:
             Output.write("Producing Percentage of Conserved Proteins (PoCP) Matrix (Qin et al. 2014 criteria, MMseqs2 search)...\n")

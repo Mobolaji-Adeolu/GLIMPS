@@ -8,7 +8,9 @@ analysis:
   how both counts change as genomes are added;
 * genome quality flags: genomes missing families nearly all the others
   have, or holding extra copies of families that are single-copy in
-  nearly all the others;
+  nearly all the others. Separately from the families, genomes holding
+  extra copies of many of GTDB's single-copy marker genes, which is how
+  two genomes mixed together look, however distant they are;
 * genus and species summary, when the run makes the AAI or PoCP table:
   both as heatmaps in tree order, with the genome pairs near the
   commonly used cut-offs. It needs the finished tree, so it is added to
@@ -38,6 +40,17 @@ EXPECTED_SHARE = 0.9
 MAX_MISSING = 0.10
 MAX_DUPLICATED = 0.05
 MISSING, DUPLICATED = "Missing expected families", "Unexpected duplicates"
+MIXED = "Possibly mixed genomes"
+# GTDB's marker sets: bac120 for bacteria, ar53 for archaea. A genome is
+# judged on the set it has the larger share of. Some extra copies are
+# normal: profiles such as Era's also hit a paralog. In 199 clean public
+# bacterial genomes (2026-12-30) the most was 14 of 120 (Myxococcus
+# xanthus, 11.7%), while adding a fifth of another genome's proteins
+# gave 22 or more, so the limit sits between.
+MARKER_SETS = {"bac120": "bacterial", "ar53": "archaeal"}
+MAX_EXTRA_MARKERS = 0.15
+# Below this share the genome is too incomplete, or too unusual, to judge.
+MIN_MARKERS_FOUND = 0.5
 # Too few genomes or expected families give meaningless percentages.
 MIN_QUALITY_GENOMES = 4
 MIN_EXPECTED_FAMILIES = 20
@@ -226,6 +239,35 @@ def genome_quality(copies, genome_ids):
     return records
 
 
+def marker_hits(tables, counts):
+    """Adds the hits in hmmsearch --tblout files to counts, {marker:
+    set of protein IDs}; every listed hit passed its profile's own score
+    cut-off. The profile name is the third column."""
+    for path in tables:
+        with open(path) as handle:
+            for line in handle:
+                if line.strip() and not line.startswith("#"):
+                    cells = line.split()
+                    counts.setdefault(cells[2], set()).add(cells[0])
+    return counts
+
+
+def marker_check(hits, sizes):
+    """The marker record of one genome. hits is {set name: {marker: set
+    of protein IDs}}, sizes {set name: number of markers}. A genome that
+    has over half of both sets holds a bacterium and an archaeon: each
+    set can then be single-copy, so that alone is a sign of a mixture."""
+    share = {name: len(hits.get(name, {})) / size for name, size in sizes.items()}
+    name = max(sizes, key=lambda key: share[key])
+    found = len(hits.get(name, {}))
+    extra = sum(len(proteins) > 1 for proteins in hits.get(name, {}).values())
+    assessed = share[name] >= MIN_MARKERS_FOUND
+    both = sum(value > MIN_MARKERS_FOUND for value in share.values()) > 1
+    return {"set": name, "found": found, "total": sizes[name], "extra": extra,
+            "extra_share": extra / found if found else 0.0, "assessed": assessed, "both": both,
+            "mixed": assessed and (both or extra > MAX_EXTRA_MARKERS * found)}
+
+
 # --- Writing ------------------------------------------------------------------------
 
 def _number(value):
@@ -249,16 +291,29 @@ def category(genomes, genome_count):
     return "unique" if len(genomes) == 1 else "accessory"
 
 
-def write_report(folder, names, families, distribution, headers, requested=()):
+def write_report(folder, names, families, distribution, headers, requested=(), markers=None):
     """Writes the data files and then the HTML page (last, so that its
     presence means this part is complete). folder is the run's
     "GLIMPSe Output". requested names the CUTOFFS tables the run will
-    make: finish_report adds their summary at the end of the run."""
+    make: finish_report adds their summary at the end of the run.
+    markers is {genome ID: marker_check record}; None leaves the marker
+    columns empty."""
     genome_ids = sorted(names)
     count = len(genome_ids)
     copies = copy_numbers(families)
     pan = pan_genome(copies, count)
     quality = genome_quality(copies, genome_ids)
+    for record in quality:
+        record["markers"] = (markers or {}).get(record["id"])
+        if record["markers"] and record["markers"]["mixed"]:
+            record["flags"].append(MIXED)
+
+    def marker_cells(record):
+        found = record["markers"]
+        if not found:
+            return ("NA",) * 7
+        return (found["set"], found["total"], found["found"], found["extra"], "%.2f" % (100 * found["extra_share"]),
+                "yes" if found["assessed"] else "no", "yes" if found["mixed"] else "no")
 
     def table(name, header, rows):
         _write_tsv(os.path.join(folder, name), header, rows)
@@ -275,12 +330,13 @@ def write_report(folder, names, families, distribution, headers, requested=()):
     table("Genome_Quality.tsv",
           ("genome", "proteins", "families", "unique_proteins", "expected_families", "missing_families",
            "missing_percent", "single_copy_families", "duplicated_families", "duplicated_percent", "assessed",
-           "flag_missing", "flag_duplicated"),
+           "flag_missing", "flag_duplicated", "marker_set", "markers", "markers_found", "markers_extra_copies",
+           "markers_extra_percent", "markers_assessed", "flag_mixed"),
           ((names[q["id"]], q["proteins"], q["families"], q["unique"], q["expected"], q["missing"],
             "%.2f" % (100 * q["missing_share"]), q["single"], q["duplicated"],
             "%.2f" % (100 * q["duplicated_share"]), "yes" if q["assessed"] else "no",
             "yes" if MISSING in q["flags"] else "no", "yes" if DUPLICATED in q["flags"] else "no")
-           for q in quality))
+           + marker_cells(q) for q in quality))
     table("Families.tsv", ("family", "category", "genomes", "proteins", "example_protein"),
           ((name, category(copies[name], count), len(copies[name]), len(members), headers.get(members[0], ""))
            for name, members in families.items()))
@@ -544,6 +600,22 @@ def _table(header, rows, left=1):
         cells("th", header), "".join("<tr>%s</tr>" % cells("td", row) for row in rows))
 
 
+def _quality_row(q, names, by_family, by_marker):
+    checked = (by_family and q["assessed"]) or (q["markers"] and q["markers"]["assessed"])
+    row = [names[q["id"]], "\u26a0 " + "; ".join(q["flags"]) if q["flags"] else ("" if checked else "Not assessed"),
+           _number(q["proteins"])]
+    if by_family:
+        row += ["%s of %s (%s)" % (_number(q["missing"]), _number(q["expected"]), _percent(q["missing_share"])),
+                "%s of %s (%s)" % (_number(q["duplicated"]), _number(q["single"]), _percent(q["duplicated_share"]))]
+    if by_marker:
+        found = q["markers"]
+        row += ["%d of %d" % (found["found"], found["total"]) if found["assessed"] else
+                "%d of %d (too few to judge)" % (found["found"], found["total"]),
+                "%d (%s)" % (found["extra"], _percent(found["extra_share"]))
+                + (", has both marker sets" if found["both"] else "")]
+    return row + [_number(q["unique"])]
+
+
 def _page(names, pan, quality, distribution, requested, data_files):
     count = len(names)
     parts = ['<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
@@ -563,30 +635,39 @@ def _page(names, pan, quality, distribution, requested, data_files):
                  % html.escape(growth_sentence(pan, count)))
 
     flagged = [q for q in quality if q["flags"]]
-    assessed = [q for q in quality if q["assessed"]]
+    by_family = any(q["assessed"] for q in quality)
+    by_marker = any(q["markers"] for q in quality)
     parts.append("<h2>Genome quality</h2>")
-    if not assessed:
-        parts.append("<p>Not assessed: this needs at least %d genomes that share at least %d families.</p>"
-                     % (MIN_QUALITY_GENOMES, MIN_EXPECTED_FAMILIES))
-    else:
+    if by_family or by_marker:
         parts.append("<p>%s of %d genomes flagged.</p>" % (len(flagged) or "None", count))
-        order = sorted(quality, key=lambda q: (-len(q["flags"]), -q["missing_share"] - q["duplicated_share"],
+    if not by_family:
+        parts.append("<p>%s: this needs at least %d genomes that share at least %d families.</p>"
+                     % ("Missing and duplicated families were not assessed" if by_marker else "Not assessed",
+                        MIN_QUALITY_GENOMES, MIN_EXPECTED_FAMILIES))
+    if by_family or by_marker:
+        def extra(q):
+            return q["markers"]["extra_share"] if q["markers"] else 0.0
+        order = sorted(quality, key=lambda q: (-len(q["flags"]), -q["missing_share"] - q["duplicated_share"] - extra(q),
                                                names[q["id"]]))
         parts.append(_table(
-            ("Genome", "Flags", "Proteins", "Missing", "Duplicated", "Unique proteins"),
-            ((names[q["id"]], "\u26a0 " + "; ".join(q["flags"]) if q["flags"] else
-              ("" if q["assessed"] else "Not assessed"), _number(q["proteins"]),
-              "%s of %s (%s)" % (_number(q["missing"]), _number(q["expected"]), _percent(q["missing_share"])),
-              "%s of %s (%s)" % (_number(q["duplicated"]), _number(q["single"]), _percent(q["duplicated_share"])),
-              _number(q["unique"])) for q in order), left=2))
-        parts.append('<p class="note">Missing: families that at least %d%% of the other genomes have. Duplicated: '
-                     'families that are single-copy in at least %d%% of the others. Genomes above %d%% missing or '
-                     '%d%% duplicated are flagged. A flag is a reason to look, not a verdict. An incomplete assembly '
-                     'raises the first; contamination by a relative, or genes broken into pieces, raises the '
-                     'second. So can real biology: a distant or reduced genome lacks shared families. Contamination '
-                     'by an unrelated organism mostly shows as an unusually high number of unique proteins '
-                     'instead.</p>'
-                     % (100 * EXPECTED_SHARE, 100 * EXPECTED_SHARE, 100 * MAX_MISSING, 100 * MAX_DUPLICATED))
+            ["Genome", "Flags", "Proteins"] + (["Missing", "Duplicated"] if by_family else [])
+            + (["Marker genes", "In extra copies"] if by_marker else []) + ["Unique proteins"],
+            (_quality_row(q, names, by_family, by_marker) for q in order), left=2))
+        notes = []
+        if by_family:
+            notes.append('Missing: families that at least %d%% of the other genomes have. Duplicated: families that '
+                         'are single-copy in at least %d%% of the others. Genomes above %d%% missing or %d%% '
+                         'duplicated are flagged. An incomplete assembly raises the first; contamination by a '
+                         'relative, or genes broken into pieces, raises the second. So can real biology: a distant '
+                         'or reduced genome lacks shared families.'
+                         % (100 * EXPECTED_SHARE, 100 * EXPECTED_SHARE, 100 * MAX_MISSING, 100 * MAX_DUPLICATED))
+        if by_marker:
+            notes.append('Marker genes: GTDB&#8217;s %s, which nearly every genome has once. A genome with more than '
+                         '%d%% of those it has in extra copies is flagged as possibly mixed, whatever the source of '
+                         'the extra genes. Small amounts of contamination stay below that limit.'
+                         % (" or ".join("%s set (%s)" % (kind, name) for name, kind in MARKER_SETS.items()),
+                            100 * MAX_EXTRA_MARKERS))
+        parts.append('<p class="note">%s A flag is a reason to look, not a verdict.</p>' % " ".join(notes))
 
     if requested:
         waiting = "This section is added when the run finishes."

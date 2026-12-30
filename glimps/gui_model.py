@@ -175,7 +175,7 @@ PAGES = (
         )),
         Section("Report", (
             Field("Genome_Report", "Genome comparison report", "check",
-                  "Pan-genome summary and genome quality flags, as a web page and data files. With the PoCP and AAI "
+                  "Pan-genome summary and genome quality flags (with a marker-gene check), as a web page and data files. With the PoCP and AAI "
                   "matrices it also compares genomes with the usual genus and species cut-offs.",
                   applies=_core_only),
         )),
