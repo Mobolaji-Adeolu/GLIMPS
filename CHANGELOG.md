@@ -45,6 +45,10 @@ The GLIMPS v2 runs gave the same tree. The GLIMPS v1 tree differed from them at 
 
 ## Unreleased
 
+- **Fixed: `--resume` could reuse bad alignments from an interrupted run. [changes results]**, but only for runs that were interrupted and resumed. A run that was never interrupted gives the same results as before.
+  - *GLIMPS v1, stopped while finding families:* the resumed run kept alignments from the earlier attempt, although v1 renumbers families as it goes. It could finish normally with families missing. In a test on 669 proteins from five real genomes it found 142 families instead of 275. These files are now cleared.
+  - *Both versions, stopped while aligning families with `--AAI`:* an alignment cut off halfway was kept, which gave wrong AAI values or a crash later on. Each alignment is now compared with its family's proteins on resume, and incomplete ones are made again.
+  - If you have resumed a run after an interruption at either point, run it again from the start to be sure of its results.
 - **New: genome comparison report, `--Genome_Report` (29 December 2026).** An optional web page and data files, built from the protein families a core-genome run already finds. It summarises the pan-genome (core, accessory and unique families, and whether it is still growing) and flags genomes that look incomplete or contaminated. The data files list every family, its copies in each genome and its original protein names, for further analysis. With `--AAI` or `--POCP` it also shows those tables as heatmaps in tree order and lists the genome pairs near the usual species and genus cut-offs. Off by default. No other result changes, with or without it.
 
 ---

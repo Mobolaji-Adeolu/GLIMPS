@@ -2608,6 +2608,48 @@ def Align_Proteins(Protein_Dir, Protein_File, Alignment_Dir, MAFFT, Count, First
     return MAFFT_Output
 
 
+def _Read_Sequences(Path):
+    """[(header, sequence), ...] of a FASTA file, in file order. Text
+    before the first header is returned under an empty header."""
+    Records = []
+    with open(Path, "r") as Input:
+        for Line in Input:
+            if Line.startswith(">"):
+                Records.append((Line.rstrip(), []))
+            else:
+                if not Records:
+                    Records.append(("", []))
+                Records[-1][1].append(Line.strip())
+    return [(Header, "".join(Lines)) for Header, Lines in Records]
+
+
+def _Alignment_Is_Complete(Protein_Path, Alignment_Path):
+    """True when the alignment holds exactly the family's proteins, in
+    order and in full, all padded to one length."""
+    Aligned = _Read_Sequences(Alignment_Path)
+    if len({len(Sequence) for _, Sequence in Aligned}) != 1:
+        return False
+    return [(Header, Sequence.replace("-", "").upper()) for Header, Sequence in Aligned] == \
+        [(Header, Sequence.upper()) for Header, Sequence in _Read_Sequences(Protein_Path)]
+
+
+def Remove_Incomplete_Alignments(Protein_Dir, Alignment_Dir, Output):
+    """Deletes alignments an interrupted run left cut short, so that a
+    resumed run makes them again: ParallelAlignment keeps every
+    alignment file that exists. Comparing with the family's proteins
+    also catches files lost to a power cut, which writing under a
+    temporary name would not."""
+    Removed = 0
+    for Alignment in sorted(os.listdir(Alignment_Dir)):
+        Protein_Path = os.path.join(Protein_Dir, Alignment)
+        Alignment_Path = os.path.join(Alignment_Dir, Alignment)
+        if os.path.isfile(Protein_Path) and not _Alignment_Is_Complete(Protein_Path, Alignment_Path):
+            os.remove(Alignment_Path)
+            Removed += 1
+    if Removed:
+        Output.write("Resume: %d incomplete alignment(s) from the interrupted run will be made again.\n" % Removed)
+
+
 def ParallelAlignment(Protein_Dir, Alignment_Dir, MAFFT, Log_Dir, Threads, First_Run, Accepted_Proteins, Output):
     """Manages parallel instances of MAFFT"""
     AlignPool = multiprocessing.Pool(Threads)
@@ -4249,10 +4291,14 @@ def Core_Pipeline(*args, **kwargs):
     if Resume and not Family_Skipped:
         # A partial earlier attempt may have left truncated family
         # files behind (Create_Prot_Files skips existing files), so
-        # clear them and let the stage re-execute cleanly.
-        for Stale_File in os.listdir(Protein_Dir):
-            if Stale_File.startswith("Protein_Family_"):
-                os.remove(os.path.join(Protein_Dir, Stale_File))
+        # clear them and let the stage re-execute cleanly. The v1
+        # engine also aligns and profiles families while finding them,
+        # and renumbers them between rounds: a kept alignment could
+        # belong to another family, so those files go too.
+        for Stale_Dir in (Protein_Dir, Alignment_Dir):
+            for Stale_File in os.listdir(Stale_Dir):
+                if Stale_File.startswith("Protein_Family_"):
+                    os.remove(os.path.join(Stale_Dir, Stale_File))
     if not Family_Skipped and os.path.exists(Target_Proteins):
         Output.write("Identifying protein families...\n")
         HMMer_Start = time.time()
@@ -4312,6 +4358,8 @@ def Core_Pipeline(*args, **kwargs):
         Tracker.Invalidate_From("alignment")
     MAFFT_Start = time.time()
     if not Align_Skipped and AAI:
+        if Resume_Active:
+            Remove_Incomplete_Alignments(Protein_Dir, Alignment_Dir, Output)
         Output.write("Performing MAFFT alignments on all putative protein families...\n")
         ParallelAlignment(Protein_Dir, Alignment_Dir, MAFFT, Log_Dir, Threads, False, [], Output)
         MAFFT_Time = time.time() - MAFFT_Start

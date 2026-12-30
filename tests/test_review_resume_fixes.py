@@ -238,3 +238,55 @@ def test_concordance_reads_alignments_already_renamed_to_genome_names(tmp_path, 
                                ["Protein_Family_1.fasta"], genomes, "FastTreeMP", "iqtree2",
                                1, str(tmp_path), out, Use_Raw=True)
     assert len(jobs) == 1  # the family was found (not "no family in >= 4 genomes")
+
+
+# --- Alignments left behind by an interrupted run -----------------------------
+
+PROTEINS = ">0001000001\nMKVLAA\n>0002000001\nMKLAA\n>0003000001\nMKVLA\n"
+ALIGNED = ">0001000001\nMKV\nLAA\n>0002000001\nMK-\nLAA\n>0003000001\nMKV\nLA-\n"
+
+
+@pytest.mark.parametrize("text, complete", [
+    (ALIGNED, True),
+    (ALIGNED.lower(), True),                                # residue case is not a difference
+    ("", False),                                            # nothing reached the disk
+    (ALIGNED[:ALIGNED.index(">0003")], False),              # cut between two proteins
+    (ALIGNED[:-6], False),                                  # cut inside a protein
+    (ALIGNED[:ALIGNED.index(">0003") + 5], False),          # cut inside a header
+    (ALIGNED.replace("0003000001", "0004000001"), False),   # another family's alignment
+    ("\0" * 40, False),                                     # blank blocks after a power cut
+])
+def test_incomplete_alignments_are_removed_on_resume(tmp_path, out, text, complete):
+    proteins, alignments = tmp_path / "proteins", tmp_path / "alignments"
+    proteins.mkdir(), alignments.mkdir()
+    (proteins / "Protein_Family_1.fasta").write_text(PROTEINS)
+    (alignments / "Protein_Family_1.fasta").write_text(text)
+    (alignments / "Trimmed_Protein_Family_1.fasta").write_text("not an alignment to check")
+    gp.Remove_Incomplete_Alignments(str(proteins), str(alignments), out)
+    assert (alignments / "Protein_Family_1.fasta").exists() == complete
+    assert (alignments / "Trimmed_Protein_Family_1.fasta").exists()
+
+
+def _interrupt(tmp_path, stage):
+    """A finished mocked run with one stage's marker removed."""
+    calls = []
+    with mock.patch.multiple(gp, **_resume_mocks(calls)):
+        gp.Core_Pipeline(_mocked_modern_config(tmp_path))
+    (tmp_path / "logs" / "Stage_Markers" / (stage + ".json")).unlink()
+
+
+@pytest.mark.parametrize("stage, cleared", [("family_identification", True), ("alignment", False)])
+def test_rerunning_family_identification_clears_old_alignments(tmp_path, stage, cleared):
+    # v1 renumbers families between rounds, so an alignment or profile
+    # kept from the interrupted attempt could belong to another family.
+    _interrupt(tmp_path, stage)
+    (aligned,) = [os.path.join(folder, "Protein_Family_1.fasta") for folder, _, files in os.walk(tmp_path)
+                  if "Protein_Family_1.fasta" in files and "align" in os.path.basename(folder).lower()]
+    leftovers = [os.path.join(os.path.dirname(aligned), name) for name in ("Protein_Family_99.fasta", "Protein_Family_99")]
+    for path in leftovers:
+        with open(path, "w") as handle:
+            handle.write(">0001000001\nACD\n")
+    with mock.patch.multiple(gp, **_resume_mocks([])):
+        gp.Core_Pipeline(_mocked_modern_config(tmp_path, Resume=True))
+    assert [os.path.exists(path) for path in leftovers] == [not cleared] * 2
+    assert os.path.exists(aligned)
