@@ -164,7 +164,7 @@ PAGES = (
                   applies=_core_only),
         )),
     )),
-    Page("outputs", "Outputs", "Matrices and the tree.", (
+    Page("outputs", "Outputs", "Matrices, the report and the tree.", (
         Section("Matrices", (
             Field("PAMatrix", "Presence/absence matrix", "check", "Which families each genome has."),
             Field("POCP", "PoCP matrix", "check",
@@ -172,6 +172,11 @@ PAGES = (
                   applies=_core_only),
             Field("AAI", "Average amino acid identity matrix", "check",
                   "Aligns every family, not just the core set, so it adds run time."),
+        )),
+        Section("Report", (
+            Field("Genome_Report", "Genome comparison report", "check",
+                  "Pan-genome summary and genome quality flags, as a web page and data files.",
+                  applies=_core_only),
         )),
         Section("Phylogeny", (
             Field("No_Tree", "Build a phylogenetic tree", "check", invert=True),
