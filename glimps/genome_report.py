@@ -51,9 +51,12 @@ MARKER_SETS = {"bac120": "bacterial", "ar53": "archaeal"}
 MAX_EXTRA_MARKERS = 0.15
 # Below this share the genome is too incomplete, or too unusual, to judge.
 MIN_MARKERS_FOUND = 0.5
-# Too few genomes or expected families give meaningless percentages.
+# Too few genomes or expected families give meaningless percentages. A
+# test on 100 genomes from 14 phyla (2026-12-30) shared about 25 such
+# families, where two duplicates already passed the 5% limit and 16
+# complete reference genomes were flagged.
 MIN_QUALITY_GENOMES = 4
-MIN_EXPECTED_FAMILIES = 20
+MIN_EXPECTED_FAMILIES = 100
 MIN_GROWTH_GENOMES = 5
 
 # Cut-offs of the genus and species summary, in percent, each with the
