@@ -123,6 +123,8 @@ def test_tree_order():
     names = ["A", "E.coli+K", "C", "D"]
     assert gr.tree_order("((D:1,'E.coli_K':2)98.5/100:1,A:1);", names) == [3, 1, 0, 2]  # C left out of the tree
     assert gr.tree_order("((D:1,X:2)9:1,A:1);", names) is None
+    # IQ-TREE writes one "_" per byte of an accented letter
+    assert gr.tree_order("(S__o_1,b);", ["b", "S\u00e3o_1"]) == [1, 0]
     assert gr.tree_order("(a_b,c,d);", ["a+b", "a_b", "c", "d"]) is None
 
 
@@ -133,7 +135,7 @@ def test_genus_summary_is_added_to_the_page_and_can_be_repeated(tmp_path):
     before = (folder / gr.REPORT_FILE).read_text(encoding="utf-8")
     assert "added when the run finishes" in before
     (tmp_path / "AAI_Matrix.tsv").write_text(
-        "\t" + "\t".join(names) + "\n%s\t1\t0.955\tN/A\nB\t0.955\t1\t0.93\nC\tN/A\t0.93\t1" % names[0])
+        "\t" + "\t".join(names) + "\n%s\t1\t0.955\tN/A\nB\t0.955\t1\t0.92\nC\tN/A\t0.92\t1" % names[0])
     (tmp_path / "PoCP_Matrix.tsv").write_text(
         "\t" + "\t".join(names) + "\n%s\t1.0\t0.8\t0.449\nB\t0.8\t1.0\t0.45\nC\t0.449\t0.45\t1.0" % names[0])
     assert "PoCP_Matrix.tsv" not in before and 'href="Families.tsv"' in before
@@ -152,7 +154,7 @@ def test_genus_summary_is_added_to_the_page_and_can_be_repeated(tmp_path):
     assert (folder / gr.PAIRS_FILE).read_text().splitlines()[1:] == [
         "</script>x\tB\t95.50\tyes\tyes\t80.00\tyes\tno",
         "</script>x\tC\tNA\tNA\tNA\t44.90\tno\tno",
-        "B\tC\t93.00\tno\tno\t45.00\tno\tyes"]
+        "B\tC\t92.00\tno\tno\t45.00\tno\tyes"]
 
 
 # --- In the pipeline ---------------------------------------------------------

@@ -50,9 +50,12 @@ MIN_GROWTH_GENOMES = 5
 # Bacteriol 196:2210). The AAI genus boundary (65%) is left out on
 # purpose: GLIMPS averages identity over the families two genomes share,
 # and clustering stops at 60% identity, so its AAI of distant genomes
-# reads higher than the AAI those boundaries were set with.
+# reads higher than the AAI those boundaries were set with. For close
+# genomes it reads up to about 1 point lower than AAI from reciprocal
+# best BLASTP hits (checked on public genomes, 2026-12-30), hence 2
+# points as "near".
 CUTOFFS = {
-    "aai": {"file": "AAI_Matrix.tsv", "option": "--AAI", "label": "AAI", "rank": "species", "cutoff": 95, "near": 1,
+    "aai": {"file": "AAI_Matrix.tsv", "option": "--AAI", "label": "AAI", "rank": "species", "cutoff": 95, "near": 2,
             "edges": (70, 80, 85, 90, 95, 98)},
     "pocp": {"file": "PoCP_Matrix.tsv", "option": "--POCP", "label": "PoCP", "rank": "genus", "cutoff": 50, "near": 5,
              "edges": (30, 40, 50, 60, 70, 80)},
@@ -250,9 +253,8 @@ def category(genomes, genome_count):
 def write_report(folder, names, families, distribution, headers, requested=()):
     """Writes the data files and then the HTML page (last, so that its
     presence means this part is complete). folder is the run's
-    "GLIMPSe Output". requested names the CUTOFFS
-    tables the run will make: their summary is added by
-    finish_report at the end of the run."""
+    "GLIMPSe Output". requested names the CUTOFFS tables the run will
+    make: finish_report adds their summary at the end of the run."""
     genome_ids = sorted(names)
     count = len(genome_ids)
     copies = copy_numbers(families)
@@ -369,8 +371,9 @@ def read_matrix(path):
 
 def _plain(name):
     """A genome name with everything but letters and digits made "_":
-    tree programs rewrite some characters in the names they print."""
-    return re.sub(r"[^A-Za-z0-9]", "_", name.strip().strip("'"))
+    tree programs rewrite some characters in the names they print.
+    IQ-TREE does so byte by byte, so an accented letter becomes two."""
+    return re.sub(rb"[^A-Za-z0-9]", b"_", name.strip().strip("'").encode("utf-8")).decode()
 
 
 def tree_order(newick, names):
