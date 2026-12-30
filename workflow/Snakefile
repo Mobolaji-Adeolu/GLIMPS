@@ -54,7 +54,7 @@ def expected_outputs(run):
     for flag, fname in (("--PAMatrix", "PA_Matrix.tsv"),
                         ("--POCP", "PoCP_Matrix.tsv"),
                         ("--AAI", "AAI_Matrix.tsv"),
-                        ("--Genome_Report", "Genome_Report/Genome_Report.html")):
+                        ("--Genome_Report", "Genome_Report.html")):
         if flag in p.get("matrices", []):
             outs.append(outdir + "/" + fname)
     return outs

@@ -4157,7 +4157,6 @@ def Core_Pipeline(*args, **kwargs):
     # Core-genome mode only: the other modes look for chosen proteins,
     # so they do not see a genome's full set of families.
     Genome_Report = config.Genome_Report and not Target_Proteins and not Marker_Proteins
-    Report_Dir = os.path.join(GLIMPSe_Output_Dir, genome_report.REPORT_DIR)
     Output = GLIMPS_Writer(stdout_messenger, stderr_messenger)
     Pipeline_Start = time.time()
     # BJ's merge (2026-12-20): on the modern engine --Fast_Phylogeny
@@ -4240,7 +4239,7 @@ def Core_Pipeline(*args, **kwargs):
     Family_State = Tracker.Read("family_identification") if Resume_Active else None
     Family_Skipped = Family_State is not None and all(
         os.path.exists(os.path.join(Protein_Dir, Family)) for Family in Family_State["accepted_proteins"]) \
-        and (not Genome_Report or os.path.exists(os.path.join(Report_Dir, genome_report.REPORT_FILE)))
+        and (not Genome_Report or os.path.exists(os.path.join(GLIMPSe_Output_Dir, genome_report.REPORT_FILE)))
     if Family_Skipped:
         Accepted_Proteins = Family_State["accepted_proteins"]
         HMMer_Time = Family_State["hmmer_time"]
@@ -4280,7 +4279,7 @@ def Core_Pipeline(*args, **kwargs):
         if Genome_Report:
             Output.write("Writing genome comparison report...\n")
             genome_report.write_report(
-                Report_Dir, Genome_Dictionary, genome_report.all_families(HMM_Clusters, Concat_Gen_Dict),
+                GLIMPSe_Output_Dir, Genome_Dictionary, genome_report.all_families(HMM_Clusters, Concat_Gen_Dict),
                 Protein_Distribution,
                 genome_report.original_headers(Input_Directory, (".fasta", ".fsa", ".faa", ".fas")),
                 requested=[Name for Name, Chosen in (("aai", AAI), ("pocp", POCP)) if Chosen])
@@ -4455,14 +4454,14 @@ def Core_Pipeline(*args, **kwargs):
         Tracker.Mark("tree", {"fasttree_time": FastTree_Time, "raxml_time": RAxML_Time,
                               "raxml_info": RAxML_Info, "tree_info": Tree_Info})
 
-    if Genome_Report and (AAI or POCP):
-        Output.write("Adding the genus and species summary to the genome comparison report...\n")
+    if Genome_Report:
+        Output.write("Completing the genome comparison report...\n")
         Newick = ""
         if not No_Tree:
             with open(os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk"), "r") as Tree_File:
                 Newick = Tree_File.read()
-        genome_report.add_genus_summary(Report_Dir, GLIMPSe_Output_Dir,
-                                        [Genome_Dictionary[ID] for ID in sorted(Genome_Dictionary)], Newick)
+        genome_report.finish_report(GLIMPSe_Output_Dir,
+                                    [Genome_Dictionary[ID] for ID in sorted(Genome_Dictionary)], Newick)
 
     # Concordance is its own resumable stage (review fix, 2026-12-17):
     # previously it lived inside the tree stage, so a concordance

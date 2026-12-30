@@ -254,7 +254,8 @@ my_results/
 │   ├── PA_Matrix.tsv                presence/absence table (--PAMatrix)
 │   ├── PoCP_Matrix.tsv              PoCP table (--POCP)
 │   ├── AAI_Matrix.tsv               AAI table (--AAI)
-│   └── Genome_Report/               genome comparison report (--Genome_Report): open Genome_Report.html
+│   ├── Genome_Report.html           genome comparison report (--Genome_Report)
+│   └── Families.tsv, ...            the report's data files, listed below (--Genome_Report)
 ├── Data/                            working files: each family's proteins and alignment, tree-program files
 ├── Logs/                            Pipeline Log.txt (summary and timings), each program's own output,
 │                                    Genome_ID.tsv (genome number key), MMseqs_Merges.tsv (v2 family merges)
@@ -275,7 +276,7 @@ PoCP and AAI are written as **fractions between 0 and 1**. Multiply by 100 for a
 - **Genome quality:** each genome is checked against families that at least 90% of the *other* genomes have. A genome missing more than 10% of them is flagged, as it may be incomplete. So is one with extra copies of more than 5% of the families that are normally single-copy, as it may be contaminated or have broken genes. A flag is a reason to look, not a verdict: a distant or reduced genome can be flagged too, and contamination from an unrelated organism mostly shows up as many unique proteins instead. Needs at least 4 genomes.
 - **Genus and species summary:** needs `--AAI`, `--POCP` or both, and is added when the tree is finished. It shows each table as a heatmap in the order of the tree, and lists the genome pairs near the usual cut-offs: AAI of 95% for the same species (Konstantinidis et al., 2017) and PoCP of 50% for the same genus (Qin et al., 2014). "Near" means within 1 point for AAI and 5 points for PoCP. These are guides, not verdicts: cut-offs differ between groups, and in some groups genomes from different genera also pass 50% PoCP. GLIMPS's AAI leaves out proteins too different to share a family, so it reads high for distant genomes. That is why it is not compared with a genus cut-off.
 
-The same folder has the data for further analysis in R, Python or a spreadsheet. All files are tab-separated with one header row, and family names match across them (and match `PA_Matrix.tsv`). A protein that belongs to no family is listed as its own family, named `Unclustered_` plus its GLIMPS ID.
+`GLIMPSe Output` also has the data for further analysis in R, Python or a spreadsheet. All files are tab-separated with one header row, and family names match across them (and match `PA_Matrix.tsv`). The page links to them, and to every other table the run made, such as AAI and PoCP. A protein that belongs to no family is listed as its own family, named `Unclustered_` plus its GLIMPS ID.
 
 | File | Contents |
 |---|---|

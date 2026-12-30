@@ -1,8 +1,8 @@
 """The optional genome comparison report (--Genome_Report).
 
 Built from the protein families a core-genome run has already found,
-written to "GLIMPSe Output/Genome_Report" as a web page
-and as data files for further analysis:
+written to "GLIMPSe Output" as a web page and as data files for further
+analysis:
 
 * pan-genome summary: core, accessory and genome-unique families, and
   how both counts change as genomes are added;
@@ -25,7 +25,6 @@ import math
 import os
 import re
 
-REPORT_DIR = "Genome_Report"
 REPORT_FILE = "Genome_Report.html"
 
 # "Nearly all" for the quality check: a family is expected in a genome
@@ -250,10 +249,10 @@ def category(genomes, genome_count):
 
 def write_report(folder, names, families, distribution, headers, requested=()):
     """Writes the data files and then the HTML page (last, so that its
-    presence means this part is complete). requested names the CUTOFFS
+    presence means this part is complete). folder is the run's
+    "GLIMPSe Output". requested names the CUTOFFS
     tables the run will make: their summary is added by
-    add_genus_summary at the end of the run."""
-    os.makedirs(folder, exist_ok=True)
+    finish_report at the end of the run."""
     genome_ids = sorted(names)
     count = len(genome_ids)
     copies = copy_numbers(families)
@@ -290,7 +289,7 @@ def write_report(folder, names, families, distribution, headers, requested=()):
           ((name, names[ID[:4]]) + _split_header(headers.get(ID, ID))
            for name, members in families.items() for ID in sorted(members)))
     with open(os.path.join(folder, REPORT_FILE), "w", encoding="utf-8") as out:
-        out.write(_page(names, pan, quality, distribution, requested))
+        out.write(_page(names, pan, quality, distribution, requested, _data_files(folder)))
 
 
 def _split_header(header):
@@ -303,6 +302,8 @@ def _widespread(pan, count, distribution):
     return sum(n for f, n in enumerate(pan["frequency"]) if f >= max(count * distribution - 1e-9, 1))
 
 
+# Every file the page can list, in this order; it lists those the run
+# has made. ALWAYS_WRITTEN are the report's own.
 DATA_FILES = (
     ("Pan_Genome_Summary.tsv", "The pan-genome numbers above, one per row"),
     ("Pan_Genome_Curve.tsv", "Average number of families in total, and in every genome, for each number of genomes"),
@@ -310,7 +311,14 @@ DATA_FILES = (
     ("Families.tsv", "Every family: category, genomes, proteins and an example protein"),
     ("Family_Copy_Numbers.tsv", "Copies of every family (rows) in every genome (columns)"),
     ("Family_Members.tsv", "Every protein with its family, genome, original name and description"),
+    ("PA_Matrix.tsv", "Presence (1) or absence (0) of each family found in more than one genome"),
+    ("AAI_Matrix.tsv", "Average amino acid identity between genomes, as fractions from 0 to 1"),
+    ("PoCP_Matrix.tsv", "Percentage of conserved proteins between genomes, as fractions from 0 to 1"),
+    (PAIRS_FILE, "Every pair of genomes with its AAI and PoCP in percent, and where it falls against the cut-offs"),
+    ("Final_Tree.nwk", "The tree, in Newick format"),
+    ("Concatenated_Alignment.fasta", "The alignment the tree is built from"),
 )
+ALWAYS_WRITTEN = tuple(name for name, _ in DATA_FILES[:6])
 
 _STYLE = """
 :root{color-scheme:light;--bg:#fff;--text:#191919;--soft:#666;--line:#ddd;
@@ -324,7 +332,7 @@ h1{font-size:26px;margin:0}h2{font-size:20px;margin:40px 0 8px}h3{font-size:16px
 .tiles{display:flex;flex-wrap:wrap;gap:32px;margin:16px 0}.tiles b{display:block;font-size:28px;line-height:1.2}
 .scroll{overflow-x:auto}table{border-collapse:collapse;font-size:14px;width:100%}
 th,td{text-align:right;padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}
-th{color:var(--soft);font-weight:600}.l{text-align:left}td.l{overflow-wrap:anywhere;min-width:140px}
+a{color:inherit}th{color:var(--soft);font-weight:600}.l{text-align:left}td.l{overflow-wrap:anywhere;min-width:140px}
 .key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--soft);margin:8px 0}
 .key i{display:inline-block;width:14px;height:14px;margin-right:5px;vertical-align:-2px}
 svg{display:block}svg text{fill:var(--soft)}
@@ -343,7 +351,9 @@ if(c<0||w<0||c>=d.names.length||w>=d.names.length)return;var v=d.values[w][c];
 o.textContent=d.names[w]+' and '+d.names[c]+': '+(v===null?'no value':v.toFixed(1)+'%');});});
 """
 
-_BEGIN, _END = "<!--genus-summary-->", "<!--/genus-summary-->"
+# The two parts of the page that finish_report replaces.
+_SUMMARY = "<!--genus-summary-->", "<!--/genus-summary-->"
+_FILES = "<!--data-files-->", "<!--/data-files-->"
 
 
 # --- Genus and species summary --------------------------------------------------
@@ -390,14 +400,43 @@ def is_near(key, value):
     return value is not None and abs(value - CUTOFFS[key]["cutoff"]) <= CUTOFFS[key]["near"] + 1e-9
 
 
-def add_genus_summary(folder, output_folder, names, newick):
-    """Writes Genome_Pairs.tsv and puts the summary into the finished
-    page. names are in genome ID order, as in the matrices; newick is
-    "" when no tree was built. Can be repeated on the same page."""
-    matrices = {key: read_matrix(os.path.join(output_folder, info["file"])) for key, info in CUTOFFS.items()
-                if os.path.exists(os.path.join(output_folder, info["file"]))}
+def finish_report(folder, names, newick):
+    """Brings the page up to date at the end of the run: adds the genus
+    and species summary when the run made an AAI or PoCP table, and lists
+    every data file now in the folder. names are in genome ID order, as
+    in the matrices; newick is "" when no tree was built. Can be repeated
+    on the same page."""
+    path = os.path.join(folder, REPORT_FILE)
+    with open(path, encoding="utf-8") as handle:
+        page = handle.read()
+    summary = _add_genus_summary(folder, names, newick)
+    if summary:
+        page = _replace_part(page, _SUMMARY, summary)
+    page = _replace_part(page, _FILES, _data_files(folder))
+    with open(path + ".tmp", "w", encoding="utf-8") as out:
+        out.write(page)
+    os.replace(path + ".tmp", path)
+
+
+def _replace_part(page, marks, text):
+    return page[:page.index(marks[0])] + text + page[page.index(marks[1]) + len(marks[1]):]
+
+
+def _data_files(folder):
+    rows = "".join('<tr><td class="l"><a href="%s">%s</a></td><td class="l">%s</td></tr>' % (name, name, contents)
+                   for name, contents in DATA_FILES if os.path.exists(os.path.join(folder, name)))
+    return (_FILES[0] + '<h2>Data files</h2><p>In the same folder as this page. Tables are tab-separated, and family '
+            'names match across all of them.</p><div class="scroll"><table><thead><tr><th class="l">File</th>'
+            '<th class="l">Contents</th></tr></thead><tbody>' + rows + "</tbody></table></div>" + _FILES[1])
+
+
+def _add_genus_summary(folder, names, newick):
+    """Writes Genome_Pairs.tsv and returns the summary for the page, or
+    "" when the run made neither table."""
+    matrices = {key: read_matrix(os.path.join(folder, info["file"])) for key, info in CUTOFFS.items()
+                if os.path.exists(os.path.join(folder, info["file"]))}
     if not matrices:
-        return
+        return ""
     order = tree_order(newick, names) if newick else None
     if order:
         order_note = "Genomes are in the order of the final tree."
@@ -418,14 +457,7 @@ def add_genus_summary(folder, output_folder, names, newick):
             yield "NA" if value is None else ("yes" if value >= CUTOFFS[key]["cutoff"] else "no")
             yield "NA" if value is None else ("yes" if is_near(key, value) else "no")
     _write_tsv(os.path.join(folder, PAIRS_FILE), header, ([p["a"], p["b"]] + list(cells(p)) for p in pairs))
-    section = _BEGIN + _genus_section(names, matrices, order, pairs, order_note) + _END
-    path = os.path.join(folder, REPORT_FILE)
-    with open(path, encoding="utf-8") as handle:
-        page = handle.read()
-    start, end = page.index(_BEGIN), page.index(_END) + len(_END)
-    with open(path + ".tmp", "w", encoding="utf-8") as out:
-        out.write(page[:start] + section + page[end:])
-    os.replace(path + ".tmp", path)
+    return _SUMMARY[0] + _genus_section(names, matrices, order, pairs, order_note) + _SUMMARY[1]
 
 
 def _genus_section(names, matrices, order, pairs, order_note):
@@ -510,7 +542,7 @@ def _table(header, rows, left=1):
         cells("th", header), "".join("<tr>%s</tr>" % cells("td", row) for row in rows))
 
 
-def _page(names, pan, quality, distribution, requested):
+def _page(names, pan, quality, distribution, requested, data_files):
     count = len(names)
     parts = ['<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
              'content="width=device-width,initial-scale=1"><title>GLIMPS genome comparison report</title>'
@@ -559,9 +591,7 @@ def _page(names, pan, quality, distribution, requested):
     else:
         waiting = ("Not made. Run GLIMPS with --AAI and --POCP as well as --Genome_Report to add it. "
                    "AAI aligns every family, so it adds run time.")
-    parts.append("%s<h2>Genus and species summary</h2><p>%s</p>%s" % (_BEGIN, waiting, _END))
-    parts.append("<h2>Data files</h2><p>Tab-separated, in the same folder as this page. Family names match across "
-                 "all of them.</p>")
-    parts.append(_table(("File", "Contents"), DATA_FILES, left=2))
+    parts.append("%s<h2>Genus and species summary</h2><p>%s</p>%s" % (_SUMMARY[0], waiting, _SUMMARY[1]))
+    parts.append(data_files)
     parts.append("</body></html>\n")
     return "".join(parts)

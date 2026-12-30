@@ -100,7 +100,7 @@ def test_data_files_agree_with_each_other(tmp_path):
     page = (tmp_path / gr.REPORT_FILE).read_text(encoding="utf-8")
     assert "&lt;b&gt;x" in page and "<b>x" not in page
     assert "<svg" not in page and "Run GLIMPS with --AAI and --POCP" in page
-    assert sorted(os.listdir(tmp_path)) == sorted([gr.REPORT_FILE] + [name for name, _ in gr.DATA_FILES])
+    assert sorted(os.listdir(tmp_path)) == sorted([gr.REPORT_FILE] + [name for name in gr.ALWAYS_WRITTEN])
 
     def rows(name):
         with open(tmp_path / name) as handle:
@@ -128,7 +128,7 @@ def test_tree_order():
 
 def test_genus_summary_is_added_to_the_page_and_can_be_repeated(tmp_path):
     names = ["</script>x", "B", "C"]
-    folder = tmp_path / "r"
+    folder = tmp_path
     gr.write_report(str(folder), dict(zip(IDS, names)), {"Protein_Family_1": ["0001000001"]}, 0.8, {}, ["aai"])
     before = (folder / gr.REPORT_FILE).read_text(encoding="utf-8")
     assert "added when the run finishes" in before
@@ -136,12 +136,15 @@ def test_genus_summary_is_added_to_the_page_and_can_be_repeated(tmp_path):
         "\t" + "\t".join(names) + "\n%s\t1\t0.955\tN/A\nB\t0.955\t1\t0.93\nC\tN/A\t0.93\t1" % names[0])
     (tmp_path / "PoCP_Matrix.tsv").write_text(
         "\t" + "\t".join(names) + "\n%s\t1.0\t0.8\t0.449\nB\t0.8\t1.0\t0.45\nC\t0.449\t0.45\t1.0" % names[0])
+    assert "PoCP_Matrix.tsv" not in before and 'href="Families.tsv"' in before
     pages = []
     for _ in range(2):
-        gr.add_genus_summary(str(folder), str(tmp_path), names, "")
+        gr.finish_report(str(folder), names, "")
         pages.append((folder / gr.REPORT_FILE).read_text(encoding="utf-8"))
     assert pages[0] == pages[1]
     assert "added when the run finishes" not in pages[0] and "no tree was built" in pages[0]
+    listed = [name for name, _ in gr.DATA_FILES if 'href="%s"' % name in pages[0]]
+    assert listed == list(gr.ALWAYS_WRITTEN) + ["AAI_Matrix.tsv", "PoCP_Matrix.tsv", gr.PAIRS_FILE]
     assert pages[0].count("<svg") == 2 and "</script>x" not in pages[0]
     marks = [svg.rindex("<path") == svg.index('<path class="mark"') for svg in pages[0].split("<svg")[1:]]
     assert marks == [True, True]  # drawn last, so the squares do not cover them
@@ -178,7 +181,11 @@ def test_end_to_end_report(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["g", "-i", str(tmp_path / "in"), "-o", str(tmp_path / "out"), "-t", "2",
                                       "--seed", "42", "--Fast_Phylogeny", "--Genome_Report", "--POCP"])
     gp.main()
-    folder = tmp_path / "out" / "GLIMPSe Output" / gr.REPORT_DIR
-    assert sorted(os.listdir(folder)) == sorted([gr.REPORT_FILE, gr.PAIRS_FILE] + [name for name, _ in gr.DATA_FILES])
+    folder = tmp_path / "out" / "GLIMPSe Output"
+    made = set(os.listdir(folder))
+    assert made == {gr.REPORT_FILE, "PoCP_Matrix.tsv", gr.PAIRS_FILE, "Final_Tree.nwk",
+                    "Concatenated_Alignment.fasta"} | set(gr.ALWAYS_WRITTEN)
+    page = (folder / gr.REPORT_FILE).read_text(encoding="utf-8")
+    assert all('href="%s"' % name in page for name in made - {gr.REPORT_FILE})
     with open(folder / "Families.tsv") as handle:
         assert sum(r["category"] == "core" for r in csv.DictReader(handle, delimiter="\t")) == 6
