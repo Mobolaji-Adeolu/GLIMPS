@@ -56,7 +56,7 @@ GLIMPS contains two complete pipelines. They take the same input, offer the same
 | Extra features | none | `--Max_Memory` (memory cap), `--Concordance` (how many genes and sites agree with each branch), `--gpu` (graphics-card acceleration for MMseqs2), resume from inside the tree stage |
 | Programs needed | CD-HIT, HMMER, MAFFT, trimAl, FastTree, RAxML | MMseqs2, MAFFT, IQ-TREE 2 (plus trimAl for `Weight`, FastTree for `--Concordance`) |
 
-In both versions, marker mode also needs HMMER's `hmmsearch` and target mode its `jackhmmer`, and `--POCP` needs MMseqs2. GLIMPS checks for exactly the programs your settings use before it starts.
+In both versions, marker mode also needs HMMER's `hmmsearch` and target mode its `jackhmmer`, and `--POCP` needs MMseqs2. `--Marker_Check` needs `hmmsearch`. GLIMPS checks for exactly the programs your settings use before it starts.
 
 **How long does it take?** On 50 Enterobacterales genomes on a 12-thread desktop:
 
@@ -273,7 +273,8 @@ PoCP and AAI are written as **fractions between 0 and 1**. Multiply by 100 for a
 **Reading the genome comparison report (`--Genome_Report`):** open `Genome_Report.html` in a web browser. The first two parts are ready as soon as the families are found, before the tree is built, so you can check your genomes early. It covers:
 
 - **Pan-genome:** how many families are in every genome (core), in some (accessory) or in only one (unique), and whether new genomes would still add new families.
-- **Genome quality:** each genome is checked against families that at least 90% of the *other* genomes have. A genome missing more than 10% of them is flagged, as it may be incomplete. So is one with extra copies of more than 5% of the families that are normally single-copy, as it may be contaminated or have broken genes. A flag is a reason to look, not a verdict: a distant or reduced genome can be flagged too, and contamination from an unrelated organism mostly shows up as many unique proteins instead. Needs at least 4 genomes, and at least 100 families that nearly all of them share, so very diverse sets (such as several phyla) are shown as not assessed.
+- **Genome quality:** each genome is checked against families that at least 90% of the *other* genomes have. A genome missing more than 10% of them is flagged, as it may be incomplete. So is one with extra copies of more than 5% of the families that are normally single-copy, as it may be contaminated or have broken genes. A distant or reduced genome can be flagged too. This part needs at least 4 genomes, and at least 100 families that nearly all of them share, so very diverse sets (such as several phyla) are shown as not assessed.
+- **Marker genes (add `--Marker_Check`):** GLIMPS also counts GTDB's single-copy marker genes in each genome (120 for bacteria, 53 for archaea). A genome with extra copies of more than 15% of those it has is flagged as possibly mixed, even when the extra genes come from an unrelated organism. That is roughly a fifth of another genome or more; smaller amounts of contamination stay below the limit, because some clean genomes have extra copies of up to 12%. This works for any number of genomes, related or not. As with the other flags, it is a reason to look, not a verdict.
 - **Genus and species summary:** needs `--AAI`, `--POCP` or both, and is added when the tree is finished. It shows each table as a heatmap in the order of the tree, and lists the genome pairs near the usual cut-offs: AAI of 95% for the same species (Konstantinidis et al., 2017) and PoCP of 50% for the same genus (Qin et al., 2014). "Near" means within 2 points for AAI and 5 points for PoCP. These are guides, not verdicts: cut-offs differ between groups, and in some groups genomes from different genera also pass 50% PoCP. GLIMPS's AAI can differ by a few points from AAI made with BLAST, which the published cut-offs are based on, so it is not compared with a genus cut-off.
 
 `GLIMPSe Output` also has the data for further analysis in R, Python or a spreadsheet. All files are tab-separated with one header row, and family names match across them (and match `PA_Matrix.tsv`). The page links to them, and to every other table the run made, such as AAI and PoCP. A protein that belongs to no family is listed as its own family, named `Unclustered_` plus its GLIMPS ID.
@@ -282,7 +283,7 @@ PoCP and AAI are written as **fractions between 0 and 1**. Multiply by 100 for a
 |---|---|
 | `Pan_Genome_Summary.tsv` | The pan-genome numbers, one per row. `growth_alpha` is the fitted growth trend: 1 or less suggests a pan-genome that keeps growing. `NA` if it can't be judged |
 | `Pan_Genome_Curve.tsv` | Average number of families in total, and in every genome, for each number of genomes |
-| `Genome_Quality.tsv` | One row per genome: counts, percentages and a yes/no column for each flag |
+| `Genome_Quality.tsv` | One row per genome: counts, percentages and a yes/no column for each flag. With `--Marker_Check`, also the marker genes found and in extra copies |
 | `Families.tsv` | One row per family: category, number of genomes and proteins, and an example protein |
 | `Family_Copy_Numbers.tsv` | Number of copies of every family (rows) in every genome (columns). Unlike `PA_Matrix.tsv`, it includes families found in one genome |
 | `Genome_Pairs.tsv` | With `--AAI` or `--POCP`: one row per pair of genomes, with each value in percent, whether it reaches the cut-off and whether it is near it |
@@ -330,6 +331,7 @@ Run `python3 GLIMPS_Pipeline.py -h` for the full, current list.
 | `--POCP` | off | Make the PoCP table (core mode; needs MMseqs2 in both versions) |
 | `--AAI` | off | Make the AAI table |
 | `--Genome_Report` | off | Make the genome comparison report: pan-genome summary, genome quality flags and data files, plus a genus and species summary with `--AAI` or `--POCP` (core mode) |
+| `--Marker_Check` | off | With `--Genome_Report`: also flag genomes that look like a mixture of two, by counting single-copy marker genes (needs `hmmsearch`) |
 | `-t`, `--Threads` | all cores | Number of threads |
 | `--gpu` | off | v2: use an NVIDIA graphics card for MMseqs2 if one is available, otherwise the CPU |
 | `--resume` | off | Continue an interrupted run in the same output folder |
