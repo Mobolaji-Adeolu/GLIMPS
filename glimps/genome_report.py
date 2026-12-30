@@ -48,12 +48,11 @@ MIN_GROWTH_GENOMES = 5
 # AAI: genomes of one species share 95-100% (Konstantinidis et al. 2017,
 # ISME J 11:2399). PoCP: 50% as the genus boundary (Qin et al. 2014, J
 # Bacteriol 196:2210). The AAI genus boundary (65%) is left out on
-# purpose: GLIMPS averages identity over the families two genomes share,
-# and clustering stops at 60% identity, so its AAI of distant genomes
-# reads higher than the AAI those boundaries were set with. For close
-# genomes it reads up to about 1 point lower than AAI from reciprocal
-# best BLASTP hits (checked on public genomes, 2026-12-30), hence 2
-# points as "near".
+# purpose: it was set with BLAST-based AAI, and GLIMPS averages identity
+# over its families instead. On 8 pairs of public genomes (2026-12-30)
+# GLIMPS read from 2.8 points below to 2.5 above AAI from reciprocal
+# best BLASTP hits, and up to 1.1 below it for close genomes, hence 2
+# points as "near" the species cut-off.
 CUTOFFS = {
     "aai": {"file": "AAI_Matrix.tsv", "option": "--AAI", "label": "AAI", "rank": "species", "cutoff": 95, "near": 2,
             "edges": (70, 80, 85, 90, 95, 98)},
@@ -483,8 +482,8 @@ def _genus_section(names, matrices, order, pairs, order_note):
             parts.append(_table(("Genome", "Genome", info["label"], "Side of the cut-off"), (
                 (p["a"], p["b"], "%.1f%%" % p[key], "at or above" if p[key] >= cutoff else "below")
                 for p in close[:MAX_PAIRS_SHOWN]), left=2))
-    parts.append('<p class="note">AAI: average identity of the proteins in the families two genomes share. GLIMPS '
-                 'leaves out proteins too different to share a family, so AAI reads high for distant genomes and is '
+    parts.append('<p class="note">AAI: average identity of the proteins in the families two genomes share. It can '
+                 'differ by a few points from AAI made with BLAST, which the published cut-offs are based on, so it is '
                  'compared with the species cut-off only. PoCP: the share of proteins two genomes have in common, by '
                  'the method of Qin et al. (2014). In some groups genomes from different genera also pass 50%%. '
                  'Table: %s</p><script>%s</script>' % (PAIRS_FILE, _SCRIPT))
