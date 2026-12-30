@@ -69,6 +69,8 @@ In both versions, marker mode also needs HMMER's `hmmsearch` and target mode its
 
 All three gave nearly the same tree. The two GLIMPS v2 runs agreed exactly, and GLIMPS v1 differed at one hard-to-resolve branch inside the *E. coli*/*Shigella* group. GLIMPS v2's default is slow on large sets because its second, thorough IQ-TREE search is what produces the UFBoot values. If you can do without UFBoot, `--Fast_Phylogeny` is much faster. At 15 genomes the two versions took about the same time (around 50 minutes each).
 
+A larger example: 100 very different bacteria (14 phyla, 389,043 proteins) with `--Fast_Phylogeny`, `--Concordance` and every table took 2 h 24 min on 4 threads, and about 1 h 50 min on 6 threads of a desktop, using up to 4.4 GiB of memory. On the desktop, finding families took 18 minutes, PoCP 25 minutes, and aligning every family for AAI about an hour. The tree took one minute, because such different genomes share few families.
+
 Until December 2026 the two versions were called the *legacy* and *modern* engines. `--engine legacy` and `--engine modern` still work and mean v1 and v2.
 
 ---
@@ -100,6 +102,8 @@ glimps --version
 ```
 
 `mamba` works in place of `conda` if you prefer it.
+
+Bioconda and the container below provide the 2.0.0 release. `--Genome_Report` and the `--resume` fixes were added after it, so until the next release, install from source if you need them.
 
 **Or install from source.** You need:
 
@@ -158,9 +162,10 @@ For batch runs there is a Snakemake workflow in `workflow/`. The `packaging/` fo
 ## Preparing your input
 
 - Make a folder with **one protein FASTA file per genome**. The file name becomes the genome's name in the tree, so name files the way you want them labelled.
+- **Use at least 4 genomes if you want a tree.** With fewer, the tree step stops with an error (GLIMPS v2 with `--Fast_Phylogeny` also works with 3).
 - File names must end in `.fasta`, `.faa`, `.fas` or `.fsa`. Other files are skipped with a message.
 - **The sequences must be proteins (amino acids), not DNA.** GLIMPS does not translate DNA. Annotation tools such as Prokka or Bakta produce suitable `.faa` files.
-- Spaces and the characters `' : / , ( )` in file names are replaced or removed, so don't rely on them to tell genomes apart.
+- Spaces and the characters `' : / , ( )` in file names are replaced or removed, so don't rely on them to tell genomes apart. Two files must not end up with the same name (for example `strain1.faa` and `strain1.fasta`), or the tree step stops with an error.
 - While it works, GLIMPS replaces the protein names inside your files with its own numbered IDs, and keeps a key in `Logs/Genome_ID.tsv`. The final tree and supermatrix use your genome names.
 - All letters are kept, including the less common amino-acid codes B, J, O, U, X and Z.
 - Up to 9,999 genomes and 999,999 proteins per genome. These limits are not checked, so stay within them.
@@ -242,6 +247,8 @@ Options that don't apply to your current settings are greyed out with the reason
 
 In all three modes, `-d` (default 0.8) sets how widespread a family must be to be used: 0.8 means present in at least 80% of genomes. If no family passes, the run stops; lower `-d` and try again. In the target and marker modes the check counts proteins rather than distinct genomes, so a family with several copies in a few genomes can pass.
 
+**Very different genomes** (such as several phyla) share few families. In a test on 100 bacteria from 14 phyla, only 33 families were in at least 80% of the genomes, and only 9 were in all of them. Marker mode (`-m bac120`) gives the tree more proteins and is quick (20 minutes for that set, without the comparison tables), but it didn't bring the tree closer to GTDB's published one: with either mode, 80 of the 97 branches matched. Treat the deepest branches with caution, even when their support is high.
+
 ---
 
 ## What you get back
@@ -299,7 +306,8 @@ The tree stage is usually the longest step, and with GLIMPS v2's default setting
 
 - **`--Fast_Phylogeny`:** in GLIMPS v2, IQ-TREE runs its quick first search and then computes SH-aLRT support on that tree, skipping the thorough second search. On 50 genomes it gave the same tree in 47 minutes instead of almost 6 hours. You lose the UFBoot values. Before relying on it for a large new dataset, it is worth checking one representative run against the default. In GLIMPS v1 it uses the FastTree tree and skips RAxML.
 - **`--Max_Memory`** (GLIMPS v2): limits IQ-TREE's memory, for example `--Max_Memory 12G`. IQ-TREE then recalculates instead of storing, so it is slower but gives the identical tree. Actual use peaks about 8% above the limit, so **set it to no more than about 90% of the memory that is free**. After its first stage GLIMPS prints how much memory the rest is expected to need, and warns with a suggested limit if that is more than is available. On WSL, the memory available is WSL's own limit (half the PC's memory by default, changeable in `.wslconfig`).
-- **`--resume`:** if a long run stops (a power cut, a closed laptop), run the same command again with `--resume`. Finished stages are skipped, and an interrupted IQ-TREE search continues from its last checkpoint. Alignments that were cut off are detected and made again. GLIMPS refuses to resume if the settings or input files have changed, so two different analyses are never mixed.
+- **`--resume`:** if a long run stops (a power cut, a closed laptop), run the same command again with `--resume`. Finished stages are skipped, and an interrupted IQ-TREE search continues from its last checkpoint. Alignments that were cut off are detected and made again. If you resumed a run with release 2.0.0, see the known problem in [CHANGELOG.md](CHANGELOG.md). GLIMPS refuses to resume if the settings or input files have changed, so two different analyses are never mixed.
+- **Disk space:** the finished 100-genome run above took 5.4 GB, most of it PoCP search files in `Data/Genomes`. On WSL, allow at least 20 GB free on the Windows drive for a run that size, because WSL's disk file and the Windows page file grow as well.
 - **`--Fast_Cluster`:** skips the two refinement rounds when finding families. Faster, but families may be split or merged less accurately.
 - **`-t`:** sets the number of threads. By default GLIMPS uses every core it can find.
 - **`--AAI`** compares every pair of genomes across every family and can take a long time on large sets. Ask for it only if you need it.
@@ -353,6 +361,8 @@ GLIMPS only asks for the programs your chosen settings actually use, and checks 
 | `Homologs for <genome> were not identified…` | That genome shares nothing with the rest, usually because the input file is wrong, damaged or unrelated. It is left out of the tree. |
 | A step fails (for example `MAFFT Error. Check Logs.`) | Open the matching file in `Logs/`. On failure it includes the program's own error and the exact command GLIMPS ran. |
 | IQ-TREE runs out of memory | Use `--Max_Memory` (see [Large datasets](#large-datasets-time-and-memory)) or `--Fast_Phylogeny`, then rerun with `--resume`. |
+| The disk fills up during a run | Free some space, then run the same command with `--resume` (see [Large datasets](#large-datasets-time-and-memory)). |
+| `IQ-TREE Error` or `RAxML Error` on a very small set | Check that you have at least 4 genomes and that no two files have the same name. |
 | `--resume` refuses to continue | The settings, version or input files differ from the original run. Use the original command, or start a new output folder. |
 | Earlier results disappeared | A new run clears its output folder. Use a different folder for each analysis. |
 | The tree changes slightly between runs | Tree searches use a random seed. Use `--seed` to repeat a search exactly; every run's seed is in `Logs/Pipeline Log.txt`. |

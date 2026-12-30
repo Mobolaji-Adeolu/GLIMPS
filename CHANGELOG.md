@@ -45,6 +45,11 @@ The GLIMPS v2 runs gave the same tree. The GLIMPS v1 tree differed from them at 
 
 ## Unreleased
 
+- **Checked against published results (30 December 2026).** 100 bacteria, half gram-positive and half gram-negative, from 14 phyla. No code changed; this shows how far to trust each output.
+  - *PoCP:* within 0.5 points of a [2025 study](https://pmc.ncbi.nlm.nih.gov/articles/PMC12622232/) on all 78 pairs compared. The comparison uses the study's POCPu values, which count each protein once, as GLIMPS does.
+  - *AAI:* 1.9 points from the EzAAI program on average over 114 pairs, and at most 7.4, between genomes of different phyla.
+  - *Tree (`--Fast_Phylogeny`):* 80 of 97 branches match the tree in GTDB release 214. Every phylum, class, family and genus with two or more genomes grouped correctly, but 2 of 21 orders did not. Most of the branches that differ had high support, so high support alone does not settle deep relationships.
+  - *Repeatability:* a cloud machine and a desktop gave identical tables and the same tree. Support values differed by at most 0.9 points.
 - **Fixed: `--resume` could reuse bad alignments from an interrupted run. [changes results]**, but only for runs that were interrupted and resumed. A run that was never interrupted gives the same results as before.
   - *GLIMPS v1, stopped while finding families:* the resumed run kept alignments from the earlier attempt, although v1 renumbers families as it goes. It could finish normally with families missing. In a test on 669 proteins from five real genomes it found 142 families instead of 275. These files are now cleared.
   - *Both versions, stopped while aligning families with `--AAI`:* an alignment cut off halfway was kept, which gave wrong AAI values or a crash later on. Each alignment is now compared with its family's proteins on resume, and incomplete ones are made again.
