@@ -8,7 +8,7 @@ analysis:
   how both counts change as genomes are added;
 * genome quality flags: genomes missing families nearly all the others
   have, or holding extra copies of families that are single-copy in
-  nearly all the others. Separately from the families, genomes holding
+  nearly all the others. With --Marker_Check, also genomes holding
   extra copies of many of GTDB's single-copy marker genes, which is how
   two genomes mixed together look, however distant they are;
 * genus and species summary, when the run makes the AAI or PoCP table:
@@ -296,8 +296,8 @@ def write_report(folder, names, families, distribution, headers, requested=(), m
     presence means this part is complete). folder is the run's
     "GLIMPSe Output". requested names the CUTOFFS tables the run will
     make: finish_report adds their summary at the end of the run.
-    markers is {genome ID: marker_check record}; None leaves the marker
-    columns empty."""
+    markers is {genome ID: marker_check record} with --Marker_Check;
+    None leaves the marker columns out."""
     genome_ids = sorted(names)
     count = len(genome_ids)
     copies = copy_numbers(families)
@@ -311,7 +311,7 @@ def write_report(folder, names, families, distribution, headers, requested=(), m
     def marker_cells(record):
         found = record["markers"]
         if not found:
-            return ("NA",) * 7
+            return ()
         return (found["set"], found["total"], found["found"], found["extra"], "%.2f" % (100 * found["extra_share"]),
                 "yes" if found["assessed"] else "no", "yes" if found["mixed"] else "no")
 
@@ -330,8 +330,9 @@ def write_report(folder, names, families, distribution, headers, requested=(), m
     table("Genome_Quality.tsv",
           ("genome", "proteins", "families", "unique_proteins", "expected_families", "missing_families",
            "missing_percent", "single_copy_families", "duplicated_families", "duplicated_percent", "assessed",
-           "flag_missing", "flag_duplicated", "marker_set", "markers", "markers_found", "markers_extra_copies",
-           "markers_extra_percent", "markers_assessed", "flag_mixed"),
+           "flag_missing", "flag_duplicated") + (() if markers is None else (
+               "marker_set", "markers", "markers_found", "markers_extra_copies", "markers_extra_percent",
+               "markers_assessed", "flag_mixed")),
           ((names[q["id"]], q["proteins"], q["families"], q["unique"], q["expected"], q["missing"],
             "%.2f" % (100 * q["missing_share"]), q["single"], q["duplicated"],
             "%.2f" % (100 * q["duplicated_share"]), "yes" if q["assessed"] else "no",

@@ -113,6 +113,9 @@ def test_mixed_genome_is_flagged_in_the_table_and_page(tmp_path):
         ("no", "yes", "no"), ("yes", "yes", "no"), ("no", "no", "no")]
     assert (rows["mixture"]["markers_extra_copies"], rows["mixture"]["markers_extra_percent"]) == ("60", "50.00")
     page = (tmp_path / gr.REPORT_FILE).read_text(encoding="utf-8")
+    gr.write_report(str(tmp_path), names, families, 0.8, {})  # without --Marker_Check
+    assert "marker" not in (tmp_path / "Genome_Quality.tsv").read_text()
+    assert "arker" not in (tmp_path / gr.REPORT_FILE).read_text(encoding="utf-8")
     assert "1 of 3 genomes flagged" in page and gr.MIXED in page and "3 of 120 (too few to judge)" in page
     assert "Missing and duplicated families were not assessed" in page and "<th>Missing</th>" not in page
 
@@ -207,20 +210,26 @@ def test_required_tools_and_ignored_modes():
     def tools(*argv):
         return gp.Required_Tools(gp.build_parser().parse_args(list(argv)))
     for engine in ("v1", "v2"):
-        assert tools("--engine", engine, "--Genome_Report") == tools("--engine", engine) | {"hmmsearch"}
-        assert "hmmsearch" not in tools("--engine", engine, "--Genome_Report", "-p", "x.fasta")
+        assert tools("--engine", engine, "--Genome_Report") == tools("--engine", engine) == tools(
+            "--engine", engine, "--Marker_Check")
+        assert tools("--engine", engine, "--Genome_Report", "--Marker_Check") == tools("--engine", engine) | {"hmmsearch"}
+        assert "hmmsearch" not in tools("--engine", engine, "--Genome_Report", "--Marker_Check", "-p", "x.fasta")
     config = gp.PipelineConfig(Marker_Proteins="bac120", Genome_Report=True)
     assert any("--Genome_Report" in w for w in gp.Inapplicable_Option_Warnings(config))
+    alone = gp.Inapplicable_Option_Warnings(gp.PipelineConfig(Marker_Check=True))
+    assert any("--Marker_Check" in w for w in alone)
+    assert gp.Inapplicable_Option_Warnings(gp.PipelineConfig(Marker_Check=True, Genome_Report=True)) == []
 
 
 def test_older_manifests_resume_without_the_report_only():
     old = gp._Run_Manifest(gp.PipelineConfig())
-    del old["genome_report"]
+    del old["genome_report"], old["marker_check"]
     assert gp._Manifest_Mismatches(old, gp._Run_Manifest(gp.PipelineConfig())) == []
     assert gp._Manifest_Mismatches(old, gp._Run_Manifest(gp.PipelineConfig(Genome_Report=True))) == ["genome_report"]
+    assert gp._Manifest_Mismatches(old, gp._Run_Manifest(gp.PipelineConfig(Marker_Check=True))) == ["marker_check"]
 
 
-@pytest.mark.skipif(any(gp.shutil.which(t) is None for t in ("mmseqs", "mafft", "iqtree2", "hmmsearch")),
+@pytest.mark.skipif(any(gp.shutil.which(t) is None for t in ("mmseqs", "mafft", "iqtree2")),
                     reason="real tools not on PATH")
 def test_end_to_end_report(tmp_path, monkeypatch):
     from test_e2e import _write_dataset

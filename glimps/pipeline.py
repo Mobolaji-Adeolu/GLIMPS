@@ -234,6 +234,14 @@ def build_parser():
              "the genomes with the usual species and genus cut-offs. Does not change any other result",
     )
     arguments.add_argument(
+        "--Marker_Check",
+        action="store_true",
+        default=False,
+        required=False,
+        help="With --Genome_Report: also counts GTDB's single-copy marker genes in every genome and flags "
+             "genomes that look like a mixture of two. Needs hmmsearch. Does not change any other result",
+    )
+    arguments.add_argument(
         "--Fast_Cluster",
         action="store_true",
         default=False,
@@ -621,6 +629,7 @@ def _Run_Manifest(config):
         "polymorphic": config.Polymorphic,
         "concordance": config.Concordance,
         "genome_report": config.Genome_Report,
+        "marker_check": config.Marker_Check,
         "gpu": config.GPU,
         "seed": config.Seed,
         "inputs": _Input_Checksums(config.Input_Directory),
@@ -659,8 +668,9 @@ _MANIFEST_ADVISORY_KEYS = ("tools",)
 # or target-protein manifest therefore still matches, while an old
 # marker manifest (written under the blanket --incE threshold, before
 # the field existed) mismatches the current scheme and refuses resume.
-# genome_report defaults to off, which is what every older run was.
-_MANIFEST_DEFAULTS = {"marker_thresholds": "", "genome_report": False}
+# genome_report and marker_check default to off, which is what every
+# older run was.
+_MANIFEST_DEFAULTS = {"marker_thresholds": "", "genome_report": False, "marker_check": False}
 
 
 def _Manifest_Mismatches(Stored, Current):
@@ -821,8 +831,8 @@ def Required_Tools(deps):
       stage in Phase 6.
     - --POCP (core mode, either engine) runs MMseqs2 for its
       all-against-all search.
-    - --Genome_Report (core mode, either engine) runs HMMSEARCH for
-      its marker-gene check.
+    - --Marker_Check (with --Genome_Report, core mode, either engine)
+      runs HMMSEARCH.
     - Tree tools follow the tree stage that will run: FastTree alone
       under legacy --Fast_Phylogeny, FastTree + RAxML for the legacy
       engine, IQ-TREE 2 for the modern engine (with or without
@@ -850,8 +860,8 @@ def Required_Tools(deps):
             Required.update(("hmmbuild", "hmmsearch"))
     else:
         Required.add("mmseqs")
-    if getattr(deps, "Genome_Report", False) and not Target and not Marker:
-        # The report counts marker genes with hmmsearch in both engines.
+    if getattr(deps, "Genome_Report", False) and getattr(deps, "Marker_Check", False) \
+            and not Target and not Marker:
         Required.add("hmmsearch")
     if getattr(deps, "POCP", False) and not Target and not Marker:
         # PoCP's own Qin-criteria search runs on MMseqs2 in both
@@ -4116,6 +4126,7 @@ class PipelineConfig:
     Max_Memory: str = ""
     # 2026-12-29, appended for the same reason.
     Genome_Report: bool = False
+    Marker_Check: bool = False
 
 
 def Inapplicable_Option_Warnings(config):
@@ -4136,11 +4147,14 @@ def Inapplicable_Option_Warnings(config):
         for Flag, Chosen in (("--POCP", config.POCP),
                              ("--Single_Copy", config.Single_Copy),
                              ("--Fast_Cluster", config.Fast_Cluster),
-                             ("--Genome_Report", config.Genome_Report)):
+                             ("--Genome_Report", config.Genome_Report),
+                             ("--Marker_Check", config.Marker_Check)):
             if Chosen:
                 Warnings.append(
                     "%s only applies to core-genome mode; it will be "
                     "ignored in %s mode." % (Flag, Mode))
+    elif config.Marker_Check and not config.Genome_Report:
+        Warnings.append("--Marker_Check adds to --Genome_Report; it will be ignored without it.")
     if config.Polymorphic and not (config.Engine == "legacy"
                                    and config.Alignment_Filtering == "Trim"):
         Warnings.append(
@@ -4219,6 +4233,7 @@ def Core_Pipeline(*args, **kwargs):
     # Core-genome mode only: the other modes look for chosen proteins,
     # so they do not see a genome's full set of families.
     Genome_Report = config.Genome_Report and not Target_Proteins and not Marker_Proteins
+    Marker_Check = Genome_Report and config.Marker_Check
     Output = GLIMPS_Writer(stdout_messenger, stderr_messenger)
     Pipeline_Start = time.time()
     # BJ's merge (2026-12-20): on the modern engine --Fast_Phylogeny
@@ -4284,10 +4299,10 @@ def Core_Pipeline(*args, **kwargs):
         # unpack, so a missing set means a broken installation.
         if not Marker_Set_Available(Marker_Dir, Marker_Proteins):
             raise PipelineError("Cannot locate selected GTDB marker set HMM profiles.\n")
-    if Genome_Report:
+    if Marker_Check:
         for Marker_Set in genome_report.MARKER_SETS:
             if not Marker_Set_Available(Marker_Dir, Marker_Set):
-                raise PipelineError("Cannot locate the GTDB marker profiles that --Genome_Report uses.\n")
+                raise PipelineError("Cannot locate the GTDB marker profiles that --Marker_Check uses.\n")
     Input_State = Tracker.Read("input_processing") if Resume_Active else None
     if Input_State is not None and os.path.exists(os.path.join(Log_Dir, "Genome_ID.tsv")) \
             and os.path.exists(os.path.join(Genome_Dir, "ConcatenatedGenomeFiles")):
@@ -4343,9 +4358,11 @@ def Core_Pipeline(*args, **kwargs):
             HMM_Clusters, Concat_Gen_Dict = ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, MAFFT, HMMBUILD, HMMSEARCH, Log_Dir, Threads, Output, Fast_Cluster)
         HMMer_Time = time.time() - HMMer_Start
         if Genome_Report:
-            Output.write("Checking marker genes for the genome comparison report...\n")
-            Marker_Records = Check_Marker_Copies(Genome_Dictionary, Genome_Dir, HMMSEARCH, Log_Dir, Marker_Dir,
-                                                 Threads, Output)
+            Marker_Records = None
+            if Marker_Check:
+                Output.write("Checking marker genes for the genome comparison report...\n")
+                Marker_Records = Check_Marker_Copies(Genome_Dictionary, Genome_Dir, HMMSEARCH, Log_Dir, Marker_Dir,
+                                                     Threads, Output)
             Output.write("Writing genome comparison report...\n")
             genome_report.write_report(
                 GLIMPSe_Output_Dir, Genome_Dictionary, genome_report.all_families(HMM_Clusters, Concat_Gen_Dict),
@@ -4618,7 +4635,8 @@ def main():
             stderr_messenger=stderr_messenger, Seed=args.seed,
             Engine=args.engine, MMseqs=MMseqs, IQTree=IQTree, GPU=args.gpu,
             Concordance=args.Concordance, Resume=args.resume,
-            Max_Memory=args.Max_Memory, Genome_Report=args.Genome_Report)
+            Max_Memory=args.Max_Memory, Genome_Report=args.Genome_Report,
+            Marker_Check=args.Marker_Check)
         Core_Pipeline(config)
     except PipelineError as err:
         # Phase 2: helpers raise PipelineError instead of calling

@@ -66,6 +66,10 @@ def _core_only(values):
     return None if values.get("mode", CORE) == CORE else "Core-genome mode only"
 
 
+def _with_report(values):
+    return _core_only(values) or (None if values.get("Genome_Report") else "Only with the genome comparison report")
+
+
 def _modern_only(values):
     return None if values.get("engine") == "modern" else "GLIMPS v2 only"
 
@@ -175,9 +179,12 @@ PAGES = (
         )),
         Section("Report", (
             Field("Genome_Report", "Genome comparison report", "check",
-                  "Pan-genome summary and genome quality flags (with a marker-gene check), as a web page and data files. With the PoCP and AAI "
+                  "Pan-genome summary and genome quality flags, as a web page and data files. With the PoCP and AAI "
                   "matrices it also compares genomes with the usual genus and species cut-offs.",
                   applies=_core_only),
+            Field("Marker_Check", "Check for mixed genomes", "check",
+                  "Adds a marker-gene count to the report and flags genomes that look like a mixture of two. "
+                  "Needs hmmsearch.", applies=_with_report),
         )),
         Section("Phylogeny", (
             Field("No_Tree", "Build a phylogenetic tree", "check", invert=True),
