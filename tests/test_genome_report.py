@@ -57,18 +57,18 @@ def test_growth_is_not_judged_without_data():
 
 
 def test_quality_flags_only_the_defective_genomes():
-    families = [IDS + (["0003"] if n < 4 else []) for n in range(40)]       # 0003: 4 of 40 duplicated
-    families[10:15] = [[ID for ID in IDS if ID != "0007"]] * 5              # 0007: 5 of 40 missing
+    families = [IDS + (["0003"] if n < 12 else []) for n in range(160)]     # 0003: 12 of 140 duplicated
+    families[40:60] = [[ID for ID in IDS if ID != "0007"]] * 20             # 0007: 20 of 160 missing
     records = {r["id"]: r for r in gr.genome_quality(_copies(*families), IDS)}
     assert {ID: r["flags"] for ID, r in records.items() if r["flags"]} == {
         "0003": ["Unexpected duplicates"], "0007": ["Missing expected families"]}
-    assert (records["0007"]["missing"], records["0007"]["expected"]) == (5, 40)
-    assert (records["0003"]["duplicated"], records["0003"]["single"]) == (4, 35)
+    assert (records["0007"]["missing"], records["0007"]["expected"]) == (20, 160)
+    assert (records["0003"]["duplicated"], records["0003"]["single"]) == (12, 140)
 
 
 def test_quality_is_not_assessed_with_too_little_data():
-    few_genomes = gr.genome_quality(_copies(*[IDS[:2]] * 40, *[IDS[:1]] * 40), IDS[:3])
-    few_families = gr.genome_quality(_copies(*[IDS[:9]] * 5), IDS)
+    few_genomes = gr.genome_quality(_copies(*[IDS[:2]] * 140, *[IDS[:1]] * 140), IDS[:3])
+    few_families = gr.genome_quality(_copies(*[IDS[:9]] * 99), IDS)
     for records in (few_genomes, few_families):
         assert not any(r["assessed"] or r["flags"] for r in records)
 
@@ -94,6 +94,7 @@ def test_original_headers_follow_the_pipeline_numbering(tmp_path, out):
 def test_data_files_agree_with_each_other(tmp_path):
     names = {"0001": "<b>x", "0002": "y", "0003": "z", "0004": "w"}
     families = {"Protein_Family_%d" % n: ["%s%06d" % (ID, n) for ID in names] for n in range(1, 31)}
+    families.update({"Protein_Family_%d" % n: ["%s%06d" % (ID, n) for ID in names] for n in range(32, 112)})
     families["Protein_Family_31"] = ["0001000031", "0001000032", "0002000031"]
     families["Unclustered_0003000040"] = ["0003000040"]
     gr.write_report(str(tmp_path), names, families, 0.8, {"0003000040": "p40 odd protein"})
@@ -115,7 +116,7 @@ def test_data_files_agree_with_each_other(tmp_path):
         "core", "accessory", "unique"]
     assert members[-1] == {"family": "Unclustered_0003000040", "genome": "z", "protein": "p40",
                            "description": "odd protein"}
-    assert (summary["families"], summary["core_families"], summary["proteins"]) == ("32", "30", str(len(members)))
+    assert (summary["families"], summary["core_families"], summary["proteins"]) == ("112", "110", str(len(members)))
     assert summary["growth_alpha"] == "NA"  # four genomes are too few
 
 
