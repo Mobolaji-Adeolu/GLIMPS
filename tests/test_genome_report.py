@@ -73,6 +73,53 @@ def test_quality_is_not_assessed_with_too_little_data():
         assert not any(r["assessed"] or r["flags"] for r in records)
 
 
+SIZES = {"bac120": 120, "ar53": 53}
+
+
+def _hits(found, doubled=0):
+    return {"m%d" % n: {"a%d" % n, "b%d" % n} if n < doubled else {"a%d" % n} for n in range(found)}
+
+
+@pytest.mark.parametrize("hits, chosen, assessed, mixed", [
+    ({"bac120": _hits(120, 18), "ar53": _hits(8, 5)}, "bac120", True, False),  # exactly 15%
+    ({"bac120": _hits(120, 19)}, "bac120", True, True),
+    ({"bac120": _hits(100, 16)}, "bac120", True, True),                        # share of the markers found
+    ({"bac120": _hits(20), "ar53": _hits(50)}, "ar53", True, False),           # an archaeon
+    ({"bac120": _hits(118), "ar53": _hits(50)}, "bac120", True, True),         # a bacterium and an archaeon
+    ({"bac120": _hits(59, 59)}, "bac120", False, False),                       # too few to judge
+    ({}, "bac120", False, False)])
+def test_marker_check(hits, chosen, assessed, mixed):
+    record = gr.marker_check(hits, SIZES)
+    assert (record["set"], record["assessed"], record["mixed"]) == (chosen, assessed, mixed)
+
+
+def test_marker_hits_count_proteins_not_lines(tmp_path):
+    (tmp_path / "a.tbl").write_text("# target\n0001000001 - S9 PF1 1e-9\n0001000002 - S9 PF1 1e-9\n")
+    (tmp_path / "b.tbl").write_text("0001000001 - uvrA TIGR1 1e-9\n0001000001 - uvrA TIGR1 1e-9\n#\n")
+    assert gr.marker_hits([tmp_path / "a.tbl", tmp_path / "b.tbl"], {}) == {
+        "S9": {"0001000001", "0001000002"}, "uvrA": {"0001000001"}}
+
+
+def test_mixed_genome_is_flagged_in_the_table_and_page(tmp_path):
+    names = {"0001": "clean", "0002": "mixture", "0003": "scrap"}  # too few genomes for the family check
+    families = {"Protein_Family_%d" % n: ["%s%06d" % (ID, n) for ID in names] for n in range(1, 31)}
+    markers = {"0001": gr.marker_check({"bac120": _hits(120, 2)}, SIZES),
+               "0002": gr.marker_check({"bac120": _hits(120, 60)}, SIZES),
+               "0003": gr.marker_check({"bac120": _hits(3)}, SIZES)}
+    gr.write_report(str(tmp_path), names, families, 0.8, {}, markers=markers)
+    with open(tmp_path / "Genome_Quality.tsv") as handle:
+        rows = {r["genome"]: r for r in csv.DictReader(handle, delimiter="\t")}
+    assert [(r["flag_mixed"], r["markers_assessed"], r["assessed"]) for r in rows.values()] == [
+        ("no", "yes", "no"), ("yes", "yes", "no"), ("no", "no", "no")]
+    assert (rows["mixture"]["markers_extra_copies"], rows["mixture"]["markers_extra_percent"]) == ("60", "50.00")
+    page = (tmp_path / gr.REPORT_FILE).read_text(encoding="utf-8")
+    gr.write_report(str(tmp_path), names, families, 0.8, {})  # without --Marker_Check
+    assert "marker" not in (tmp_path / "Genome_Quality.tsv").read_text()
+    assert "arker" not in (tmp_path / gr.REPORT_FILE).read_text(encoding="utf-8")
+    assert "1 of 3 genomes flagged" in page and gr.MIXED in page and "3 of 120 (too few to judge)" in page
+    assert "Missing and duplicated families were not assessed" in page and "<th>Missing</th>" not in page
+
+
 def test_original_headers_follow_the_pipeline_numbering(tmp_path, out):
     source, genomes, logs = tmp_path / "in", tmp_path / "genomes", tmp_path / "logs"
     for folder in (source, genomes, logs):
@@ -164,16 +211,23 @@ def test_required_tools_and_ignored_modes():
     def tools(*argv):
         return gp.Required_Tools(gp.build_parser().parse_args(list(argv)))
     for engine in ("v1", "v2"):
-        assert tools("--engine", engine, "--Genome_Report") == tools("--engine", engine)
+        assert tools("--engine", engine, "--Genome_Report") == tools("--engine", engine) == tools(
+            "--engine", engine, "--Marker_Check")
+        assert tools("--engine", engine, "--Genome_Report", "--Marker_Check") == tools("--engine", engine) | {"hmmsearch"}
+        assert "hmmsearch" not in tools("--engine", engine, "--Genome_Report", "--Marker_Check", "-p", "x.fasta")
     config = gp.PipelineConfig(Marker_Proteins="bac120", Genome_Report=True)
     assert any("--Genome_Report" in w for w in gp.Inapplicable_Option_Warnings(config))
+    alone = gp.Inapplicable_Option_Warnings(gp.PipelineConfig(Marker_Check=True))
+    assert any("--Marker_Check" in w for w in alone)
+    assert gp.Inapplicable_Option_Warnings(gp.PipelineConfig(Marker_Check=True, Genome_Report=True)) == []
 
 
 def test_older_manifests_resume_without_the_report_only():
     old = gp._Run_Manifest(gp.PipelineConfig())
-    del old["genome_report"]
+    del old["genome_report"], old["marker_check"]
     assert gp._Manifest_Mismatches(old, gp._Run_Manifest(gp.PipelineConfig())) == []
     assert gp._Manifest_Mismatches(old, gp._Run_Manifest(gp.PipelineConfig(Genome_Report=True))) == ["genome_report"]
+    assert gp._Manifest_Mismatches(old, gp._Run_Manifest(gp.PipelineConfig(Marker_Check=True))) == ["marker_check"]
 
 
 @pytest.mark.skipif(any(gp.shutil.which(t) is None for t in ("mmseqs", "mafft", "iqtree2")),

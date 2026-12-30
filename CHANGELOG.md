@@ -45,7 +45,7 @@ The GLIMPS v2 runs gave the same tree. The GLIMPS v1 tree differed from them at 
 
 ## Unreleased
 
-- **New: genome comparison report, `--Genome_Report` (29 December 2026).** An optional web page and data files, built from the protein families a core-genome run already finds. It summarises the pan-genome (core, accessory and unique families, and whether it is still growing) and flags genomes that look incomplete or contaminated. The data files list every family, its copies in each genome and its original protein names, for further analysis. With `--AAI` or `--POCP` it also shows those tables as heatmaps in tree order and lists the genome pairs near the usual species and genus cut-offs. Off by default. No other result changes, with or without it.
+- **New: genome comparison report, `--Genome_Report` (29 December 2026).** An optional web page and data files, built from the protein families a core-genome run already finds. It summarises the pan-genome (core, accessory and unique families, and whether it is still growing) and flags genomes that look incomplete or contaminated. Adding `--Marker_Check` also flags genomes that look like a mixture of two, by counting GTDB's single-copy marker genes; only this check needs HMMER's `hmmsearch`. The data files list every family, its copies in each genome and its original protein names, for further analysis. With `--AAI` or `--POCP` it also shows those tables as heatmaps in tree order and lists the genome pairs near the usual species and genus cut-offs. Off by default. No other result changes, with or without it.
 
 ---
 
