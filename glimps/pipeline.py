@@ -27,6 +27,8 @@ import subprocess
 import sys
 import time
 
+from glimps import genome_report
+
 
 # Phase 3: set to True by main() (the CLI entry point) so GLIMPS_Writer
 # writes to the terminal; left False when the pipeline is driven from
@@ -220,6 +222,15 @@ def build_parser():
         default=False,
         required=False,
         help="Determines whether the pipeline produces an AAI Matrix",
+    )
+    arguments.add_argument(
+        "--Genome_Report",
+        action="store_true",
+        default=False,
+        required=False,
+        help="Core-genome mode: writes a genome comparison report (a web page and data files) with "
+             "a pan-genome summary and genome quality flags. With --AAI and --POCP it also compares "
+             "the genomes with the usual species and genus cut-offs. Does not change any other result",
     )
     arguments.add_argument(
         "--Fast_Cluster",
@@ -608,6 +619,7 @@ def _Run_Manifest(config):
         "no_tree": config.No_Tree,
         "polymorphic": config.Polymorphic,
         "concordance": config.Concordance,
+        "genome_report": config.Genome_Report,
         "gpu": config.GPU,
         "seed": config.Seed,
         "inputs": _Input_Checksums(config.Input_Directory),
@@ -646,7 +658,8 @@ _MANIFEST_ADVISORY_KEYS = ("tools",)
 # or target-protein manifest therefore still matches, while an old
 # marker manifest (written under the blanket --incE threshold, before
 # the field existed) mismatches the current scheme and refuses resume.
-_MANIFEST_DEFAULTS = {"marker_thresholds": ""}
+# genome_report defaults to off, which is what every older run was.
+_MANIFEST_DEFAULTS = {"marker_thresholds": "", "genome_report": False}
 
 
 def _Manifest_Mismatches(Stored, Current):
@@ -4039,6 +4052,8 @@ class PipelineConfig:
     Resume: bool = False
     # 2026-12-18, appended for the same reason.
     Max_Memory: str = ""
+    # 2026-12-29, appended for the same reason.
+    Genome_Report: bool = False
 
 
 def Inapplicable_Option_Warnings(config):
@@ -4058,7 +4073,8 @@ def Inapplicable_Option_Warnings(config):
         Mode = "target-protein" if config.Target_Proteins else "marker"
         for Flag, Chosen in (("--POCP", config.POCP),
                              ("--Single_Copy", config.Single_Copy),
-                             ("--Fast_Cluster", config.Fast_Cluster)):
+                             ("--Fast_Cluster", config.Fast_Cluster),
+                             ("--Genome_Report", config.Genome_Report)):
             if Chosen:
                 Warnings.append(
                     "%s only applies to core-genome mode; it will be "
@@ -4138,6 +4154,9 @@ def Core_Pipeline(*args, **kwargs):
     Concordance = config.Concordance
     Resume = config.Resume
     Max_Memory = config.Max_Memory
+    # Core-genome mode only: the other modes look for chosen proteins,
+    # so they do not see a genome's full set of families.
+    Genome_Report = config.Genome_Report and not Target_Proteins and not Marker_Proteins
     Output = GLIMPS_Writer(stdout_messenger, stderr_messenger)
     Pipeline_Start = time.time()
     # BJ's merge (2026-12-20): on the modern engine --Fast_Phylogeny
@@ -4219,7 +4238,8 @@ def Core_Pipeline(*args, **kwargs):
     Output.write("\n:::PROTEIN FAMILY IDENTIFICATION:::\n")
     Family_State = Tracker.Read("family_identification") if Resume_Active else None
     Family_Skipped = Family_State is not None and all(
-        os.path.exists(os.path.join(Protein_Dir, Family)) for Family in Family_State["accepted_proteins"])
+        os.path.exists(os.path.join(Protein_Dir, Family)) for Family in Family_State["accepted_proteins"]) \
+        and (not Genome_Report or os.path.exists(os.path.join(GLIMPSe_Output_Dir, genome_report.REPORT_FILE)))
     if Family_Skipped:
         Accepted_Proteins = Family_State["accepted_proteins"]
         HMMer_Time = Family_State["hmmer_time"]
@@ -4256,6 +4276,13 @@ def Core_Pipeline(*args, **kwargs):
         else:
             HMM_Clusters, Concat_Gen_Dict = ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, MAFFT, HMMBUILD, HMMSEARCH, Log_Dir, Threads, Output, Fast_Cluster)
         HMMer_Time = time.time() - HMMer_Start
+        if Genome_Report:
+            Output.write("Writing genome comparison report...\n")
+            genome_report.write_report(
+                GLIMPSe_Output_Dir, Genome_Dictionary, genome_report.all_families(HMM_Clusters, Concat_Gen_Dict),
+                Protein_Distribution,
+                genome_report.original_headers(Input_Directory, (".fasta", ".fsa", ".faa", ".fas")),
+                requested=[Name for Name, Chosen in (("aai", AAI), ("pocp", POCP)) if Chosen])
         Filtered_Clusters = Protein_Family_Filter(Protein_Dir, Alignment_Dir, Concat_Gen_Dict, HMM_Clusters, GLIMPSe_Output_Dir, Genome_Dictionary, PAMatrix, POCP, Single_Copy, Output)
         if POCP:
             Output.write("Producing Percentage of Conserved Proteins (PoCP) Matrix (Qin et al. 2014 criteria, MMseqs2 search)...\n")
@@ -4427,6 +4454,15 @@ def Core_Pipeline(*args, **kwargs):
         Tracker.Mark("tree", {"fasttree_time": FastTree_Time, "raxml_time": RAxML_Time,
                               "raxml_info": RAxML_Info, "tree_info": Tree_Info})
 
+    if Genome_Report:
+        Output.write("Completing the genome comparison report...\n")
+        Newick = ""
+        if not No_Tree:
+            with open(os.path.join(GLIMPSe_Output_Dir, "Final_Tree.nwk"), "r") as Tree_File:
+                Newick = Tree_File.read()
+        genome_report.finish_report(GLIMPSe_Output_Dir,
+                                    [Genome_Dictionary[ID] for ID in sorted(Genome_Dictionary)], Newick)
+
     # Concordance is its own resumable stage (review fix, 2026-12-17):
     # previously it lived inside the tree stage, so a concordance
     # failure discarded a finished IQ-TREE run on resume.
@@ -4512,7 +4548,7 @@ def main():
             stderr_messenger=stderr_messenger, Seed=args.seed,
             Engine=args.engine, MMseqs=MMseqs, IQTree=IQTree, GPU=args.gpu,
             Concordance=args.Concordance, Resume=args.resume,
-            Max_Memory=args.Max_Memory)
+            Max_Memory=args.Max_Memory, Genome_Report=args.Genome_Report)
         Core_Pipeline(config)
     except PipelineError as err:
         # Phase 2: helpers raise PipelineError instead of calling

@@ -43,6 +43,12 @@ The GLIMPS v2 runs gave the same tree. The GLIMPS v1 tree differed from them at 
 
 ---
 
+## Unreleased
+
+- **New: genome comparison report, `--Genome_Report` (29 December 2026).** An optional web page and data files, built from the protein families a core-genome run already finds. It summarises the pan-genome (core, accessory and unique families, and whether it is still growing) and flags genomes that look incomplete or contaminated. The data files list every family, its copies in each genome and its original protein names, for further analysis. With `--AAI` or `--POCP` it also shows those tables as heatmaps in tree order and lists the genome pairs near the usual species and genus cut-offs. Off by default. No other result changes, with or without it.
+
+---
+
 ## 2.0.0 (23 December 2026)
 
 The first release since 0.8. The version number 2.0.0 was chosen so that it is not confused with "GLIMPS v1": this release contains both GLIMPS v1 and GLIMPS v2. Everything below, down to 0.8, is part of it.
