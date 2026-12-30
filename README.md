@@ -162,7 +162,7 @@ For batch runs there is a Snakemake workflow in `workflow/`. The `packaging/` fo
 ## Preparing your input
 
 - Make a folder with **one protein FASTA file per genome**. The file name becomes the genome's name in the tree, so name files the way you want them labelled.
-- **Use at least 3 genomes if you want a tree.** With 2, the tree step stops with an error.
+- **Use at least 4 genomes if you want a tree.** With fewer, the tree step stops with an error (GLIMPS v2 with `--Fast_Phylogeny` also works with 3).
 - File names must end in `.fasta`, `.faa`, `.fas` or `.fsa`. Other files are skipped with a message.
 - **The sequences must be proteins (amino acids), not DNA.** GLIMPS does not translate DNA. Annotation tools such as Prokka or Bakta produce suitable `.faa` files.
 - Spaces and the characters `' : / , ( )` in file names are replaced or removed, so don't rely on them to tell genomes apart. Two files must not end up with the same name (for example `strain1.faa` and `strain1.fasta`), or the tree step stops with an error.
@@ -247,7 +247,7 @@ Options that don't apply to your current settings are greyed out with the reason
 
 In all three modes, `-d` (default 0.8) sets how widespread a family must be to be used: 0.8 means present in at least 80% of genomes. If no family passes, the run stops; lower `-d` and try again. In the target and marker modes the check counts proteins rather than distinct genomes, so a family with several copies in a few genomes can pass.
 
-**Very different genomes** (such as several phyla) share few families. In a test on 100 bacteria from 14 phyla, only 33 families were in at least 80% of the genomes, and only 9 were in all of them. Marker mode (`-m bac120`) gives the tree more proteins and took 20 minutes instead of over 2 hours, but it didn't bring the tree closer to GTDB's published one: with either mode, 80 of the 97 branches matched. Treat the deepest branches with caution, even when their support is high.
+**Very different genomes** (such as several phyla) share few families. In a test on 100 bacteria from 14 phyla, only 33 families were in at least 80% of the genomes, and only 9 were in all of them. Marker mode (`-m bac120`) gives the tree more proteins and is quick (20 minutes for that set, without the comparison tables), but it didn't bring the tree closer to GTDB's published one: with either mode, 80 of the 97 branches matched. Treat the deepest branches with caution, even when their support is high.
 
 ---
 
@@ -360,7 +360,7 @@ GLIMPS only asks for the programs your chosen settings actually use, and checks 
 | A step fails (for example `MAFFT Error. Check Logs.`) | Open the matching file in `Logs/`. On failure it includes the program's own error and the exact command GLIMPS ran. |
 | IQ-TREE runs out of memory | Use `--Max_Memory` (see [Large datasets](#large-datasets-time-and-memory)) or `--Fast_Phylogeny`, then rerun with `--resume`. |
 | The disk fills up during a run | Free some space, then run the same command with `--resume` (see [Large datasets](#large-datasets-time-and-memory)). |
-| `IQ-TREE Error. Check Logs.` on a very small set | Check that you have at least 3 genomes and that no two files have the same name. |
+| `IQ-TREE Error` or `RAxML Error` on a very small set | Check that you have at least 4 genomes and that no two files have the same name. |
 | `--resume` refuses to continue | The settings, version or input files differ from the original run. Use the original command, or start a new output folder. |
 | Earlier results disappeared | A new run clears its output folder. Use a different folder for each analysis. |
 | The tree changes slightly between runs | Tree searches use a random seed. Use `--seed` to repeat a search exactly; every run's seed is in `Logs/Pipeline Log.txt`. |
