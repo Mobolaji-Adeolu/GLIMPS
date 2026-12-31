@@ -19,6 +19,8 @@ What changed in each GLIMPS release. See [README.md](README.md) for how to use G
   - GLIMPS v1, interrupted while finding families: the resumed run could finish normally with families missing (142 instead of 275 in a test).
   - Both versions, interrupted while aligning families with `--AAI`: an alignment cut off halfway was kept, which gave wrong AAI values or a crash.
   - If you resumed a run after stopping at either point, run it again from the start.
+- **Repeat runs of GLIMPS v1 now give the same families. [changes results]** CD-HIT could group a few proteins differently each time it ran. In a test, 1 of 291 core families was affected. CD-HIT now uses one thread, which is slower: up to 19 minutes instead of 6 on 100 genomes.
+- **A failed HMMER or trimAl step now stops the run.** Before, the run could finish normally with a family split or missing. Runs without failures are unchanged.
 
 ---
 
