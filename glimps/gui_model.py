@@ -214,7 +214,7 @@ PAGES = (
                   applies=_needs_tree),
         )),
     )),
-    Page("performance", "Performance", "Threads, IQ-TREE memory and GPU.", (
+    Page("performance", "Performance", "Threads and IQ-TREE memory.", (
         Section("Compute", (
             Field("Threads", "Threads", "number", "Number of CPU threads to use."),
             Field("Max_Memory", "IQ-TREE memory cap", "text",
@@ -222,9 +222,6 @@ PAGES = (
                   "same tree. Use it when the memory estimate printed after IQ-TREE stage 1 exceeds your RAM. "
                   "The peak runs about 8% above the cap, so set it to no more than about 90% of free memory.",
                   applies=_modern_full_tree),
-            Field("gpu", "Use the GPU for MMseqs2", "check",
-                  "Needs an NVIDIA GPU and a GPU build of MMseqs2; falls back to the CPU otherwise.",
-                  applies=_modern_only),
         )),
     )),
     Page("tools", "Tools", "External programs. Only the ones your settings need are checked.", (

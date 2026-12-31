@@ -43,7 +43,7 @@ def _modern_merge(tmp_path, clusters, hits, genome_num=6):
     with mock.patch.object(gp, "_mmseqs_run", side_effect=_merge_side_effect(hits)):
         return gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
                                      [c[:] for c in clusters], seqs, genome_num,
-                                     1, "cpu", mock.Mock(), 1)
+                                     1, mock.Mock(), 1)
 
 
 def test_merge_allowed_helper_truth_table():
@@ -317,7 +317,7 @@ def test_gui_style_config_gets_modern_tool_defaults(tmp_path):
     captured = {}
 
     def fake_cluster(Genome_Dir, Protein_Dir, MMseqs, Log_Dir, Threads,
-                     Output, Fast_Cluster, GPU_Mode="cpu"):
+                     Output, Fast_Cluster):
         captured["MMseqs"] = MMseqs
         return ([], {})
 

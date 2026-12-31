@@ -6,17 +6,14 @@ modern engine lives in tests/test_e2e_modern.py (skipped unless the
 tools are on PATH).
 
 Covered here:
-- CLI/config plumbing for --engine/--mmseqs/--iqtree/--gpu;
+- CLI/config plumbing for --engine/--mmseqs/--iqtree;
 - MMseqs cluster.tsv parsing;
-- the easy-cluster command line (Phase 3 parameters, GPU flag);
+- the easy-cluster command line (Phase 3 parameters);
 - the cascade's representative-chaining expansion (the analogue of
   Parse_Clusters merging);
 - the merge round's legacy merge rule (first qualifying hit, combined
   distinct-genome count strictly less than the genome total, the
   1e-20 inclusion-threshold analogue);
-- the merge round's GPU-search failure fallback (one CPU retry,
-  remembered for the rest of the run; CPU errors still raise);
-- GPU mode resolution (all four branches, mocked detection);
 - Run_IQTree command construction and Final_Tree production.
 """
 import os
@@ -38,7 +35,6 @@ def test_check_arguments_engine_defaults(monkeypatch):
     assert args.engine == "modern"
     assert args.mmseqs == "mmseqs"
     assert args.iqtree == "iqtree2"
-    assert args.gpu is False
 
 
 def test_check_arguments_engine_legacy_explicit(monkeypatch):
@@ -50,24 +46,23 @@ def test_check_arguments_engine_legacy_explicit(monkeypatch):
 
 def test_check_arguments_engine_modern(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["prog", "-i", "in_dir", "-o", "out_dir",
-                                      "--engine", "modern", "--gpu",
+                                      "--engine", "modern",
                                       "--mmseqs", "/opt/mmseqs", "--iqtree", "/opt/iqtree2"])
     args = gp.check_arguments()
     assert args.engine == "modern"
     assert args.mmseqs == "/opt/mmseqs"
     assert args.iqtree == "/opt/iqtree2"
-    assert args.gpu is True
 
 
 def test_config_phase4_defaults():
     cfg = gp.PipelineConfig()
     assert cfg.Engine == "modern"
-    assert cfg.MMseqs == "" and cfg.IQTree == "" and cfg.GPU is False
+    assert cfg.MMseqs == "" and cfg.IQTree == ""
 
 
 def test_default_dependency_args_engine():
     deps = gp.default_dependency_args()
-    assert deps.engine == "modern" and deps.gpu is False
+    assert deps.engine == "modern"
     assert deps.mmseqs == "mmseqs" and deps.iqtree == "iqtree2"
 
 
@@ -119,33 +114,21 @@ def _fake_check_output_factory(captured):
     return fake_check_output
 
 
-def test_easy_cluster_command_cpu(tmp_path):
+def test_easy_cluster_command(tmp_path):
     captured = []
     with mock.patch.object(gp.subprocess, "check_output",
                            side_effect=_fake_check_output_factory(captured)):
         clusters = gp.Run_MMseqs_EasyCluster(
             "mmseqs", str(tmp_path), "in.fasta", str(tmp_path), "Step_0.9",
-            "0.9", 3, "cpu")
+            "0.9", 3)
     cmd = captured[0]
     assert cmd[0] == "mmseqs" and cmd[1] == "easy-cluster"
     assert cmd[cmd.index("--min-seq-id") + 1] == "0.9"
     assert cmd[cmd.index("-c") + 1] == "0.5"
     assert cmd[cmd.index("--cov-mode") + 1] == "1"
     assert cmd[cmd.index("--threads") + 1] == "3"
-    assert "--gpu" not in cmd
     assert clusters == [[">0001000001", ">0002000001"]]
     assert (tmp_path / "MMseqs.txt").exists()
-
-
-def test_easy_cluster_command_gpu(tmp_path):
-    captured = []
-    with mock.patch.object(gp.subprocess, "check_output",
-                           side_effect=_fake_check_output_factory(captured)):
-        gp.Run_MMseqs_EasyCluster(
-            "mmseqs", str(tmp_path), "in.fasta", str(tmp_path), "Step_0.9",
-            "0.9", 3, "gpu")
-    cmd = captured[0]
-    assert cmd[cmd.index("--gpu") + 1] == "1"
 
 
 def test_mmseqs_failure_raises_pipeline_error(tmp_path):
@@ -154,7 +137,7 @@ def test_mmseqs_failure_raises_pipeline_error(tmp_path):
                            side_effect=sp.CalledProcessError(1, "mmseqs", "boom")):
         try:
             gp.Run_MMseqs_EasyCluster("mmseqs", str(tmp_path), "in.fasta",
-                                      str(tmp_path), "Step", "0.9", 1, "cpu")
+                                      str(tmp_path), "Step", "0.9", 1)
         except gp.PipelineError as err:
             assert "MMseqs Error" in str(err)
         else:
@@ -174,7 +157,7 @@ def test_cascade_representative_chaining(tmp_path):
     }
 
     def fake_easy_cluster(MMseqs, Log_Dir, Input_File, Work_Dir, Name,
-                          Threshold, Threads, GPU_Mode):
+                          Threshold, Threads):
         return [list(c) for c in rounds[Threshold]]
 
     genome_dir = str(tmp_path)
@@ -185,7 +168,7 @@ def test_cascade_representative_chaining(tmp_path):
                            side_effect=fake_easy_cluster):
         clusters = gp.Run_MMseqs_Cascade(genome_dir, "mmseqs", str(tmp_path),
                                          os.path.join(genome_dir, "ConcatenatedGenomeFiles"),
-                                         seqs, 2, "cpu", mock.Mock())
+                                         seqs, 2, mock.Mock())
     assert clusters == [[">0001000001", ">0002000001", ">0001000002"],
                         [">0002000002"]]
     # representative files for the intermediate rounds were written
@@ -218,7 +201,7 @@ def test_merge_round_legacy_rule(tmp_path):
             "0001000002\t0002000002\t1e-10\n")
     with mock.patch.object(gp, "_mmseqs_run", side_effect=_merge_side_effect(hits)):
         merged = gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
-                                       clusters, seqs, 4, 2, "cpu", mock.Mock(), 1)
+                                       clusters, seqs, 4, 2, mock.Mock(), 1)
     assert merged == [[">0001000001", ">0002000001", ">0002000002"],
                       [">0001000002", ">0003000001"]]
 
@@ -249,7 +232,7 @@ def test_merge_round_hit_order_deterministic(tmp_path):
     for hits in (hits_a, hits_b):
         with mock.patch.object(gp, "_mmseqs_run", side_effect=_merge_side_effect(hits)):
             merged = gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
-                                           [c[:] for c in clusters], seqs, 4, 2, "cpu",
+                                           [c[:] for c in clusters], seqs, 4, 2,
                                            mock.Mock(), 1)
         assert merged == expected
 
@@ -277,16 +260,14 @@ _MERGE_EXPECTED = [[">0001000001", ">0002000001", ">0002000002"],
                    [">0001000002", ">0003000001"]]
 
 
-def test_merge_round_cpu_command_sequence(tmp_path):
-    """CPU mode: the exact pre-fix command sequence — createdb x2,
-    search on the original DBs (no --gpu), convertalis on the
-    original DBs. The GPU fix must not change CPU behaviour at all."""
+def test_merge_round_command_sequence(tmp_path):
+    """createdb x2, one search, then convertalis on the same DBs."""
     calls = []
     with mock.patch.object(gp, "_mmseqs_run",
                            side_effect=_recording_merge_run(calls, _MERGE_HITS)):
         merged = gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
                                        [list(c) for c in _MERGE_CLUSTERS],
-                                       _MERGE_SEQS, 4, 2, "cpu", mock.Mock(), 1)
+                                       _MERGE_SEQS, 4, 2, mock.Mock(), 1)
     assert merged == _MERGE_EXPECTED
     work = os.path.join(str(tmp_path), "MMseqs_Work", "Merge_Round_1")
     qdb, tdb = os.path.join(work, "QueryDB"), os.path.join(work, "TargetDB")
@@ -296,121 +277,12 @@ def test_merge_round_cpu_command_sequence(tmp_path):
     search = calls[2]
     assert search[1] == qdb and search[2] == tdb
     assert search[search.index("--num-iterations") + 1] == "2"
-    assert "--gpu" not in search
-    assert not any(c[0] == "makepaddedseqdb" for c in calls)
     convertalis = calls[3]
     assert convertalis[1] == qdb and convertalis[2] == tdb
 
 
-def test_merge_round_gpu_command_sequence(tmp_path):
-    """GPU mode (BJ's RTX 5070 Ti validation failure, CHANGELOG.md
-    item 2): the GPU prefilter rejects unpadded createdb databases,
-    so both DBs are padded with makepaddedseqdb after createdb and
-    the search and convertalis use the padded DBs; --gpu 1 is passed
-    to the search only, and --num-iterations 2 is kept (iterative
-    profile search is GPU-supported). Merge results are identical
-    to CPU mode for the same hits."""
-    calls = []
-    with mock.patch.object(gp, "_mmseqs_run",
-                           side_effect=_recording_merge_run(calls, _MERGE_HITS)):
-        merged = gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
-                                       [list(c) for c in _MERGE_CLUSTERS],
-                                       _MERGE_SEQS, 4, 2, "gpu", mock.Mock(), 1)
-    assert merged == _MERGE_EXPECTED
-    work = os.path.join(str(tmp_path), "MMseqs_Work", "Merge_Round_1")
-    qdb, tdb = os.path.join(work, "QueryDB"), os.path.join(work, "TargetDB")
-    qpad, tpad = qdb + "_pad", tdb + "_pad"
-    assert [c[0] for c in calls] == ["createdb", "createdb", "makepaddedseqdb",
-                                     "makepaddedseqdb", "search", "convertalis"]
-    assert calls[2][1:] == [qdb, qpad]
-    assert calls[3][1:] == [tdb, tpad]
-    search = calls[4]
-    assert search[1] == qpad and search[2] == tpad
-    assert search[search.index("--gpu") + 1] == "1"
-    assert search[search.index("--num-iterations") + 1] == "2"
-    convertalis = calls[5]
-    assert convertalis[1] == qpad and convertalis[2] == tpad
-
-
-def _gpu_failing_merge_run(calls, hits_text):
-    """Recording _mmseqs_run fake whose GPU search dies the way BJ's
-    RTX 5070 Ti run did (the GPU prefilter aborts — here surfaced as
-    the PipelineError _mmseqs_run raises); every other call succeeds
-    and convertalis writes the hits file."""
-    def fake_run(MMseqs, Args, Log_Dir):
-        calls.append(list(Args))
-        if Args[0] == "search" and "--gpu" in Args:
-            raise gp.PipelineError("\nMMseqs Error. Check Logs.\n")
-        if Args[0] == "convertalis":
-            with open(Args[4], "w") as fh:
-                fh.write(hits_text)
-        return ""
-    return fake_run
-
-
-def test_merge_round_gpu_search_failure_falls_back_to_cpu(tmp_path, out):
-    """GPU search failure (CHANGELOG.md, second validation
-    round): the Bioconda build's libmarv PSSM kernels have no image
-    for BJ's Blackwell GPU, so the GPU prefilter aborts. The round
-    must retry its search once on CPU — original unpadded DBs, no
-    --gpu, fresh result/tmp names — convertalis must read the DBs
-    the successful search used, the merges must be the CPU ones, and
-    both fallback log lines must be emitted."""
-    calls = []
-    with mock.patch.object(gp, "_Mmseqs_GPU_Search_Unavailable", False), \
-            mock.patch.object(gp, "_mmseqs_run",
-                              side_effect=_gpu_failing_merge_run(calls, _MERGE_HITS)):
-        merged = gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
-                                       [list(c) for c in _MERGE_CLUSTERS],
-                                       _MERGE_SEQS, 4, 2, "gpu", out, 1)
-        assert gp._Mmseqs_GPU_Search_Unavailable is True
-    assert merged == _MERGE_EXPECTED
-    work = os.path.join(str(tmp_path), "MMseqs_Work", "Merge_Round_1")
-    qdb, tdb = os.path.join(work, "QueryDB"), os.path.join(work, "TargetDB")
-    assert [c[0] for c in calls] == ["createdb", "createdb", "makepaddedseqdb",
-                                     "makepaddedseqdb", "search", "search",
-                                     "convertalis"]
-    gpu_search, cpu_search = calls[4], calls[5]
-    assert gpu_search[1] == qdb + "_pad" and gpu_search[2] == tdb + "_pad"
-    assert gpu_search[gpu_search.index("--gpu") + 1] == "1"
-    assert cpu_search[1] == qdb and cpu_search[2] == tdb
-    assert "--gpu" not in cpu_search
-    assert cpu_search[3] == os.path.join(work, "ResultDB_CPU")
-    convertalis = calls[6]
-    assert convertalis[1] == qdb and convertalis[2] == tdb
-    assert convertalis[3] == os.path.join(work, "ResultDB_CPU")
-    assert any("GPU merge-round search failed" in s
-               and "retrying merge round 1 on CPU" in s for s in out.written)
-    assert any("GPU merge-round search disabled for this run" in s
-               for s in out.written)
-
-
-def test_merge_round_gpu_failure_remembered_for_later_rounds(tmp_path, out):
-    """After one GPU search failure, later merge rounds of the same
-    run go straight to the CPU search: no padding, no --gpu attempt,
-    and the fallback is not announced a second time."""
-    calls = []
-    with mock.patch.object(gp, "_Mmseqs_GPU_Search_Unavailable", False), \
-            mock.patch.object(gp, "_mmseqs_run",
-                              side_effect=_gpu_failing_merge_run(calls, _MERGE_HITS)):
-        gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
-                              [list(c) for c in _MERGE_CLUSTERS],
-                              _MERGE_SEQS, 4, 2, "gpu", out, 1)
-        calls.clear()
-        out.written.clear()
-        merged = gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
-                                       [list(c) for c in _MERGE_CLUSTERS],
-                                       _MERGE_SEQS, 4, 2, "gpu", out, 2)
-    assert merged == _MERGE_EXPECTED
-    assert [c[0] for c in calls] == ["createdb", "createdb", "search", "convertalis"]
-    assert not any("--gpu" in c for c in calls)
-    assert not any(c[0] == "makepaddedseqdb" for c in calls)
-    assert not any("GPU merge-round search" in s for s in out.written)
-
-
-def test_merge_round_cpu_search_failure_still_raises(tmp_path):
-    """The fallback must not swallow genuine CPU failures: a search
-    error in CPU mode propagates as PipelineError, exactly as before."""
+def test_merge_round_search_failure_raises(tmp_path):
+    """A search error propagates as PipelineError."""
     def failing_run(MMseqs, Args, Log_Dir):
         if Args[0] == "search":
             raise gp.PipelineError("\nMMseqs Error. Check Logs.\n")
@@ -419,7 +291,7 @@ def test_merge_round_cpu_search_failure_still_raises(tmp_path):
         with pytest.raises(gp.PipelineError):
             gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
                                   [list(c) for c in _MERGE_CLUSTERS],
-                                  _MERGE_SEQS, 4, 2, "cpu", mock.Mock(), 1)
+                                  _MERGE_SEQS, 4, 2, mock.Mock(), 1)
 
 
 def test_merge_round_no_multi_clusters(tmp_path):
@@ -427,62 +299,8 @@ def test_merge_round_no_multi_clusters(tmp_path):
     with mock.patch.object(gp, "_mmseqs_run",
                            side_effect=AssertionError("must not run tools")):
         merged = gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
-                                       clusters, {}, 2, 1, "cpu", mock.Mock(), 1)
+                                       clusters, {}, 2, 1, mock.Mock(), 1)
     assert merged == clusters
-
-
-# --- GPU mode resolution ----------------------------------------------------------
-def test_gpu_mode_not_requested(out):
-    with mock.patch.object(gp, "_cuda_available",
-                           side_effect=AssertionError("must not probe")):
-        assert gp.resolve_gpu_mode(False, "mmseqs", out) == "cpu"
-    assert any("GPU not requested" in s for s in out.written)
-
-
-def test_gpu_mode_no_cuda(out):
-    with mock.patch.object(gp, "_cuda_available", return_value=False):
-        assert gp.resolve_gpu_mode(True, "mmseqs", out) == "cpu"
-    assert any("no CUDA device" in s for s in out.written)
-
-
-def test_gpu_mode_not_capable(out):
-    with mock.patch.object(gp, "_cuda_available", return_value=True), \
-         mock.patch.object(gp, "_mmseqs_gpu_capable", return_value=False):
-        assert gp.resolve_gpu_mode(True, "mmseqs", out) == "cpu"
-    assert any("does not advertise GPU" in s for s in out.written)
-
-
-def test_gpu_mode_gpu(out):
-    with mock.patch.object(gp, "_cuda_available", return_value=True), \
-         mock.patch.object(gp, "_mmseqs_gpu_capable", return_value=True):
-        assert gp.resolve_gpu_mode(True, "mmseqs", out) == "gpu"
-    assert any("compute mode: GPU" in s for s in out.written)
-
-
-def test_mmseqs_gpu_capable_detection():
-    with mock.patch.object(gp.subprocess, "check_output",
-                           return_value="options: --gpu INT  Use GPU [0]"):
-        assert gp._mmseqs_gpu_capable("mmseqs") is True
-    with mock.patch.object(gp.subprocess, "check_output",
-                           return_value="options: --threads INT"):
-        assert gp._mmseqs_gpu_capable("mmseqs") is False
-    import subprocess as sp
-    with mock.patch.object(gp.subprocess, "check_output",
-                           side_effect=sp.CalledProcessError(1, "mmseqs")):
-        assert gp._mmseqs_gpu_capable("mmseqs") is False
-
-
-def test_cuda_available():
-    with mock.patch.object(gp.shutil, "which", return_value=None):
-        assert gp._cuda_available() is False
-    with mock.patch.object(gp.shutil, "which", return_value="/usr/bin/nvidia-smi"), \
-         mock.patch.object(gp.subprocess, "check_call", return_value=0):
-        assert gp._cuda_available() is True
-    import subprocess as sp
-    with mock.patch.object(gp.shutil, "which", return_value="/usr/bin/nvidia-smi"), \
-         mock.patch.object(gp.subprocess, "check_call",
-                           side_effect=sp.CalledProcessError(1, "nvidia-smi")):
-        assert gp._cuda_available() is False
 
 
 # --- IQ-TREE ---------------------------------------------------------------------

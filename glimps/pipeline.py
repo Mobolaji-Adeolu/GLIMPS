@@ -396,15 +396,6 @@ def build_parser():
         help="Path to the IQ-TREE 2 executable (GLIMPS v2 only)",
     )
     arguments.add_argument(
-        "--gpu",
-        action="store_true",
-        default=False,
-        required=False,
-        help="Request GPU (CUDA) acceleration for the MMseqs2 steps of GLIMPS v2. "
-             "Silently falls back to CPU when no CUDA device or no GPU-capable MMseqs build "
-             "is available; the mode actually used is recorded in the run output",
-    )
-    arguments.add_argument(
         "--Concordance",
         action="store_true",
         default=False,
@@ -651,7 +642,6 @@ def _Run_Manifest(config):
         "concordance": config.Concordance,
         "genome_report": config.Genome_Report,
         "marker_check": config.Marker_Check,
-        "gpu": config.GPU,
         "seed": config.Seed,
         "inputs": _Input_Checksums(config.Input_Directory),
         "tools": _Tool_Fingerprints(config),
@@ -708,6 +698,10 @@ def _Manifest_Mismatches(Stored, Current):
         # any other mode.
         Stored = dict(Stored, fast_phylogeny="iqtree-no-ufboot")
     Mismatches = []
+    if Stored.get("gpu"):
+        # GLIMPS 2.0.0 had a --gpu option, which gave slightly different
+        # families. Such a run is not finished with CPU searches.
+        Mismatches.append("gpu (this option was removed)")
     for Key, Value in Current.items():
         if Key in _MANIFEST_ADVISORY_KEYS:
             continue
@@ -824,7 +818,7 @@ def default_dependency_args():
     return argparse.Namespace(cdhit="cd-hit", jackhmmer="jackhmmer", hmmbuild="hmmbuild",
                               hmmsearch="hmmsearch", mafft="mafft", trimal="trimal",
                               fasttree="FastTreeMP", raxml="raxmlHPC-PTHREADS", Threads=0,
-                              engine="modern", mmseqs="mmseqs", iqtree="iqtree2", gpu=False,
+                              engine="modern", mmseqs="mmseqs", iqtree="iqtree2",
                               Alignment_Filtering="Trim", Target_Proteins="", Marker_Proteins="",
                               Fast_Cluster=False, Fast_Phylogeny=False, No_Tree=False)
 
@@ -1571,7 +1565,7 @@ def Parse_MMseqs_Clusters(Cluster_TSV):
     return Canonical
 
 
-def Run_MMseqs_EasyCluster(MMseqs, Log_Dir, Input_File, Work_Dir, Name, Threshold, Threads, GPU_Mode):
+def Run_MMseqs_EasyCluster(MMseqs, Log_Dir, Input_File, Work_Dir, Name, Threshold, Threads):
     """Runs one mmseqs easy-cluster step and returns its clusters.
 
     Parameters mirror the legacy CD-HIT step as evaluated in Phase 3:
@@ -1582,8 +1576,6 @@ def Run_MMseqs_EasyCluster(MMseqs, Log_Dir, Input_File, Work_Dir, Name, Threshol
     cmd = [MMseqs, "easy-cluster", Input_File, Prefix, os.path.join(Work_Dir, Name + "_tmp"),
            "--min-seq-id", Threshold, "-c", "0.5", "--cov-mode", "1",
            "--threads", str(Threads)]
-    if GPU_Mode == "gpu":
-        cmd += ["--gpu", "1"]
     _mmseqs_run(MMseqs, cmd[1:], Log_Dir)
     return Parse_MMseqs_Clusters(Prefix + "_cluster.tsv")
 
@@ -1598,7 +1590,7 @@ def _Write_Rep_File(File_Path, Clusters, Concat_Gen_Dict):
             Rep_File.write(Concat_Gen_Dict[cluster[0]] + "\n")
 
 
-def Run_MMseqs_Cascade(Genome_Dir, MMseqs, Log_Dir, ConcatenatedGenomeFile, Concat_Gen_Dict, Threads, GPU_Mode, Output):
+def Run_MMseqs_Cascade(Genome_Dir, MMseqs, Log_Dir, ConcatenatedGenomeFile, Concat_Gen_Dict, Threads, Output):
     """Cascaded MMseqs2 clustering at the legacy CD-HIT thresholds
     (0.9, 0.8, 0.7, 0.6). Each round clusters the previous round's
     representative sequences; memberships are then expanded through
@@ -1614,7 +1606,7 @@ def Run_MMseqs_Cascade(Genome_Dir, MMseqs, Log_Dir, ConcatenatedGenomeFile, Conc
     for Step, Threshold in enumerate(Thresholds):
         New_Clusters = Run_MMseqs_EasyCluster(MMseqs, Log_Dir, Input_File, Work_Dir,
                                               "MMseqs_Clusters_" + Threshold, Threshold,
-                                              Threads, GPU_Mode)
+                                              Threads)
         if Clusters is None:
             Clusters = New_Clusters
         else:
@@ -1632,16 +1624,7 @@ def Run_MMseqs_Cascade(Genome_Dir, MMseqs, Log_Dir, ConcatenatedGenomeFile, Conc
     return Clusters
 
 
-# Set the first time a GPU merge-round search fails in this process:
-# some MMseqs2 builds' GPU kernels do not cover every device (BJ's
-# RTX 5070 Ti / Blackwell sm_120 validation: the libmarv PSSM kernel
-# has no image for the device and the prefilter aborts — see
-# CHANGELOG.md). Once set, later merge rounds of the run go
-# straight to the CPU search instead of crashing repeatedly.
-_Mmseqs_GPU_Search_Unavailable = False
-
-
-def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, Genome_Num, Threads, GPU_Mode, Output, Round_Num):
+def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, Genome_Num, Threads, Output, Round_Num):
     """One merge round of the modern engine — the analogue of one
     legacy HMM_Clustering round. An MMseqs2 iterative profile search
     (--num-iterations 2) of the multi-protein clusters' representatives
@@ -1654,14 +1637,7 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
     Genome_Num with disjoint genome sets) is merged, and the scan
     stops.
     Only hits with e-value <= 1e-20 are considered, mirroring the
-    legacy hmmsearch --incE inclusion threshold.
-
-    GPU grace: if the GPU search itself fails (e.g. the build's GPU
-    PSSM kernel has no image for the device), the round's search is
-    retried once on CPU against the original unpadded DBs and the
-    failure is remembered for the rest of the run — a per-step
-    fallback, so the easy-cluster GPU steps are unaffected."""
-    global _Mmseqs_GPU_Search_Unavailable
+    legacy hmmsearch --incE inclusion threshold."""
     Work_Dir = os.path.join(Genome_Dir, "MMseqs_Work", "Merge_Round_" + str(Round_Num))
     if not os.path.exists(Work_Dir):
         os.makedirs(Work_Dir)
@@ -1678,55 +1654,9 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
     Hits_TSV = os.path.join(Work_Dir, "Hits.tsv")
     _mmseqs_run(MMseqs, ["createdb", All_Reps_File, Target_DB], Log_Dir)
     _mmseqs_run(MMseqs, ["createdb", Query_File, Query_DB], Log_Dir)
-    Search_Query_DB, Search_Target_DB = Query_DB, Target_DB
-    GPU_Search = GPU_Mode == "gpu" and not _Mmseqs_GPU_Search_Unavailable
-    if GPU_Search:
-        # The MMseqs2 GPU prefilter (ungappedprefilter/MARV) refuses
-        # ordinary createdb databases ("Database ... is not a valid
-        # GPU database / Please call: makepaddedseqdb ..."); the
-        # easy-cluster steps above never hit this because easy-cluster
-        # pads internally. Both DBs are therefore reformatted with
-        # makepaddedseqdb before the search. A padded DB holds exactly
-        # the same entries and FASTA IDs as its source (the padding is
-        # intra-sequence: length padding plus tantan masking), so no
-        # synthetic entries can appear in the hits — but the internal
-        # entry order can differ, so convertalis must read the padded
-        # DBs the search actually used, not the originals, or result
-        # indices would resolve to the wrong sequences. Iterative
-        # profile search is GPU-supported (the search workflow keeps
-        # --num-iterations under --gpu and prefilters every iteration,
-        # profiles included, with the ungapped GPU prefilter), so the
-        # search parameters are unchanged. See CHANGELOG.md.
-        Search_Query_DB = Query_DB + "_pad"
-        Search_Target_DB = Target_DB + "_pad"
-        _mmseqs_run(MMseqs, ["makepaddedseqdb", Query_DB, Search_Query_DB], Log_Dir)
-        _mmseqs_run(MMseqs, ["makepaddedseqdb", Target_DB, Search_Target_DB], Log_Dir)
-    Search_Cmd = ["search", Search_Query_DB, Search_Target_DB, Result_DB, os.path.join(Work_Dir, "Search_Tmp"),
-                  "--num-iterations", "2", "-e", "1e-5", "--threads", str(Threads)]
-    if GPU_Search:
-        Search_Cmd += ["--gpu", "1"]
-    try:
-        _mmseqs_run(MMseqs, Search_Cmd, Log_Dir)
-    except PipelineError:
-        if not GPU_Search:
-            raise
-        # Graceful per-step fallback (CHANGELOG.md): the
-        # GPU prefilter died — e.g. "no kernel image is available for
-        # execution on the device" when the build's libmarv PSSM
-        # kernels were not compiled for the device's compute
-        # capability. Retry this round's search once on CPU against
-        # the original unpadded DBs, under fresh result/tmp names so
-        # the crashed GPU attempt's partial state cannot leak in, and
-        # remember the failure so later rounds skip the GPU search.
-        _Mmseqs_GPU_Search_Unavailable = True
-        Output.write("MMseqs GPU merge-round search failed (Prefilter died — GPU kernel unavailable for this device/build); retrying merge round " + str(Round_Num) + " on CPU.\n")
-        Output.write("GPU merge-round search disabled for this run; using CPU for remaining merge rounds.\n")
-        Search_Query_DB, Search_Target_DB = Query_DB, Target_DB
-        Result_DB = Result_DB + "_CPU"
-        Search_Cmd = ["search", Query_DB, Target_DB, Result_DB, os.path.join(Work_Dir, "Search_Tmp_CPU"),
-                      "--num-iterations", "2", "-e", "1e-5", "--threads", str(Threads)]
-        _mmseqs_run(MMseqs, Search_Cmd, Log_Dir)
-    _mmseqs_run(MMseqs, ["convertalis", Search_Query_DB, Search_Target_DB, Result_DB, Hits_TSV,
+    _mmseqs_run(MMseqs, ["search", Query_DB, Target_DB, Result_DB, os.path.join(Work_Dir, "Search_Tmp"),
+                         "--num-iterations", "2", "-e", "1e-5", "--threads", str(Threads)], Log_Dir)
+    _mmseqs_run(MMseqs, ["convertalis", Query_DB, Target_DB, Result_DB, Hits_TSV,
                          "--format-output", "query,target,evalue,fident,qcov,tcov"], Log_Dir)
     Hits = {}
     Hit_Stats = {}
@@ -1829,7 +1759,7 @@ def _Write_Merge_Log(Log_Dir, Records, Round_Num, Output):
                     _MERGE_LOG_NAME))
 
 
-def ClusterCoreProts_MMseqs(Genome_Dir, Protein_Dir, MMseqs, Log_Dir, Threads, Output, Fast_Cluster, GPU_Mode="cpu"):
+def ClusterCoreProts_MMseqs(Genome_Dir, Protein_Dir, MMseqs, Log_Dir, Threads, Output, Fast_Cluster):
     """Automated core protein family identification — Phase 4 modern
     engine (MMseqs2). Drop-in counterpart of ClusterCoreProts: same
     inputs/outputs (multi-protein clusters and the concatenated-genome
@@ -1844,7 +1774,7 @@ def ClusterCoreProts_MMseqs(Genome_Dir, Protein_Dir, MMseqs, Log_Dir, Threads, O
         os.remove(os.path.join(Log_Dir, _MERGE_LOG_NAME))
     Output.write("Clustering proteins with MMseqs2 (cascaded easy-cluster)...\n")
     Clusters = Run_MMseqs_Cascade(Genome_Dir, MMseqs, Log_Dir, ConcatenatedGenomeFile,
-                                   Concat_Gen_Dict, Threads, GPU_Mode, Output)
+                                   Concat_Gen_Dict, Threads, Output)
     Output.write("MMseqs2 clustering step complete.\n")
     Clusters_Only_Multi = Remove_Singletons(Clusters)
     Create_Prot_Files(Protein_Dir, Concat_Gen_Dict, Clusters_Only_Multi)
@@ -1853,59 +1783,12 @@ def ClusterCoreProts_MMseqs(Genome_Dir, Protein_Dir, MMseqs, Log_Dir, Threads, O
     for Round_Num in (1, 2):
         Output.write("Performing MMseqs2 iterative profile search merge round " + str(Round_Num) + "...\n")
         Merged = MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict,
-                                    Genome_Num, Threads, GPU_Mode, Output, Round_Num)
+                                    Genome_Num, Threads, Output, Round_Num)
         Merged_Only_Multi = Remove_Singletons(Merged)
         Remove_Changed_Clusters(Protein_Dir, Clusters_Only_Multi, Merged_Only_Multi)
         Create_Prot_Files(Protein_Dir, Concat_Gen_Dict, Merged_Only_Multi)
         Clusters, Clusters_Only_Multi = Merged, Merged_Only_Multi
     return Clusters_Only_Multi, Concat_Gen_Dict
-
-
-def _cuda_available():
-    """True if an NVIDIA GPU is visible through nvidia-smi. Never raises:
-    any failure simply means 'no usable CUDA device'."""
-    if shutil.which("nvidia-smi") is None:
-        return False
-    try:
-        subprocess.check_call(["nvidia-smi", "-L"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (subprocess.CalledProcessError, OSError):
-        return False
-    return True
-
-
-def _mmseqs_gpu_capable(MMseqs):
-    """True if the mmseqs binary advertises a --gpu option (MMseqs2-GPU
-    builds list it in the easy-cluster help; builds without the option
-    do not). Any failure to even produce help means 'not capable'.
-    Note this is a heuristic capability check: whether the GPU path
-    actually executes on a given machine is what the hardware
-    validation script in scripts/validate_gpu.sh establishes."""
-    try:
-        Help_Out = subprocess.check_output([MMseqs, "easy-cluster", "--help"],
-                                           stderr=subprocess.STDOUT, text=True)
-    except (subprocess.CalledProcessError, OSError):
-        return False
-    return "--gpu" in Help_Out
-
-
-def resolve_gpu_mode(GPU_Requested, MMseqs, Output):
-    """Decides the compute mode for the modern engine's MMseqs2 calls:
-    'gpu' only when GPU was requested AND a CUDA device is visible AND
-    the mmseqs binary advertises GPU support. Every other case falls
-    back to 'cpu' — silently apart from the log line written here, so
-    the mode actually used is always recorded in the run output
-    (Phase 4 item 2)."""
-    if not GPU_Requested:
-        Output.write("MMseqs compute mode: CPU (GPU not requested).\n")
-        return "cpu"
-    if not _cuda_available():
-        Output.write("MMseqs compute mode: CPU (GPU requested, but no CUDA device detected; falling back to CPU).\n")
-        return "cpu"
-    if not _mmseqs_gpu_capable(MMseqs):
-        Output.write("MMseqs compute mode: CPU (GPU requested, but this MMseqs build does not advertise GPU support; falling back to CPU).\n")
-        return "cpu"
-    Output.write("MMseqs compute mode: GPU (CUDA device detected; MMseqs advertises GPU support).\n")
-    return "gpu"
 
 
 # Longest family name taken from a target protein's header: the name
@@ -2321,8 +2204,7 @@ def _POCP_Max_Seqs(Genome_Number):
     return max(300, 4 * Genome_Number)
 
 
-def Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, Genome_Dir, MMseqs, Threads, Log_Dir, Output,
-               GPU_Mode="cpu"):
+def Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, Genome_Dir, MMseqs, Threads, Log_Dir, Output):
     """Generates the PoCP (Percentage of Conserved Proteins) Matrix by
     the published method of Qin et al. (2014).
 
@@ -2344,17 +2226,7 @@ def Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, Genome_Dir, MMseqs, Thread
     thresholds (MMseqs2 in place of BLASTP; identity is
     alignment-length based, as in BLAST), independently of the
     families, so it is a property of the genome pair alone. The
-    diagonal is 1.0. Values are fractions in [0, 1].
-
-    GPU (review round 3, 2026-12-17): with GPU_Mode "gpu" the search
-    runs on MMseqs2-GPU (createdb -> makepaddedseqdb -> search --gpu 1
-    -> convertalis on the padded DB, as in the merge rounds). The GPU
-    uses MMseqs2's ungapped prefilter instead of the k-mer prefilter;
-    the MMseqs2-GPU paper reports equal or higher sensitivity, so a
-    GPU run can find slightly more qualifying hits than a CPU run. If
-    the GPU search fails (or failed earlier in this run), the CPU
-    easy-search below is used, exactly as before."""
-    global _Mmseqs_GPU_Search_Unavailable
+    diagonal is 1.0. Values are fractions in [0, 1]."""
     Proteome = os.path.join(Genome_Dir, "ConcatenatedGenomeFiles")
     IDs = sorted(Genome_Dictionary.keys())
     Totals = {ID: 0 for ID in IDs}
@@ -2367,33 +2239,13 @@ def Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, Genome_Dir, MMseqs, Thread
         shutil.rmtree(Work_Dir)
     os.makedirs(Work_Dir)
     Hits_TSV = os.path.join(Work_Dir, "Hits.tsv")
-    Filters = ["-e", str(POCP_MAX_EVALUE),
-               "--min-seq-id", str(POCP_MIN_IDENTITY),
-               "-c", str(POCP_MIN_QUERY_COVERAGE), "--cov-mode", "2",
-               "--max-seqs", str(_POCP_Max_Seqs(len(IDs))),
-               "--threads", str(Threads)]
-    Format = ["--format-output", "query,target,evalue,fident,qcov"]
-    Done = False
-    if GPU_Mode == "gpu" and not _Mmseqs_GPU_Search_Unavailable:
-        Seq_DB = os.path.join(Work_Dir, "ProteomeDB")
-        Padded_DB = Seq_DB + "_pad"
-        Result_DB = os.path.join(Work_Dir, "ResultDB")
-        try:
-            _mmseqs_run(MMseqs, ["createdb", Proteome, Seq_DB], Log_Dir)
-            _mmseqs_run(MMseqs, ["makepaddedseqdb", Seq_DB, Padded_DB], Log_Dir)
-            _mmseqs_run(MMseqs, ["search", Padded_DB, Padded_DB, Result_DB, os.path.join(Work_Dir, "gpu_tmp")]
-                        + Filters + ["--gpu", "1"], Log_Dir)
-            # convertalis must read the padded DB the search used: its
-            # internal entry order can differ from the source DB's.
-            _mmseqs_run(MMseqs, ["convertalis", Padded_DB, Padded_DB, Result_DB, Hits_TSV] + Format, Log_Dir)
-            Output.write("PoCP search ran on the GPU.\n")
-            Done = True
-        except PipelineError:
-            _Mmseqs_GPU_Search_Unavailable = True
-            Output.write("MMseqs GPU PoCP search failed; retrying on CPU.\n")
-    if not Done:
-        _mmseqs_run(MMseqs, ["easy-search", Proteome, Proteome, Hits_TSV, os.path.join(Work_Dir, "tmp")]
-                    + Filters + Format, Log_Dir)
+    _mmseqs_run(MMseqs, ["easy-search", Proteome, Proteome, Hits_TSV, os.path.join(Work_Dir, "tmp"),
+                         "-e", str(POCP_MAX_EVALUE),
+                         "--min-seq-id", str(POCP_MIN_IDENTITY),
+                         "-c", str(POCP_MIN_QUERY_COVERAGE), "--cov-mode", "2",
+                         "--max-seqs", str(_POCP_Max_Seqs(len(IDs))),
+                         "--threads", str(Threads),
+                         "--format-output", "query,target,evalue,fident,qcov"], Log_Dir)
     Conserved = _POCP_Conserved_Sets(Hits_TSV, Totals)
     with open(os.path.join(GLIMPSe_Output_Dir, "PoCP_Matrix.tsv"), "w") as PoCPMatrix:
         PoCPMatrix.write("\t" + "\t".join(Genome_Dictionary[ID] for ID in IDs))
@@ -4232,7 +4084,6 @@ class PipelineConfig:
     Engine: str = "modern"
     MMseqs: str = ""
     IQTree: str = ""
-    GPU: bool = False
     # Phase 7 fields, appended after the Phase 4 fields for the same
     # reason: --Concordance (modern-engine gCF/sCF) and --resume
     # (stage-level resume). Both default off.
@@ -4276,10 +4127,6 @@ def Inapplicable_Option_Warnings(config):
         Warnings.append(
             "--Polymorphic only applies to GLIMPS v1 with Trim "
             "alignment filtering; it will be ignored.")
-    if config.GPU and config.Engine == "legacy":
-        Warnings.append(
-            "--gpu only applies to GLIMPS v2 (MMseqs2); it will be "
-            "ignored with GLIMPS v1.")
     return Warnings
 
 
@@ -4342,7 +4189,6 @@ def Core_Pipeline(*args, **kwargs):
     # for configurations that never invoke these tools.
     MMseqs = config.MMseqs or "mmseqs"
     IQTree = config.IQTree or "iqtree2"
-    GPU = config.GPU
     Concordance = config.Concordance
     Resume = config.Resume
     Max_Memory = config.Max_Memory
@@ -4473,8 +4319,7 @@ def Core_Pipeline(*args, **kwargs):
         Output.write("Identifying core protein families...\n")
         HMMer_Start = time.time()
         if Engine == "modern":
-            GPU_Mode = resolve_gpu_mode(GPU, MMseqs, Output)
-            HMM_Clusters, Concat_Gen_Dict = ClusterCoreProts_MMseqs(Genome_Dir, Protein_Dir, MMseqs, Log_Dir, Threads, Output, Fast_Cluster, GPU_Mode=GPU_Mode)
+            HMM_Clusters, Concat_Gen_Dict = ClusterCoreProts_MMseqs(Genome_Dir, Protein_Dir, MMseqs, Log_Dir, Threads, Output, Fast_Cluster)
         else:
             HMM_Clusters, Concat_Gen_Dict = ClusterCoreProts(Genome_Dir, Protein_Dir, Alignment_Dir, CDHIT, MAFFT, HMMBUILD, HMMSEARCH, Log_Dir, Threads, Output, Fast_Cluster)
         HMMer_Time = time.time() - HMMer_Start
@@ -4494,10 +4339,7 @@ def Core_Pipeline(*args, **kwargs):
         Filtered_Clusters = Protein_Family_Filter(Protein_Dir, Alignment_Dir, Concat_Gen_Dict, HMM_Clusters, GLIMPSe_Output_Dir, Genome_Dictionary, PAMatrix, POCP, Single_Copy, Output)
         if POCP:
             Output.write("Producing Percentage of Conserved Proteins (PoCP) Matrix (Qin et al. 2014 criteria, MMseqs2 search)...\n")
-            # --gpu applies to the modern engine only (its documented
-            # scope); a legacy run's PoCP search stays on the CPU.
-            Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, Genome_Dir, MMseqs, Threads, Log_Dir, Output,
-                       GPU_Mode=GPU_Mode if Engine == "modern" else "cpu")
+            Build_POCP(GLIMPSe_Output_Dir, Genome_Dictionary, Genome_Dir, MMseqs, Threads, Log_Dir, Output)
         Accepted_Proteins = Determine_Protein_Distribution(Protein_Distribution, Filtered_Clusters, Genome_Dictionary, Output)
         Output.write("All protein families identiefied.\n")
     if not Family_Skipped:
@@ -4758,7 +4600,7 @@ def main():
             MAFFT=MAFFT, TrimAl=TrimAl, FastTree=FastTree, RAxML=RAxML,
             Threads=Threads, stdout_messenger=stdout_messenger,
             stderr_messenger=stderr_messenger, Seed=args.seed,
-            Engine=args.engine, MMseqs=MMseqs, IQTree=IQTree, GPU=args.gpu,
+            Engine=args.engine, MMseqs=MMseqs, IQTree=IQTree,
             Concordance=args.Concordance, Resume=args.resume,
             Max_Memory=args.Max_Memory, Genome_Report=args.Genome_Report,
             Marker_Check=args.Marker_Check)
