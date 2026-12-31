@@ -42,7 +42,9 @@ GLIMPS was written in 2016 in the Gupta Lab at McMaster University and brought u
 
 GLIMPS contains two complete pipelines. They take the same input, offer the same ways of choosing proteins and produce the same kinds of output. They differ in the programs they use to find protein families and to build the tree.
 
-**Use GLIMPS v2 (the default) for new work.** Use GLIMPS v1 when you need to reproduce or extend results that were made with the original GLIMPS.
+**Use GLIMPS v2 (the default) for new work.** Use GLIMPS v1 when you want the original method, for example to extend an earlier study.
+
+**GLIMPS v1 does not repeat the numbers of version 0.8 exactly.** It follows the same steps, but with corrections and with MAFFT in place of Clustal Omega. In tests on two bacterial groups, both versions gave the same tree, but v1 found many more core families (291 against 221, and 308 against 155), and its PoCP values were about 20 points lower on average, because they now follow the published definition. To add genomes to a study made with 0.8, run all of its genomes again. [CHANGELOG.md](CHANGELOG.md) lists every difference.
 
 | | GLIMPS v1 (`--engine v1`) | GLIMPS v2 (`--engine v2`, default) |
 |---|---|---|
@@ -70,8 +72,6 @@ In both versions, marker mode also needs HMMER's `hmmsearch` and target mode its
 All three gave nearly the same tree. The two GLIMPS v2 runs agreed exactly, and GLIMPS v1 differed at one hard-to-resolve branch inside the *E. coli*/*Shigella* group. GLIMPS v2's default is slow on large sets because its second, thorough IQ-TREE search is what produces the UFBoot values. If you can do without UFBoot, `--Fast_Phylogeny` is much faster. At 15 genomes the two versions took about the same time (around 50 minutes each).
 
 A larger example: 100 very different bacteria (14 phyla, 389,043 proteins) with `--Fast_Phylogeny`, `--Concordance` and every table took 2 h 24 min on 4 threads, and about 1 h 50 min on 6 threads of a desktop, using up to 4.4 GiB of memory. On the desktop, finding families took 18 minutes, PoCP 25 minutes, and aligning every family for AAI about an hour. The tree took one minute, because such different genomes share few families.
-
-Until December 2026 the two versions were called the *legacy* and *modern* engines. `--engine legacy` and `--engine modern` still work and mean v1 and v2.
 
 ---
 
@@ -103,7 +103,7 @@ glimps --version
 
 `mamba` works in place of `conda` if you prefer it.
 
-Bioconda and the container below provide the 2.0.0 release. `--Genome_Report` and the `--resume` fixes were added after it, so until the next release, install from source if you need them.
+Bioconda and the container below provide the 2.0.0 release. `--Genome_Report`, `--Marker_Check` and the `--resume` fixes were added after it, so until the next release, install from source if you need them.
 
 **Or install from source.** You need:
 
@@ -197,7 +197,7 @@ python3 GLIMPS_Pipeline.py -i my_genomes -o my_results --PAMatrix --AAI
 **More examples:**
 
 ```bash
-# GLIMPS v1, to match results from the original pipeline
+# GLIMPS v1, the original method
 python3 GLIMPS_Pipeline.py -i my_genomes -o my_results --engine v1
 
 # Fastest possible core-genome tree
@@ -243,7 +243,7 @@ Options that don't apply to your current settings are greyed out with the reason
 
 1. **Automatic core genome (default).** GLIMPS finds the shared protein families itself. This is the slowest mode, and the only one where `--Single_Copy`, `--POCP`, `--Genome_Report` and `--Fast_Cluster` apply.
 2. **Your own target proteins (`-p file.fasta`).** You supply example proteins. GLIMPS searches each genome for relatives of each one (with HMMER's jackhmmer) and builds the tree from those families.
-3. **GTDB marker proteins (`-m set`).** GLIMPS uses one of the two marker sets of the Genome Taxonomy Database (GTDB), the standard, regularly updated sets used to classify bacteria and archaea: `bac120` (120 marker proteins for bacteria) or `ar53` (53 marker proteins for archaea). The profiles ship with GLIMPS (GTDB release R232; see `GTDB Marker Protein Families/LICENCE_AND_ATTRIBUTION.md` for where they come from and their licence) and are included in every install — pip, Bioconda and container installs carry them inside the package, so marker mode works wherever you run GLIMPS from. Each marker is judged by its own published score cutoff, applied the way GTDB-Tk applies them, so genuine markers are kept and distant relatives that merely resemble a marker are rejected. Pick the set that matches your organisms — the archaeal set also finds the markers that archaea and bacteria share, but most of its markers only occur in archaea.
+3. **GTDB marker proteins (`-m set`).** GLIMPS uses one of the two marker sets of the Genome Taxonomy Database (GTDB), the standard, regularly updated sets used to classify bacteria and archaea: `bac120` (120 marker proteins for bacteria) or `ar53` (53 marker proteins for archaea). The profiles ship with GLIMPS (GTDB release R232; see `GTDB Marker Protein Families/LICENCE_AND_ATTRIBUTION.md` for where they come from and their licence). Each marker is judged by its own published score cutoff, applied the way GTDB-Tk applies them, so genuine markers are kept and distant relatives that merely resemble a marker are rejected. Pick the set that matches your organisms: the archaeal set also finds the markers that archaea and bacteria share, but most of its markers only occur in archaea.
 
 In all three modes, `-d` (default 0.8) sets how widespread a family must be to be used: 0.8 means present in at least 80% of genomes. If no family passes, the run stops; lower `-d` and try again. In the target and marker modes the check counts proteins rather than distinct genomes, so a family with several copies in a few genomes can pass.
 
@@ -277,6 +277,8 @@ my_results/
 
 PoCP and AAI are written as **fractions between 0 and 1**. Multiply by 100 for a percentage.
 
+**How accurate are they?** On 100 bacteria from 14 phyla, PoCP was within 0.5 points of [published values](https://pmc.ncbi.nlm.nih.gov/articles/PMC12622232/) for all 78 pairs compared (against the study's POCPu, which counts each protein once, as GLIMPS does). AAI differed from the EzAAI program by 1.9 points on average, and by up to 7.4 points between phyla.
+
 **Reading the genome comparison report (`--Genome_Report`):** open `Genome_Report.html` in a web browser. The first two parts are ready as soon as the families are found, before the tree is built, so you can check your genomes early. It covers:
 
 - **Pan-genome:** how many families are in every genome (core), in some (accessory) or in only one (unique), and whether new genomes would still add new families.
@@ -304,7 +306,7 @@ PoCP and AAI are written as **fractions between 0 and 1**. Multiply by 100 for a
 
 The tree stage is usually the longest step, and with GLIMPS v2's default settings it grows steeply with the number of genomes. Options that help:
 
-- **`--Fast_Phylogeny`:** in GLIMPS v2, IQ-TREE runs its quick first search and then computes SH-aLRT support on that tree, skipping the thorough second search. On 50 genomes it gave the same tree in 47 minutes instead of almost 6 hours. You lose the UFBoot values. Before relying on it for a large new dataset, it is worth checking one representative run against the default. In GLIMPS v1 it uses the FastTree tree and skips RAxML.
+- **`--Fast_Phylogeny`:** the biggest time saver (see the [timings above](#glimps-v1-and-glimps-v2-which-should-i-use)). Before relying on it for a large new dataset, check one representative run against the default.
 - **`--Max_Memory`** (GLIMPS v2): limits IQ-TREE's memory, for example `--Max_Memory 12G`. IQ-TREE then recalculates instead of storing, so it is slower but gives the identical tree. Actual use peaks about 8% above the limit, so **set it to no more than about 90% of the memory that is free**. After its first stage GLIMPS prints how much memory the rest is expected to need, and warns with a suggested limit if that is more than is available. On WSL, the memory available is WSL's own limit (half the PC's memory by default, changeable in `.wslconfig`).
 - **`--resume`:** if a long run stops (a power cut, a closed laptop), run the same command again with `--resume`. Finished stages are skipped, and an interrupted IQ-TREE search continues from its last checkpoint. Alignments that were cut off are detected and made again. If you resumed a run with release 2.0.0, see the known problem in [CHANGELOG.md](CHANGELOG.md). GLIMPS refuses to resume if the settings or input files have changed, so two different analyses are never mixed.
 - **Disk space:** the finished 100-genome run above took 5.4 GB, most of it PoCP search files in `Data/Genomes`. On WSL, allow at least 20 GB free on the Windows drive for a run that size, because WSL's disk file and the Windows page file grow as well.
@@ -322,7 +324,7 @@ Run `python3 GLIMPS_Pipeline.py -h` for the full, current list.
 |---|---|---|
 | `-i`, `--Input_Directory` | `./Input` | Folder of input protein files |
 | `-o`, `--Output_Directory` | `./Output` | Folder for results (cleared at the start of a new run) |
-| `--engine` | `v2` | Pipeline version: `v2` or `v1` (`modern` and `legacy` are also accepted) |
+| `--engine` | `v2` | Pipeline version: `v2` or `v1` |
 | `-d`, `--Protein_Distribution` | `0.8` | Fraction of genomes a family must be in to be used (0 to 1) |
 | `-p`, `--Target_Proteins` | | FASTA file of your own target proteins (target mode) |
 | `-m`, `--Marker_Proteins` | | GTDB marker set to use (marker mode): `bac120` for bacteria, `ar53` for archaea |
@@ -330,7 +332,7 @@ Run `python3 GLIMPS_Pipeline.py -h` for the full, current list.
 | `-f`, `--Alignment_Filtering` | `Trim` | `Trim` or `Weight` (see the version table above) |
 | `--Polymorphic` | off | GLIMPS v1, `Trim` mode only: keep only alignment positions that vary between genomes |
 | `--Fast_Cluster` | off | Skip the family-refinement rounds (core mode: the HMMER rounds in v1, the MMseqs2 merge rounds in v2) |
-| `--Fast_Phylogeny` (`--No_UFBoot` also works) | off | v1: FastTree only, no RAxML. v2: quick IQ-TREE search, then SH-aLRT support scored on that tree; no UFBoot |
+| `--Fast_Phylogeny` | off | v1: FastTree only, no RAxML. v2: quick IQ-TREE search, then SH-aLRT support scored on that tree; no UFBoot |
 | `--No_Tree` | off | Don't build a tree |
 | `--Concordance` | off | v2: also measure how many genes (gCF) and sites (sCF) support each branch |
 | `--Max_Memory` | none | v2: memory limit for IQ-TREE, for example `12G` or `8000M` |
@@ -379,7 +381,7 @@ Run the tests with:
 python3 -m pytest tests/ -q
 ```
 
-The end-to-end tests run the real programs when they are installed and skip themselves otherwise. GitHub Actions runs the suite on Python 3.10-3.12 for every push and pull request. Design decisions and their evidence are summarised in [CHANGELOG.md](CHANGELOG.md); the full original notes are in the git history at commit `7a76199`.
+The end-to-end tests run the real programs when they are installed and skip themselves otherwise. GitHub Actions runs the suite on Python 3.10-3.12 for every push and pull request.
 
 ---
 
