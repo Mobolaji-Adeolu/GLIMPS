@@ -346,7 +346,7 @@ def test_validate_warns_that_v2_fast_phylogeny_lacks_ufboot(tmp_path, monkeypatc
 
 
 def test_sidebar_shows_the_selected_version(app):
-    # Engine (v1/v2) and release version (2.0.0) side by side.
+    # Engine (v1/v2) and release version side by side.
     assert app.version_label.cget("text") == "GLIMPS v2 · %s" % __version__
     app.rows["engine"].var.set("legacy")
     app.refresh()

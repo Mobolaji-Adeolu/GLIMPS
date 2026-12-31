@@ -1,4 +1,4 @@
-{% set version = "2.0.0" %}
+{% set version = "2.1.0" %}
 
 package:
   name: glimps
@@ -6,7 +6,8 @@ package:
 
 source:
   url: https://github.com/Mobolaji-Adeolu/GLIMPS/archive/refs/tags/v{{ version }}.tar.gz
-  sha256: 54e5ff46910484acff2094e228b236f7b59aa1c1e38cdb29987f197f43615f66
+  # Placeholder: the archive's checksum exists only once v2.1.0 is tagged.
+  sha256: 0000000000000000000000000000000000000000000000000000000000000000
 
 build:
   number: 0

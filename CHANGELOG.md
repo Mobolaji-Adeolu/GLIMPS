@@ -6,7 +6,16 @@ What changed in each GLIMPS release. See [README.md](README.md) for how to use G
 
 ---
 
-## Unreleased (changes since 2.0.0)
+## 2.1.0 (31 December 2026)
+
+Adds a genome comparison report and fixes several errors in 2.0.0. **Repeat a 2.0.0 run if it:**
+
+- used target mode (`-p`)
+- was interrupted while finding or aligning families, and then resumed
+- used `--Alignment_Filtering Weight` when a genome lacked one of the families
+- used `--gpu`
+
+The entries below explain what went wrong in each case. Other GLIMPS v2 runs give the same results in 2.1.0, unless an HMMER or trimAl step failed unnoticed.
 
 ### Added
 
