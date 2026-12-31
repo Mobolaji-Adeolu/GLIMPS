@@ -103,8 +103,6 @@ glimps --version
 
 `mamba` works in place of `conda` if you prefer it.
 
-Bioconda and the container below provide the 2.0.0 release. `--Genome_Report`, `--Marker_Check` and the `--resume` fixes were added after it, so until the next release, install from source if you need them.
-
 **Or install from source.** You need:
 
 - **Linux, macOS or Windows.** On Windows, the external programs are easiest to install under WSL (Windows Subsystem for Linux).
@@ -143,14 +141,14 @@ If you prefer to install the programs another way, that works too, as long as th
 **Or use the container.** A ready-made Docker image with GLIMPS and all the external programs is published for each release, so nothing else needs installing:
 
 ```bash
-docker pull ghcr.io/mobolaji-adeolu/glimps:2.0.0
-docker run --rm ghcr.io/mobolaji-adeolu/glimps:2.0.0 --version
+docker pull ghcr.io/mobolaji-adeolu/glimps:2.1.0
+docker run --rm ghcr.io/mobolaji-adeolu/glimps:2.1.0 --version
 ```
 
 To run it on your own genomes, share your working folder with the container. From the folder that holds your `Input` folder:
 
 ```bash
-docker run --rm -v "$PWD:/work" -w /work ghcr.io/mobolaji-adeolu/glimps:2.0.0 -i Input -o Output
+docker run --rm -v "$PWD:/work" -w /work ghcr.io/mobolaji-adeolu/glimps:2.1.0 -i Input -o Output
 ```
 
 Any GLIMPS options can follow the image name (for example `-m bac120`). The graphical window is not available in the container.
@@ -390,7 +388,7 @@ The end-to-end tests run the real programs when they are installed and skip them
 
 **Citing GLIMPS:** please cite this repository and the thesis chapter that describes it, and also the programs GLIMPS ran for you (MMseqs2, MAFFT and IQ-TREE 2 for GLIMPS v2; CD-HIT, HMMER, MAFFT, trimAl, FastTree and RAxML for GLIMPS v1).
 
-> Adeolu, M. *GLIMPS: Gupta Lab Integrated Microbial Phylogeny and Supermatrix Pipeline*, version 2.0.0 (2026; originally version 0.8, 2016). https://github.com/Mobolaji-Adeolu/GLIMPS
+> Adeolu, M. *GLIMPS: Gupta Lab Integrated Microbial Phylogeny and Supermatrix Pipeline*, version 2.1.0 (2026; originally version 0.8, 2016). https://github.com/Mobolaji-Adeolu/GLIMPS
 >
 > Adeolu, M. (2016). *The Application of Molecular Signatures and Phylogenomic Techniques to The Classification and Identification of Prokaryotic Organisms* (Doctoral dissertation). MacSphere: https://macsphere.mcmaster.ca/items/cf688d71-fb22-48e3-b530-5af116e77880 (Chapter 6 covers GLIMPS).
 

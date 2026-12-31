@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use GLIMPS, please cite it as below, and also cite the external programs it ran for you (see README.md)."
 title: "GLIMPS: Gupta Lab Integrated Microbial Phylogeny and Supermatrix Pipeline"
-version: "2.0.0"
-date-released: 2026-12-23
+version: "2.1.0"
+date-released: 2026-12-31
 license: GPL-3.0-or-later
 repository-code: "https://github.com/Mobolaji-Adeolu/GLIMPS"
 authors:
@@ -13,7 +13,7 @@ abstract: >-
   GLIMPS identifies core protein families across bacterial or archaeal
   genomes and builds concatenated-protein phylogenetic trees, with
   presence/absence, percentage-of-conserved-proteins (PoCP) and
-  average amino-acid identity (AAI) matrices. Version 2.0.0 contains
+  average amino-acid identity (AAI) matrices. Version 2.1.0 contains
   two pipelines: GLIMPS v2 (MMseqs2/IQ-TREE 2, the default) and
   GLIMPS v1 (the original 2016 CD-HIT/HMMER/RAxML pipeline, preserved
   for reproducing earlier results). The GLIMPS code is GPL-3.0-or-later; the
