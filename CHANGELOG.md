@@ -15,6 +15,11 @@ What changed in each GLIMPS release. See [README.md](README.md) for how to use G
 
 ### Fixed
 
+- **Target mode (`-p`) now keeps every target. [changes results]** Each target is matched to its own results, whatever its FASTA header looks like.
+  - Before, targets with similar headers (`gene1` and `gene10`, accession numbers alone, or two proteins with the same description) were joined into one family without a warning. In a test, 4 of 20 usable families were left. A joined family could also mix unrelated proteins.
+  - UniProt headers, and most headers with a description, stopped the run with an error.
+  - A target file that can't be found now stops the run. Before, GLIMPS quietly ran core-genome mode instead.
+  - `--resume` now refuses if the target file has changed.
 - **`--resume` could reuse bad alignments. [changes results]** This affects only runs made with 2.0.0 that were interrupted and then resumed.
   - GLIMPS v1, interrupted while finding families: the resumed run could finish normally with families missing (142 instead of 275 in a test).
   - Both versions, interrupted while aligning families with `--AAI`: an alignment cut off halfway was kept, which gave wrong AAI values or a crash.
