@@ -1030,10 +1030,14 @@ def Process_Genome_Files(Input_Dir, Genome_Dir, Log_Dir, Output):
 
 # Identification of protein families using CD-HIT and HMMer is handled by the following functions
 def CDHIT_Subprocess(CDHIT, Log_Dir, Output, Input_File, Output_File, Threshold, Word_Size):
-    """Runs subprocess for CDHIT"""
+    """Runs subprocess for CDHIT
+
+    Always one thread (-T 1). With several threads CD-HIT assigns a few
+    proteins to different clusters from one run to the next, so the
+    same input could give slightly different families."""
     CDHIT_Output = ""
     cmd = [CDHIT, "-i", Input_File, "-o", Output_File, "-c", Threshold, "-n", Word_Size, "-s", "0.5", "-M", "0", "-T",
-           "0"]
+           "1"]
     try:
         CDHIT_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True)
     except subprocess.CalledProcessError as call_err:
@@ -1270,6 +1274,18 @@ def Run_HMMSEARCH(Alignment_Dir, Protein_Alignment, index, Genome_Dir, Represent
     return Return_Tuple
 
 
+def _Check_HMMER(Outputs, Names, Tool):
+    """Stops the run when any parallel hmmbuild/hmmsearch job failed.
+
+    Run_HMMBUILD and Run_HMMSEARCH return the program's own output on
+    success and error text, which starts with a line break, on failure.
+    A failed job would otherwise only leave its family unmerged."""
+    Failed = [Name for Name, Text in zip(Names, Outputs) if Text.startswith("\n")]
+    if Failed:
+        raise PipelineError("\n" + Tool + " Error: failed for " + str(len(Failed)) +
+                            " protein family file(s): " + ", ".join(Failed[:10]) + ". Check Logs.\n")
+
+
 def _hmmer_hit_target_id(line):
     """Extracts the target sequence ID from an HMMER3 hit-table row.
 
@@ -1356,6 +1372,7 @@ def HMM_Clustering(Genome_Dir, Alignment_Dir, HMMBUILD, HMMSEARCH, CDHIT_Cluster
     HMMBuildPool.join()
     with open(os.path.join(Log_Dir, "HMMBuild.txt"), "w") as HMMer_Log:
         HMMer_Log.writelines(HMMBuildOut)
+    _Check_HMMER(HMMBuildOut, Alignments, "HMMBUILD")
     Alignments.sort()
     Profiles.sort()
     Output.write("Performing profile HMM searches using HMMSearch...\n")
@@ -1368,6 +1385,7 @@ def HMM_Clustering(Genome_Dir, Alignment_Dir, HMMBUILD, HMMSEARCH, CDHIT_Cluster
     HMMSearchPool.join()
     with open(os.path.join(Log_Dir, "HMMSearch.txt"), "w") as HMMer_Log:
         HMMer_Log.writelines([Out[1] for Out in HMMSearchOut])
+    _Check_HMMER([Out[1] for Out in HMMSearchOut], Profiles, "HMMSEARCH")
     Exit_Terms = ["------ inclusion threshold ------", "[No hits detected that satisfy reporting thresholds]",
                   "Domain annotation for each sequence:"]
     Genome_Num = len([x for x in os.listdir(Genome_Dir) if os.path.splitext(x)[1].lower() in Accepted_Filetypes])
@@ -1880,12 +1898,12 @@ def Run_JACKHMMER(Input_Fasta_Dict, Target_Proteins, ConcatenatedGenomeFile, JAC
         with open(os.path.join(Log_Dir, "JACKHMMER.txt"), "a") as HMMer_Log:
             HMMer_Log.write(JACKHMMER_Output)
             HMMer_Log.write("\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(call_err.output))
-        Output.error("\nJACKHMMER Error. Check Logs.\n")
+        raise PipelineError("\nJACKHMMER Error. Check Logs.\n")
     except OSError as os_err:
         with open(os.path.join(Log_Dir, "JACKHMMER.txt"), "a") as HMMer_Log:
             HMMer_Log.write(JACKHMMER_Output)
             HMMer_Log.write("\n" + str(os_err.strerror))
-        Output.error("\nJACKHMMER Error. Check Logs.\n")
+        raise PipelineError("\nJACKHMMER Error. Check Logs.\n")
     with open(os.path.join(Log_Dir, "JACKHMMER.txt"), "a") as HMMer_Log:
         HMMer_Log.write(JACKHMMER_Output)
     Exit_Terms = ["------ inclusion threshold ------", "[No hits detected that satisfy reporting thresholds]"]
@@ -2027,12 +2045,12 @@ def Marker_HMMSEARCH(Marker_Names, Marker_File, ConcatenatedGenomeFile, HMMSEARC
             with open(os.path.join(Log_Dir, "HMMSEARCH.txt"), "a") as HMMer_Log:
                 HMMer_Log.write(HMMSEARCH_Output)
                 HMMer_Log.write("\n" + "Command: " + str(call_err.cmd) + "\nError: " + str(call_err.output))
-            Output.error("\nHMMSEARCH Error. Check Logs.\n")
+            raise PipelineError("\nHMMSEARCH Error. Check Logs.\n")
         except OSError as os_err:
             with open(os.path.join(Log_Dir, "HMMSEARCH.txt"), "a") as HMMer_Log:
                 HMMer_Log.write(HMMSEARCH_Output)
                 HMMer_Log.write("\n" + str(os_err.strerror))
-            Output.error("\nHMMSEARCH Error. Check Logs.\n")
+            raise PipelineError("\nHMMSEARCH Error. Check Logs.\n")
         with open(os.path.join(Log_Dir, "HMMSEARCH.txt"), "a") as HMMer_Log:
             HMMer_Log.write(HMMSEARCH_Output)
         Prot_Found = False
@@ -2807,7 +2825,7 @@ def Create_Trimmed_Alignments(Alignment_Dir, Accepted_Proteins, TrimAl, Polymorp
     """Generates trimmed alignments"""
     for Alignment_File in Accepted_Proteins:
         try:
-            subprocess.call([
+            subprocess.check_call([
                 TrimAl,
                 "-in",
                 os.path.join(Alignment_Dir, Alignment_File),

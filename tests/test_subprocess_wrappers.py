@@ -24,7 +24,7 @@ def test_cdhit_success_command_and_log(tmp_path, out):
         gp.CDHIT_Subprocess("cd-hit", str(tmp_path), out, "in.fa", "out.fa", "0.9", "5")
     assert m.call_args[0][0] == ["cd-hit", "-i", "in.fa", "-o", "out.fa",
                                   "-c", "0.9", "-n", "5", "-s", "0.5",
-                                  "-M", "0", "-T", "0"]
+                                  "-M", "0", "-T", "1"]
     assert m.call_args[1].get("text") is True
     assert (tmp_path / "CDHIT.txt").read_text() == "cdhit-ok"
 
@@ -290,3 +290,54 @@ def test_run_raxml_with_seed_is_exact_and_logged(tmp_path, out):
     log = (log_dir / "RAxML.txt").read_text()
     assert "RAxML ML command: " + " ".join(ml_cmd) in log
     assert "RAxML SH command: " + " ".join(sh_cmd) in log
+
+
+# --- Failures that used to be logged and then ignored ---------------------
+@pytest.mark.parametrize("failing", ["Run_HMMBUILD", "Run_HMMSEARCH"])
+def test_failed_hmmer_job_stops_family_finding(tmp_path, out, failing, monkeypatch):
+    """One failed profile build or search stops the run; its family
+    would otherwise stay split with only a line in the log."""
+    genomes, alignments, logs = (tmp_path / d for d in ("g", "a", "l"))
+    for d in (genomes, alignments, logs):
+        d.mkdir()
+    (alignments / "Protein_Family_1.fasta").write_text(">0001000001\nMK\n>0002000001\nMK\n")
+    clusters = [[">0001000001", ">0002000001"]]
+
+    class InlinePool:
+        def __init__(self, *a):
+            pass
+
+        def apply_async(self, f, args):
+            value = getattr(gp, f.__name__)(*args)
+            return mock.Mock(get=lambda: value)
+
+        close = join = lambda self: None
+
+    def check_output(cmd, **kw):
+        if cmd[0] == {"Run_HMMBUILD": "hmmbuild", "Run_HMMSEARCH": "hmmsearch"}[failing]:
+            raise cpe(cmd)
+        return "# output"
+
+    monkeypatch.setattr(gp.multiprocessing, "Pool", InlinePool)
+    monkeypatch.setattr(gp.subprocess, "check_output", check_output)
+    with pytest.raises(gp.PipelineError, match="Error: failed for 1 protein family"):
+        gp.HMM_Clustering(str(genomes), str(alignments), "hmmbuild", "hmmsearch",
+                          clusters, clusters, str(logs), "reps", 1, out)
+
+
+def test_failed_trimal_stops_the_run(tmp_path, out):
+    """trimAl's exit status was never looked at, so a failed family
+    dropped out of the supermatrix. (An alignment trimmed to nothing
+    exits 0 and is still accepted.)"""
+    with pytest.raises(gp.PipelineError, match="TrimAl Error"):
+        gp.Create_Trimmed_Alignments(str(tmp_path), ["Fam.fasta"], "false", False, out)
+    gp.Create_Trimmed_Alignments(str(tmp_path), ["Fam.fasta"], "true", False, out)
+
+
+def test_failed_jackhmmer_and_marker_search_stop_the_run(tmp_path, out, monkeypatch):
+    monkeypatch.setattr(gp, "_Split_Marker_Profiles", lambda *a: [("--cut_ga", "p.hmm")])
+    with mock.patch.object(gp.subprocess, "check_output", side_effect=cpe(["x"])):
+        with pytest.raises(gp.PipelineError, match="JACKHMMER Error"):
+            gp.Run_JACKHMMER({}, "t.fa", "all.fa", "jackhmmer", str(tmp_path), out)
+        with pytest.raises(gp.PipelineError, match="HMMSEARCH Error"):
+            gp.Marker_HMMSEARCH(["M1"], "m.hmm", "all.fa", "hmmsearch", str(tmp_path), out)
