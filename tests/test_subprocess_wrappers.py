@@ -24,7 +24,7 @@ def test_cdhit_success_command_and_log(tmp_path, out):
         gp.CDHIT_Subprocess("cd-hit", str(tmp_path), out, "in.fa", "out.fa", "0.9", "5")
     assert m.call_args[0][0] == ["cd-hit", "-i", "in.fa", "-o", "out.fa",
                                   "-c", "0.9", "-n", "5", "-s", "0.5",
-                                  "-M", "0", "-T", "0"]
+                                  "-M", "0", "-T", "1"]
     assert m.call_args[1].get("text") is True
     assert (tmp_path / "CDHIT.txt").read_text() == "cdhit-ok"
 

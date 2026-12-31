@@ -1030,10 +1030,14 @@ def Process_Genome_Files(Input_Dir, Genome_Dir, Log_Dir, Output):
 
 # Identification of protein families using CD-HIT and HMMer is handled by the following functions
 def CDHIT_Subprocess(CDHIT, Log_Dir, Output, Input_File, Output_File, Threshold, Word_Size):
-    """Runs subprocess for CDHIT"""
+    """Runs subprocess for CDHIT
+
+    Always one thread (-T 1). With several threads CD-HIT assigns a few
+    proteins to different clusters from one run to the next, so the
+    same input could give slightly different families."""
     CDHIT_Output = ""
     cmd = [CDHIT, "-i", Input_File, "-o", Output_File, "-c", Threshold, "-n", Word_Size, "-s", "0.5", "-M", "0", "-T",
-           "0"]
+           "1"]
     try:
         CDHIT_Output = subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True)
     except subprocess.CalledProcessError as call_err:
