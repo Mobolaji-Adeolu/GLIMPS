@@ -298,7 +298,7 @@ PoCP and AAI are written as **fractions between 0 and 1**. Multiply by 100 for a
 | `Genome_Pairs.tsv` | With `--AAI` or `--POCP`: one row per pair of genomes, with each value in percent, whether it reaches the cut-off and whether it is near it |
 | `Family_Members.tsv` | One row per protein: family, genome, and the protein's original name and description |
 
-**Reading the tree's support values:** GLIMPS v2 labels each branch `SH-aLRT/UFBoot`, for example `98.5/100`. A common rule of thumb treats a branch as well supported when SH-aLRT is at least 80 and UFBoot at least 95. With `--Fast_Phylogeny` there is only the SH-aLRT value. GLIMPS v1 gives one SH-like value per branch. With `--Concordance`, an extra tree, `Data/Phylogenetic Trees/Concordance.cf.tree`, has labels `SH-aLRT/UFBoot/gCF/sCF`, where gCF and sCF are the percentages of genes and of alignment sites that agree with the branch.
+**Reading the tree's support values:** GLIMPS v2 labels each branch `SH-aLRT/UFBoot`, for example `98.5/100`. A common rule of thumb treats a branch as well supported when SH-aLRT is at least 80 and UFBoot at least 95. With `--Fast_Phylogeny` there is only the SH-aLRT value. With `--Alignment_Filtering Weight`, support values read too high, because each position is counted up to 10 times: in a test on data with no real branches, half passed SH-aLRT 80, against 9% with `Trim`. GLIMPS v1 gives one SH-like value per branch. With `--Concordance`, an extra tree, `Data/Phylogenetic Trees/Concordance.cf.tree`, has labels `SH-aLRT/UFBoot/gCF/sCF`, where gCF and sCF are the percentages of genes and of alignment sites that agree with the branch.
 
 ---
 

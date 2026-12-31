@@ -20,6 +20,7 @@ What changed in each GLIMPS release. See [README.md](README.md) for how to use G
   - UniProt headers, and most headers with a description, stopped the run with an error.
   - A target file that can't be found now stops the run. Before, GLIMPS quietly ran core-genome mode instead.
   - `--resume` now refuses if the target file has changed.
+- **`--Alignment_Filtering Weight` works when a genome lacks a family. [changes results]** Before, that genome's gaps were added to another genome's sequence, so the concatenated alignment was wrong and the tree step failed. Runs where every genome had every family are unchanged.
 - **`--resume` could reuse bad alignments. [changes results]** This affects only runs made with 2.0.0 that were interrupted and then resumed.
   - GLIMPS v1, interrupted while finding families: the resumed run could finish normally with families missing (142 instead of 275 in a test).
   - Both versions, interrupted while aligning families with `--AAI`: an alignment cut off halfway was kept, which gave wrong AAI values or a crash.

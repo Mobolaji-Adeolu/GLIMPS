@@ -157,7 +157,7 @@ def test_create_weighted_alignments_mocked(tmp_path, out):
         length = gp.Create_Weighted_Alignments(str(tmp_path), ["Fam.fasta"], "trimal", out)
     assert m.call_args[1].get("text") is True
     assert length == 2
-    assert (tmp_path / "Weighted_Fam.fasta").read_text() == ">s1\n" + "A" + "B" * 10
+    assert (tmp_path / "Weighted_Fam.fasta").read_text() == ">s1\n" + "A" + "B" * 10 + "\n"
 
 
 # --- FastTree ---------------------------------------------------------------

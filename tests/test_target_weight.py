@@ -100,3 +100,44 @@ def test_resume_refuses_an_edited_target_file(tmp_path):
     assert gp._Manifest_Mismatches(before, gp._Run_Manifest(config)) == []
     _targets(tmp_path, ["geneA", "geneB"])
     assert gp._Manifest_Mismatches(before, gp._Run_Manifest(config)) == ["target_checksum"]
+
+
+def test_weighted_alignment_with_a_missing_genome(tmp_path):
+    """The gap row for a genome without the family used to be glued to
+    the last sequence, which corrupted the supermatrix."""
+    (tmp_path / "Fam.fasta").write_text(">0001000001\nAB\n>0002000001\nAC\n")
+    scores = "header\n\t\tcol\t0.0\n\t\tcol\t1.0\n"
+    genomes = {"0001": "G1", "0002": "G2", "0003": "G3"}
+    with mock.patch.object(gp.subprocess, "check_output", return_value=scores):
+        gp.Create_Weighted_Alignments(str(tmp_path), ["Fam.fasta"], "trimal", _Out())
+    gp.Insert_Filler_Sequences(["Fam.fasta"], str(tmp_path), genomes)
+    assert _read_fasta(str(tmp_path / "Weighted_Fam.fasta")) == {
+        "0001000001": "A" + "B" * 10, "0002000001": "A" + "C" * 10, "0003": "-" * 11}
+
+
+@pytest.mark.skipif(any(shutil.which(tool) is None for tool in ("jackhmmer", "mafft", "trimal")),
+                    reason="Bioconda tools not on PATH")
+def test_target_and_weight_modes_with_real_tools(tmp_path, monkeypatch):
+    input_dir = tmp_path / "input"
+    _write_dataset(str(input_dir))
+    shared = list(_read_fasta(str(input_dir / "Genome1.fasta")).values())[:6]
+    # Genome4 loses the first family, so it needs a row of gaps there.
+    records = _read_fasta(str(input_dir / "Genome4.fasta"))
+    del records["prot1"]
+    (input_dir / "Genome4.fasta").write_text("".join(">%s\n%s\n" % item for item in records.items()))
+    targets = tmp_path / "targets.fa"
+    targets.write_text("".join(">sp|P%d|X%d_ECOLI Same description OS=E\n%s\n" % (n, n, seq)
+                               for n, seq in enumerate(shared, 1)))
+    monkeypatch.setattr(sys, "argv", ["GLIMPS_Pipeline.py", "-i", str(input_dir), "-o", str(tmp_path / "output"),
+                                      "-p", str(targets), "-f", "Weight", "-d", "0.7", "--PAMatrix", "--No_Tree",
+                                      "-t", "2"])
+    gp.main()
+    out = tmp_path / "output" / "GLIMPSe Output"
+    rows = [line.split("\t") for line in (out / "PA_Matrix.tsv").read_text().splitlines()[1:]]
+    assert sorted(row[0][:8] for row in rows) == ["X%d_ECOLI" % n for n in range(1, 7)]
+    assert sum(row[1:].count("1") for row in rows) == 23
+    matrix = _read_fasta(str(out / "Concatenated_Alignment.fasta"))
+    # 150 columns per family, each repeated 10 times (trimAl scores only
+    # the sequences present, so a missing genome does not lower a weight).
+    assert {name: len(seq) for name, seq in matrix.items()} == {"Genome%d" % n: 9000 for n in range(1, 5)}
+    assert matrix["Genome4"].count("-") == 1500

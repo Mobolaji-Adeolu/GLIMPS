@@ -2872,6 +2872,9 @@ def Create_Weighted_Alignments(Alignment_Dir, Accepted_Proteins, TrimAl, Output)
                     else:
                         Weighted_Sequence = "".join(Weighted_Sequence)
                         Weighted_Alignment.write(Weighted_Sequence)
+                # End the last line: Insert_Filler_Sequences appends the
+                # genomes that lack this family to the same file.
+                Weighted_Alignment.write("\n")
     return Alignment_Length
 
 def Create_Trimmed_Alignments(Alignment_Dir, Accepted_Proteins, TrimAl, Polymorphic, Output):
