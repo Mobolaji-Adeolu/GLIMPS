@@ -16,7 +16,7 @@ def _run(tmp_path, clusters, hits, genome_num=6):
     with mock.patch.object(gp, "_mmseqs_run", side_effect=_merge_side_effect(hits)):
         merged = gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
                                        [c[:] for c in clusters], seqs, genome_num,
-                                       1, "cpu", output, 1)
+                                       1, output, 1)
     rows = (tmp_path / "MMseqs_Merges.tsv").read_text().splitlines()
     summary = "".join(call.args[0] for call in output.write.call_args_list)
     return merged, rows, summary

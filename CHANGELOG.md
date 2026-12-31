@@ -28,6 +28,13 @@ What changed in each GLIMPS release. See [README.md](README.md) for how to use G
 - **Repeat runs of GLIMPS v1 now give the same families. [changes results]** CD-HIT could group a few proteins differently each time it ran. In a test, 1 of 291 core families was affected. CD-HIT now uses one thread, which is slower: up to 19 minutes instead of 6 on 100 genomes.
 - **A failed HMMER or trimAl step now stops the run.** Before, the run could finish normally with a family split or missing. Runs without failures are unchanged.
 
+### Removed
+
+- **`--gpu`, and "Use the GPU for MMseqs2" in the window. [changes results]** It made GLIMPS v2 slower, and its results differed slightly from a normal run's. This affects only runs that used it: take `--gpu` out of saved commands, because GLIMPS now stops with an error if it's there.
+  - In our tests on real genomes with an RTX 5070 Ti and 6 CPU threads, the steps it changes (family merging and PoCP) took 2 times as long on 25 genomes and 2.7 times as long on 99.
+  - PoCP from 2.0.0 runs with `--gpu` was up to 3.6 points too low on simulated genomes and up to 1.5 points too high on real ones. To correct it, run again without `--gpu`.
+  - A 2.0.0 run that used `--gpu` and was interrupted can't be resumed. Start it again.
+
 ---
 
 ## 2.0.0 (24 December 2026)

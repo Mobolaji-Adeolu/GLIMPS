@@ -55,7 +55,7 @@ GLIMPS contains two complete pipelines. They take the same input, offer the same
 | Building the tree | FastTree makes a first tree, then RAxML 8 improves it | IQ-TREE 2 makes a quick first tree, then a thorough second search improves it and measures support |
 | Support values | One per branch (SH-like) | Two per branch, SH-aLRT and ultrafast bootstrap (UFBoot), written as `SH-aLRT/UFBoot` |
 | Fast option | `--Fast_Phylogeny`: FastTree tree only, no RAxML | `--Fast_Phylogeny`: a quick IQ-TREE search, then SH-aLRT support scored on that tree (no UFBoot) |
-| Extra features | none | `--Max_Memory` (memory cap), `--Concordance` (how many genes and sites agree with each branch), `--gpu` (graphics-card acceleration for MMseqs2), resume from inside the tree stage |
+| Extra features | none | `--Max_Memory` (memory cap), `--Concordance` (how many genes and sites agree with each branch), resume from inside the tree stage |
 | Programs needed | CD-HIT, HMMER, MAFFT, trimAl, FastTree, RAxML | MMseqs2, MAFFT, IQ-TREE 2 (plus trimAl for `Weight`, FastTree for `--Concordance`) |
 
 In both versions, marker mode also needs HMMER's `hmmsearch` and target mode its `jackhmmer`, and `--POCP` needs MMseqs2. `--Marker_Check` needs `hmmsearch`. GLIMPS checks for exactly the programs your settings use before it starts.
@@ -231,7 +231,7 @@ The window has a sidebar with five settings pages and a Run page:
 - **Run setup:** input and output folders, GLIMPS version (v2 or v1), how proteins are chosen, the `-d` threshold and resume.
 - **Outputs:** which comparison tables to make, and the genome comparison report.
 - **Tree & supports:** whether to build a tree, the fast options, UFBoot, concordance, alignment clean-up and the random seed.
-- **Performance:** threads, IQ-TREE memory cap and GPU.
+- **Performance:** threads and IQ-TREE memory cap.
 - **Tools:** which external programs your settings need, and whether each was found. You can point to a program's location here.
 - **Run:** progress through the stages, elapsed time, the live log (errors in red), a Cancel button, and a button to open the results folder when the run finishes.
 
@@ -343,7 +343,6 @@ Run `python3 GLIMPS_Pipeline.py -h` for the full, current list.
 | `--Genome_Report` | off | Make the genome comparison report: pan-genome summary, genome quality flags and data files, plus a genus and species summary with `--AAI` or `--POCP` (core mode) |
 | `--Marker_Check` | off | With `--Genome_Report`: also flag genomes that look like a mixture of two, by counting single-copy marker genes (needs `hmmsearch`) |
 | `-t`, `--Threads` | all cores | Number of threads |
-| `--gpu` | off | v2: use an NVIDIA graphics card for MMseqs2 if one is available, otherwise the CPU |
 | `--resume` | off | Continue an interrupted run in the same output folder |
 | `--version` | | Print the GLIMPS version and exit |
 | `--mmseqs`, `--mafft`, `--iqtree`, `--trimal`, `--fasttree`, `--raxml`, `--cdhit`, `--hmmbuild`, `--hmmsearch`, `--jackhmmer` | program name | Location of each external program, if it isn't on your `PATH` |
@@ -373,7 +372,7 @@ GLIMPS only asks for the programs your chosen settings actually use, and checks 
 
 ## For developers
 
-The code is in the `glimps` package: `glimps/pipeline.py` (the pipeline), `glimps/genome_report.py` (the genome comparison report), `glimps/gui_model.py` (the window's options, rules and run control, testable without a display) and `glimps/ui.py` (the Tk window). `GLIMPS_Pipeline.py` and `GLIMPS_UI.py` are small launchers. Other folders: `tests/` (pytest suite), `scripts/` (`compare_runs.py` to compare finished runs, and `validate_gpu.sh`), `workflow/` (Snakemake), `packaging/` (Bioconda recipe and containers) and `GTDB Marker Protein Families/` (the GTDB marker profiles, their marker lists and their licence note).
+The code is in the `glimps` package: `glimps/pipeline.py` (the pipeline), `glimps/genome_report.py` (the genome comparison report), `glimps/gui_model.py` (the window's options, rules and run control, testable without a display) and `glimps/ui.py` (the Tk window). `GLIMPS_Pipeline.py` and `GLIMPS_UI.py` are small launchers. Other folders: `tests/` (pytest suite), `scripts/` (`compare_runs.py` to compare finished runs), `workflow/` (Snakemake), `packaging/` (Bioconda recipe and containers) and `GTDB Marker Protein Families/` (the GTDB marker profiles, their marker lists and their licence note).
 
 Run the tests with:
 

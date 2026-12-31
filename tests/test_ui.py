@@ -42,7 +42,7 @@ def test_form_fields_refer_to_real_options():
 
 def test_new_round_options_are_exposed():
     fields = model.field_by_dest()
-    for dest in ("engine", "gpu", "Concordance", "resume", "seed", "Alignment_Filtering",
+    for dest in ("engine", "Concordance", "resume", "seed", "Alignment_Filtering",
                  "mmseqs", "iqtree", "Fast_Cluster", "Polymorphic"):
         assert dest in fields
 
@@ -64,9 +64,9 @@ def test_every_percentage_round_trips_through_the_cli(percent):
 
 
 def test_options_that_do_not_apply_are_never_passed():
-    values = _values(engine="legacy", Concordance=True, gpu=True, Polymorphic=True)
+    values = _values(engine="legacy", Concordance=True, Polymorphic=True)
     args = _parse(values)
-    assert args.engine == "legacy" and not args.Concordance and not args.gpu
+    assert args.engine == "legacy" and not args.Concordance
     assert args.Polymorphic  # legacy Trim mode applies it
     no_tree = _parse(_values(No_Tree=True, Concordance=True, Fast_Phylogeny=True, seed=7))
     assert no_tree.No_Tree and not no_tree.Concordance and not no_tree.Fast_Phylogeny and no_tree.seed is None
@@ -75,9 +75,9 @@ def test_options_that_do_not_apply_are_never_passed():
 
 
 def test_modern_options_are_passed():
-    args = _parse(_values(Concordance=True, gpu=True, seed=42, resume=True, Threads=3,
+    args = _parse(_values(Concordance=True, seed=42, resume=True, Threads=3,
                           mmseqs="/opt/mmseqs", iqtree="/opt/iqtree2"))
-    assert args.Concordance and args.gpu and args.resume
+    assert args.Concordance and args.resume
     assert args.seed == 42 and args.Threads == 3
     assert args.mmseqs == "/opt/mmseqs" and args.iqtree == "/opt/iqtree2"
 

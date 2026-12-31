@@ -114,7 +114,6 @@ def test_core_only_options_warn_outside_core_mode(mode, flag, field):
     {},  # core mode, modern: everything below applies or is off
     {"POCP": True, "Single_Copy": True, "Fast_Cluster": True},
     {"Engine": "legacy", "Alignment_Filtering": "Trim", "Polymorphic": True},
-    {"GPU": True},
 ])
 def test_applicable_options_do_not_warn(overrides):
     assert gp.Inapplicable_Option_Warnings(_config(**overrides)) == []
@@ -129,6 +128,15 @@ def test_polymorphic_warns_outside_v1_trim(overrides):
     assert len(warnings) == 1 and warnings[0].startswith("--Polymorphic")
 
 
-def test_gpu_warns_with_v1():
-    warnings = gp.Inapplicable_Option_Warnings(_config(Engine="legacy", GPU=True))
-    assert len(warnings) == 1 and warnings[0].startswith("--gpu")
+def test_removed_gpu_option_is_refused(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["prog", "-i", "in", "-o", "out", "--gpu"])
+    with pytest.raises(SystemExit) as stop:
+        gp.check_arguments()
+    assert stop.value.code != 0 and "--gpu" in capsys.readouterr().err
+
+
+def test_only_an_old_gpu_run_is_refused_on_resume():
+    current = gp._Run_Manifest(gp.PipelineConfig(Input_Directory="tests"))
+    assert gp._Manifest_Mismatches(dict(current, gpu=False), current) == []
+    assert gp._Manifest_Mismatches(current, current) == []
+    assert "gpu" in gp._Manifest_Mismatches(dict(current, gpu=True), current)[0]
