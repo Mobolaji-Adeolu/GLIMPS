@@ -78,7 +78,7 @@ def test_jackhmmer_parsing_fixture(tmp_path, out):
         + hit_line("0003000001") + "\n"   # below threshold: ignored
     )
     with mock.patch.object(gp.subprocess, "check_output", return_value=fixture):
-        result = gp.Run_JACKHMMER({">TargetProt": "ACDE"}, "targets.fa", "all.fa",
+        result = gp.Run_JACKHMMER([("TargetProt", "TargetProt")], "targets.fa", "all.fa",
                                   "jackhmmer", str(tmp_path), out)
     assert result == {"TargetProt": [">0001000001", ">0002000001"]}
     assert "Query:" in (tmp_path / "JACKHMMER.txt").read_text()

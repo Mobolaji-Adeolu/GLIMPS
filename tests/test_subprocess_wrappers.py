@@ -75,7 +75,7 @@ def test_hmmsearch_success_command_and_tuple(tmp_path, out):
 
 def test_jackhmmer_command_and_empty_output(tmp_path, out):
     with mock.patch.object(gp.subprocess, "check_output", return_value="") as m:
-        result = gp.Run_JACKHMMER({}, "targets.fa", "all.fa", "jackhmmer", str(tmp_path), out)
+        result = gp.Run_JACKHMMER([], "targets.fa", "all.fa", "jackhmmer", str(tmp_path), out)
     assert result == {}
     assert m.call_args[0][0] == ["jackhmmer", "-E", "1e-5", "--incE", "1e-20",
                                   "--noali", "targets.fa", "all.fa"]
@@ -157,7 +157,7 @@ def test_create_weighted_alignments_mocked(tmp_path, out):
         length = gp.Create_Weighted_Alignments(str(tmp_path), ["Fam.fasta"], "trimal", out)
     assert m.call_args[1].get("text") is True
     assert length == 2
-    assert (tmp_path / "Weighted_Fam.fasta").read_text() == ">s1\n" + "A" + "B" * 10
+    assert (tmp_path / "Weighted_Fam.fasta").read_text() == ">s1\n" + "A" + "B" * 10 + "\n"
 
 
 # --- FastTree ---------------------------------------------------------------
@@ -338,6 +338,6 @@ def test_failed_jackhmmer_and_marker_search_stop_the_run(tmp_path, out, monkeypa
     monkeypatch.setattr(gp, "_Split_Marker_Profiles", lambda *a: [("--cut_ga", "p.hmm")])
     with mock.patch.object(gp.subprocess, "check_output", side_effect=cpe(["x"])):
         with pytest.raises(gp.PipelineError, match="JACKHMMER Error"):
-            gp.Run_JACKHMMER({}, "t.fa", "all.fa", "jackhmmer", str(tmp_path), out)
+            gp.Run_JACKHMMER([], "t.fa", "all.fa", "jackhmmer", str(tmp_path), out)
         with pytest.raises(gp.PipelineError, match="HMMSEARCH Error"):
             gp.Marker_HMMSEARCH(["M1"], "m.hmm", "all.fa", "hmmsearch", str(tmp_path), out)

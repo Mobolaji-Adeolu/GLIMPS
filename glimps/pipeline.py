@@ -587,6 +587,26 @@ def _Input_Checksums(Input_Directory):
     return Checksums
 
 
+def _File_Checksum(Path):
+    """SHA-256 of a file, or "" when there is none."""
+    if not Path or not os.path.isfile(Path):
+        return ""
+    with open(Path, "rb") as Handle:
+        return hashlib.sha256(Handle.read()).hexdigest()
+
+
+def Check_Target_File(Target_Proteins):
+    """Stops the run when -p names a file that is missing or holds no
+    FASTA protein. A missing file used to fall through to core-genome
+    mode without a word."""
+    if not Target_Proteins:
+        return
+    if not os.path.isfile(Target_Proteins):
+        raise PipelineError("\nCannot find the target protein file: " + Target_Proteins + "\n")
+    if not Read_Target_Queries(Target_Proteins):
+        raise PipelineError("\nThe target protein file holds no FASTA proteins: " + Target_Proteins + "\n")
+
+
 def _Manifest_Fast_Phylogeny(config):
     """--Fast_Phylogeny's manifest value. On the modern engine the flag
     selects its own tree method (the two-stage SH-aLRT-only run), so a
@@ -614,6 +634,7 @@ def _Run_Manifest(config):
         "format": 1,
         "engine": config.Engine,
         "target_proteins": config.Target_Proteins,
+        "target_checksum": _File_Checksum(config.Target_Proteins),
         "marker_proteins": config.Marker_Proteins,
         "marker_thresholds": (MARKER_THRESHOLD_SCHEME
                               if config.Marker_Proteins else ""),
@@ -670,7 +691,7 @@ _MANIFEST_ADVISORY_KEYS = ("tools",)
 # the field existed) mismatches the current scheme and refuses resume.
 # genome_report and marker_check default to off, which is what every
 # older run was.
-_MANIFEST_DEFAULTS = {"marker_thresholds": "", "genome_report": False, "marker_check": False}
+_MANIFEST_DEFAULTS = {"target_checksum": "", "marker_thresholds": "", "genome_report": False, "marker_check": False}
 
 
 def _Manifest_Mismatches(Stored, Current):
@@ -1887,9 +1908,48 @@ def resolve_gpu_mode(GPU_Requested, MMseqs, Output):
     return "gpu"
 
 
-def Run_JACKHMMER(Input_Fasta_Dict, Target_Proteins, ConcatenatedGenomeFile, JACKHMMER, Log_Dir, Output):
-    """Runs Jackhammer using input fasta file and parses output"""
-    Protein_Fams = {}
+# Longest family name taken from a target protein's header: the name
+# also names files, and file systems stop at 255 characters.
+TARGET_NAME_MAX = 150
+
+
+def Read_Target_Queries(Target_Proteins):
+    """(query name, family name) for each target protein, in file order.
+
+    The query name is the header's first word, which is what jackhmmer
+    prints. The family name comes from the whole header (after the last
+    "|", so UniProt headers start at the entry name). It names the
+    family's files and table row, so characters that are unsafe there
+    are replaced, long headers are cut, and repeats get _2, _3, ...
+    (compared ignoring case, because some file systems do)."""
+    Queries = []
+    Used = set()
+    with open(Target_Proteins, "r") as Input:
+        for line in Input:
+            if not line.startswith(">"):
+                continue
+            Header = line[1:].strip()
+            Query_Name = Header.split()[0] if Header else ""
+            Label = Header.split("|")[-1].split("[")[0].strip() if "|" in Header else Header
+            Base = re.sub(r'[\s\\*?"<>;|]', "_", Replace_Chars(Label))[:TARGET_NAME_MAX]
+            Base = Base or "Target_" + str(len(Queries) + 1)
+            Name, Count = Base, 2
+            while Name.lower() in Used:
+                Name = Base + "_" + str(Count)
+                Count += 1
+            Used.add(Name.lower())
+            Queries.append((Query_Name, Name))
+    return Queries
+
+
+def Run_JACKHMMER(Target_Queries, Target_Proteins, ConcatenatedGenomeFile, JACKHMMER, Log_Dir, Output):
+    """Runs jackhmmer on the target proteins and parses its output.
+
+    jackhmmer reports the targets in file order, so each "Query:" line
+    is matched to the next entry of Target_Queries (from
+    Read_Target_Queries). Within a family the first hit per genome is
+    kept, so a family never holds more than one protein per genome."""
+    Protein_Fams = {Name: [] for _, Name in Target_Queries}
     JACKHMMER_Output = ""
     cmd = [JACKHMMER, "-E", "1e-5", "--incE", "1e-20", "--noali", Target_Proteins, ConcatenatedGenomeFile]
     try:
@@ -1909,24 +1969,17 @@ def Run_JACKHMMER(Input_Fasta_Dict, Target_Proteins, ConcatenatedGenomeFile, JAC
     Exit_Terms = ["------ inclusion threshold ------", "[No hits detected that satisfy reporting thresholds]"]
     Prot_Found = False
     Prot_Name = ""
+    Query_Count = 0
     for line in JACKHMMER_Output.splitlines():
-        if "Query:" in line or "Description:" in line:
+        if line.startswith("Query:"):
+            Query_Name = line.split(":", 1)[1].split()[0]
+            if Query_Count >= len(Target_Queries) or Target_Queries[Query_Count][0] != Query_Name:
+                raise PipelineError("\nJACKHMMER Error: its results do not match the target file at query " +
+                                    Query_Name + ". Check that the target file is a FASTA file with a name "
+                                    "for every protein.\n")
+            Prot_Name = Target_Queries[Query_Count][1]
+            Query_Count += 1
             Prot_Found = True
-            for key in Input_Fasta_Dict.keys():
-                if key.lstrip(">") in line or " ".join(key.lstrip(">").split(" ")[1:]) in line and "." in key.lstrip(">").split(" ")[0]:
-                    Prot_Name = Replace_Chars(key.lstrip(">"))
-                    if Prot_Name in Protein_Fams.keys() and Protein_Fams[Prot_Name] == []:
-                        count = 2
-                        for x in range(10000):
-                            if Prot_Name in Protein_Fams.keys() and Prot_Name + "_" + str(
-                                    count) not in Protein_Fams.keys():
-                                Prot_Name += "_" + str(count)
-                                break
-                            else:
-                                count += 1
-                    if Prot_Name not in Protein_Fams.keys():
-                        Protein_Fams[Prot_Name] = []
-                    break
         elif Exit_Terms[0] in line or Exit_Terms[1] in line:
             Prot_Found = False
         elif "@@ Round:" in line:
@@ -1945,9 +1998,9 @@ def Find_Proteins(Genome_Dir, Protein_Dir, GLIMPSe_Output_Dir, Genome_Dictionary
     """Protein family identification based on input fasta files"""
     ConcatenatedGenomeFile = os.path.join(Genome_Dir, "ConcatenatedGenomeFiles")
     Concat_Gen_Dict = Parse_Fasta(ConcatenatedGenomeFile)
-    Input_Fasta_Dict = Parse_Fasta(Target_Proteins)
+    Target_Queries = Read_Target_Queries(Target_Proteins)
     Output.write("Performing JACKHMMer serches for protein families...\n")
-    Protein_Fams = Run_JACKHMMER(Input_Fasta_Dict, Target_Proteins, ConcatenatedGenomeFile, JACKHMMER, Log_Dir, Output)
+    Protein_Fams = Run_JACKHMMER(Target_Queries, Target_Proteins, ConcatenatedGenomeFile, JACKHMMER, Log_Dir, Output)
     Create_Named_Prot_Files(Protein_Dir, Concat_Gen_Dict, Protein_Fams, Output)
     if PAMatrix:
         Output.write("Producing Presence Absence Matrix...\n")
@@ -2819,6 +2872,9 @@ def Create_Weighted_Alignments(Alignment_Dir, Accepted_Proteins, TrimAl, Output)
                     else:
                         Weighted_Sequence = "".join(Weighted_Sequence)
                         Weighted_Alignment.write(Weighted_Sequence)
+                # End the last line: Insert_Filler_Sequences appends the
+                # genomes that lack this family to the same file.
+                Weighted_Alignment.write("\n")
     return Alignment_Length
 
 def Create_Trimmed_Alignments(Alignment_Dir, Accepted_Proteins, TrimAl, Polymorphic, Output):
@@ -4314,6 +4370,7 @@ def Core_Pipeline(*args, **kwargs):
             raise PipelineError("\n--Concordance requires the GLIMPS v2 IQ-TREE tree stage; it cannot be combined with --No_Tree.\n")
     if Max_Memory and (Engine != "modern" or No_Tree):
         raise PipelineError("\n--Max_Memory caps IQ-TREE's memory, so it needs the GLIMPS v2 IQ-TREE tree stage.\n")
+    Check_Target_File(Target_Proteins)
     for Warning in Inapplicable_Option_Warnings(config):
         Output.write("WARNING: %s\n" % Warning)
     # Phase 7 --resume: verify (or write) the run manifest before any
@@ -4398,7 +4455,7 @@ def Core_Pipeline(*args, **kwargs):
             for Stale_File in os.listdir(Stale_Dir):
                 if Stale_File.startswith("Protein_Family_"):
                     os.remove(os.path.join(Stale_Dir, Stale_File))
-    if not Family_Skipped and os.path.exists(Target_Proteins):
+    if not Family_Skipped and Target_Proteins:
         Output.write("Identifying protein families...\n")
         HMMer_Start = time.time()
         Protein_Clusters = Find_Proteins(Genome_Dir, Protein_Dir, GLIMPSe_Output_Dir, Genome_Dictionary, Target_Proteins, JACKHMMER, PAMatrix, Log_Dir, Output)
@@ -4665,6 +4722,8 @@ def main():
     stderr_messenger = multiprocessing.Manager().Queue()
     Output = GLIMPS_Writer(stdout_messenger, stderr_messenger)
     try:
+        # Before Build_Output_Dirs, which clears the output folder.
+        Check_Target_File(args.Target_Proteins)
         Genome_Dir, Protein_Dir, Alignment_Dir, Concatenated_Dir, Tree_Dir, Log_Dir, GLIMPSe_Output_Dir, Dependency_Dir, Marker_Dir = Build_Output_Dirs(
             args.Output_Directory, stdout_messenger, stderr_messenger, Resume=args.resume)
         CDHIT, JACKHMMER, HMMBUILD, HMMSEARCH, MAFFT, TrimAl, FastTree, RAxML, Threads = Prepare_Dependencies(Dependency_Dir, stdout_messenger, stderr_messenger, args)
