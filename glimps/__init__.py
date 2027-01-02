@@ -18,4 +18,4 @@ deliberately light (no submodule imports) so that importing
 # importlib.metadata: a source checkout run where another GLIMPS is
 # installed would get that other copy's version. Must match
 # pyproject.toml; tests/test_version_consistency.py checks it.
-__version__ = "2.1.0"
+__version__ = "2.1.1"
