@@ -17,6 +17,8 @@ Covered here:
 - Run_IQTree command construction and Final_Tree production.
 """
 import os
+import random
+import shutil
 import sys
 from unittest import mock
 
@@ -301,6 +303,25 @@ def test_merge_round_no_multi_clusters(tmp_path):
         merged = gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
                                        clusters, {}, 2, 1, mock.Mock(), 1)
     assert merged == clusters
+
+
+@pytest.mark.skipif(shutil.which("mmseqs") is None, reason="mmseqs not on PATH")
+def test_merge_round_can_be_repeated_with_real_mmseqs(tmp_path):
+    """--resume repeats a merge round whose MMseqs2 databases are still
+    there from the interrupted run; the result must be the same."""
+    rng = random.Random(1)
+    protein = "M" + "".join(rng.choices("ACDEFGHIKLMNPQRSTVWY", k=150))
+    other = "M" + "".join(rng.choices("ACDEFGHIKLMNPQRSTVWY", k=150))
+    seqs = {h: h + "\n" + seq for h, seq in (
+        (">0001000001", protein), (">0002000001", protein), (">0003000001", protein),
+        (">0001000002", other), (">0002000002", other))}
+    clusters = [[">0001000001", ">0002000001"], [">0003000001"],
+                [">0001000002", ">0002000002"]]
+    rounds = [gp.MMseqs_Merge_Round(str(tmp_path), "mmseqs", str(tmp_path),
+                                    [list(c) for c in clusters], seqs, 4, 1, mock.Mock(), 1)
+              for _ in range(2)]
+    assert rounds[0] == rounds[1] == [[">0001000001", ">0002000001", ">0003000001"],
+                                      [">0001000002", ">0002000002"]]
 
 
 # --- IQ-TREE ---------------------------------------------------------------------
