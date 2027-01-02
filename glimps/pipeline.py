@@ -1639,8 +1639,11 @@ def MMseqs_Merge_Round(Genome_Dir, MMseqs, Log_Dir, Clusters, Concat_Gen_Dict, G
     Only hits with e-value <= 1e-20 are considered, mirroring the
     legacy hmmsearch --incE inclusion threshold."""
     Work_Dir = os.path.join(Genome_Dir, "MMseqs_Work", "Merge_Round_" + str(Round_Num))
-    if not os.path.exists(Work_Dir):
-        os.makedirs(Work_Dir)
+    # A resumed run repeats the round from the start: mmseqs search stops
+    # if the interrupted run's result database is still there.
+    if os.path.exists(Work_Dir):
+        shutil.rmtree(Work_Dir)
+    os.makedirs(Work_Dir)
     Multi_Indices = [i for i, cluster in enumerate(Clusters) if len(cluster) > 1]
     if not Multi_Indices:
         return [cluster[:] for cluster in Clusters]

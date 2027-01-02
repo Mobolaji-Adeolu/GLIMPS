@@ -6,6 +6,14 @@ What changed in each GLIMPS release. See [README.md](README.md) for how to use G
 
 ---
 
+## Unreleased (changes since 2.1.1)
+
+### Fixed
+
+- **`--resume` no longer stops with an MMseqs error.** This happened when a core-genome run of GLIMPS v2 was interrupted late in family finding. It affects 2.0.0 to 2.1.1. A run that stopped this way can now be resumed. Results are not affected.
+
+---
+
 ## 2.1.1 (2 January 2027)
 
 Moves GLIMPS v2 to IQ-TREE 3, which corrects the site values (sCF) from `--Concordance`. **If you used sCF values from an earlier GLIMPS v2 run, work them out again.** You don't need to repeat the run: the entry below gives the command.
