@@ -6,9 +6,9 @@ What changed in each GLIMPS release. See [README.md](README.md) for how to use G
 
 ---
 
-## Unreleased
+## 2.1.1 (2 January 2027)
 
-**Repeat a GLIMPS v2 run if you used the site values (sCF) from `--Concordance`.** You don't need to rebuild the tree: the entry below gives the command.
+Moves GLIMPS v2 to IQ-TREE 3, which corrects the site values (sCF) from `--Concordance`. **If you used sCF values from an earlier GLIMPS v2 run, work them out again.** You don't need to repeat the run: the entry below gives the command.
 
 ### Changed
 
@@ -22,6 +22,10 @@ What changed in each GLIMPS release. See [README.md](README.md) for how to use G
 
   - **You need to install IQ-TREE 3.** Its program is called `iqtree3`, not `iqtree2`. If you installed GLIMPS from source, create the Conda environment again from `environment.yml`.
   - Take `--iqtree iqtree2` out of saved commands. IQ-TREE 2 still runs if you name it, but its sCF values are wrong.
+
+### Known issue
+
+- **`--resume` can stop with an MMseqs error.** This happens when a core-genome run of GLIMPS v2 was interrupted late in family finding. It affects 2.0.0 and 2.1.0 too. Delete the folder `Data/Genomes/MMseqs_Work` in the output folder, then resume again. Results are not affected.
 
 ---
 
