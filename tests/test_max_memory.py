@@ -1,6 +1,6 @@
 """2026-12-18: --Max_Memory passes IQ-TREE's -mem cap, and a memory
 estimate is printed after stage 1. IQ-TREE is mocked except in the
-real-tool test, which runs when iqtree2 is on PATH."""
+real-tool test, which runs when iqtree3 is on PATH."""
 import os
 import shutil
 import sys
@@ -53,7 +53,7 @@ def _run(tmp_path, out, **kwargs):
         os.makedirs(d, exist_ok=True)
     _FakeIQTree.commands = []
     with mock.patch.object(gp.subprocess, "Popen", _FakeIQTree):
-        gp.Run_IQTree(dirs[0], dirs[1], "iqtree2", 2, dirs[3], dirs[2], out, Seed=1, **kwargs)
+        gp.Run_IQTree(dirs[0], dirs[1], "iqtree3", 2, dirs[3], dirs[2], out, Seed=1, **kwargs)
     return _FakeIQTree.commands
 
 
@@ -69,7 +69,7 @@ def test_no_cap_by_default(tmp_path, out):
 
 
 def test_site_concordance_gets_the_cap():
-    cmd = gp._Site_Concordance_Command("iqtree2", "t", "s", "LG+F+G4", "p", 2, Seed=1, Max_Memory="8G")
+    cmd = gp._Site_Concordance_Command("iqtree3", "t", "s", "LG+F+G4", "p", 2, Seed=1, Max_Memory="8G")
     assert cmd[cmd.index("-mem") + 1] == "8G"
 
 
@@ -128,7 +128,7 @@ def test_core_pipeline_passes_the_cap(tmp_path):
     assert seen["Max_Memory"] == "8G"
 
 
-@pytest.mark.skipif(shutil.which("iqtree2") is None, reason="needs iqtree2 on PATH")
+@pytest.mark.skipif(shutil.which("iqtree3") is None, reason="needs iqtree3 on PATH")
 def test_real_iqtree_accepts_the_cap(tmp_path, out):
     concat = tmp_path / "concat"
     concat.mkdir()
@@ -138,7 +138,7 @@ def test_real_iqtree_accepts_the_cap(tmp_path, out):
     (concat / "Concatenated_Alignment.fasta").write_text("".join(">%s\n%s\n" % kv for kv in seqs.items()))
     for d in ("tree", "logs", "out"):
         (tmp_path / d).mkdir()
-    gp.Run_IQTree(str(tmp_path / "tree"), str(concat), "iqtree2", 1, str(tmp_path / "logs"),
+    gp.Run_IQTree(str(tmp_path / "tree"), str(concat), "iqtree3", 1, str(tmp_path / "logs"),
                   str(tmp_path / "out"), out, Seed=1, Max_Memory="200M")
     assert (tmp_path / "out" / "Final_Tree.nwk").exists()
 

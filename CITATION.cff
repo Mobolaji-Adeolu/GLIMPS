@@ -14,7 +14,7 @@ abstract: >-
   genomes and builds concatenated-protein phylogenetic trees, with
   presence/absence, percentage-of-conserved-proteins (PoCP) and
   average amino-acid identity (AAI) matrices. Version 2.1.0 contains
-  two pipelines: GLIMPS v2 (MMseqs2/IQ-TREE 2, the default) and
+  two pipelines: GLIMPS v2 (MMseqs2/IQ-TREE 3, the default) and
   GLIMPS v1 (the original 2016 CD-HIT/HMMER/RAxML pipeline, preserved
   for reproducing earlier results). The GLIMPS code is GPL-3.0-or-later; the
   bundled GTDB marker profiles are CC BY-SA 4.0 data (see

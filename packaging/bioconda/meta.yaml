@@ -34,7 +34,9 @@ requirements:
     # External tools for GLIMPS v2 (default):
     - mmseqs2 ==20.ae60e  # pinned to match environment.yml: family
                           # clustering and the PoCP search depend on the release
-    - iqtree ==2.3.6
+    - iqtree ==2.3.6  # right for GLIMPS 2.1.0 (runs iqtree2). Releases after
+                      # 2.1.0 run iqtree3: change this to ==3.1.4 when the
+                      # version and sha256 above change
 
 test:
   # conda-build does not copy the source tree into the test

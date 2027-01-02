@@ -1,4 +1,4 @@
-"""Phase 4: modern engine (MMseqs2 clustering/search + IQ-TREE 2).
+"""Phase 4: modern engine (MMseqs2 clustering/search + IQ-TREE 3).
 
 Unit tests only — every external tool call is mocked, following the
 suite's standing pattern. The real-tools end-to-end coverage for the
@@ -34,7 +34,7 @@ def test_check_arguments_engine_defaults(monkeypatch):
     args = gp.check_arguments()
     assert args.engine == "modern"
     assert args.mmseqs == "mmseqs"
-    assert args.iqtree == "iqtree2"
+    assert args.iqtree == "iqtree3"
 
 
 def test_check_arguments_engine_legacy_explicit(monkeypatch):
@@ -47,11 +47,11 @@ def test_check_arguments_engine_legacy_explicit(monkeypatch):
 def test_check_arguments_engine_modern(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["prog", "-i", "in_dir", "-o", "out_dir",
                                       "--engine", "modern",
-                                      "--mmseqs", "/opt/mmseqs", "--iqtree", "/opt/iqtree2"])
+                                      "--mmseqs", "/opt/mmseqs", "--iqtree", "/opt/iqtree3"])
     args = gp.check_arguments()
     assert args.engine == "modern"
     assert args.mmseqs == "/opt/mmseqs"
-    assert args.iqtree == "/opt/iqtree2"
+    assert args.iqtree == "/opt/iqtree3"
 
 
 def test_config_phase4_defaults():
@@ -63,7 +63,7 @@ def test_config_phase4_defaults():
 def test_default_dependency_args_engine():
     deps = gp.default_dependency_args()
     assert deps.engine == "modern"
-    assert deps.mmseqs == "mmseqs" and deps.iqtree == "iqtree2"
+    assert deps.mmseqs == "mmseqs" and deps.iqtree == "iqtree3"
 
 
 # --- Cluster parsing ----------------------------------------------------------
@@ -335,7 +335,7 @@ def test_run_iqtree_command_and_output(tmp_path, out):
     for d in (tree_dir, concat_dir, out_dir):
         os.makedirs(d)
     with mock.patch.object(gp.subprocess, "Popen", _FakeIQTreePopen):
-        info = gp.Run_IQTree(tree_dir, concat_dir, "iqtree2", 2, str(tmp_path),
+        info = gp.Run_IQTree(tree_dir, concat_dir, "iqtree3", 2, str(tmp_path),
                              out_dir, out, Seed=42)
     assert info["Tool"] == "IQ-TREE" and info["Seed"] == 42
     stage1, stage2 = info["Command"].split("; Stage 2: ")
@@ -366,7 +366,7 @@ def test_run_iqtree_failure_raises(tmp_path, out):
 
     with mock.patch.object(gp.subprocess, "Popen", _FailingPopen):
         try:
-            gp.Run_IQTree(str(tmp_path), str(tmp_path), "iqtree2", 1,
+            gp.Run_IQTree(str(tmp_path), str(tmp_path), "iqtree3", 1,
                           str(tmp_path), str(tmp_path), out, Seed=1)
         except gp.PipelineError as err:
             assert "IQ-TREE Error" in str(err)

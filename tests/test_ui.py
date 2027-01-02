@@ -76,10 +76,10 @@ def test_options_that_do_not_apply_are_never_passed():
 
 def test_modern_options_are_passed():
     args = _parse(_values(Concordance=True, seed=42, resume=True, Threads=3,
-                          mmseqs="/opt/mmseqs", iqtree="/opt/iqtree2"))
+                          mmseqs="/opt/mmseqs", iqtree="/opt/iqtree3"))
     assert args.Concordance and args.resume
     assert args.seed == 42 and args.Threads == 3
-    assert args.mmseqs == "/opt/mmseqs" and args.iqtree == "/opt/iqtree2"
+    assert args.mmseqs == "/opt/mmseqs" and args.iqtree == "/opt/iqtree3"
 
 
 def test_memory_cap_is_passed_only_where_it_applies(tmp_path, monkeypatch):
@@ -185,6 +185,14 @@ def test_settings_round_trip_and_bad_files(tmp_path):
 
 
 # --- Progress and the runner ----------------------------------------------------------------
+
+def test_old_default_iqtree_name_is_updated_but_a_chosen_path_is_kept(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text('{"iqtree": "iqtree2"}')
+    assert model.load_settings(str(path))["iqtree"] == "iqtree3"
+    path.write_text('{"iqtree": "/opt/iqtree2"}')
+    assert model.load_settings(str(path))["iqtree"] == "/opt/iqtree2"
+
 
 def test_stages_follow_the_settings():
     keys = [k for k, _, _ in model.stages_for(_values())]

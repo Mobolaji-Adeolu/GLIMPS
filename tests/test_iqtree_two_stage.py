@@ -133,7 +133,7 @@ def _run_two_stage(tmp_path, out, seed=42):
     for d in (tree_dir, concat_dir, out_dir):
         os.makedirs(d)
     with mock.patch.object(gp.subprocess, "Popen", _CapturingIQTreePopen):
-        info = gp.Run_IQTree(tree_dir, concat_dir, "iqtree2", 4, str(tmp_path),
+        info = gp.Run_IQTree(tree_dir, concat_dir, "iqtree3", 4, str(tmp_path),
                              out_dir, out, Seed=seed)
     return info, tree_dir
 
@@ -141,7 +141,7 @@ def _run_two_stage(tmp_path, out, seed=42):
 def test_stage1_command(tmp_path, out):
     _run_two_stage(tmp_path, out)
     cmd = _CapturingIQTreePopen.commands[0]
-    assert cmd[0] == "iqtree2"
+    assert cmd[0] == "iqtree3"
     assert cmd[cmd.index("-s") + 1].endswith("Concatenated_Alignment.fasta")
     assert cmd[cmd.index("-m") + 1] == "LG+F+G4"
     assert "--fast" in cmd

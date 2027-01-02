@@ -1,6 +1,6 @@
 """Phase 4: end-to-end regression test for the MODERN engine with REAL
 external tools (MMseqs2 clustering/search + MAFFT + trimAl + FastTree +
-IQ-TREE 2), on the same synthetic seed-42 dataset as the legacy e2e
+IQ-TREE 3), on the same synthetic seed-42 dataset as the legacy e2e
 test (tests/test_e2e.py), asserting the same key outputs so the two
 engines are directly comparable.
 
@@ -19,11 +19,11 @@ from test_e2e import _read_fasta, _write_dataset
 
 REQUIRED_TOOLS = ["cd-hit", "jackhmmer", "hmmbuild", "hmmsearch",
                   "mafft", "trimal", "fasttree", "raxmlHPC-PTHREADS",
-                  "mmseqs", "iqtree2"]
+                  "mmseqs", "iqtree3"]
 
 pytestmark = pytest.mark.skipif(
     any(shutil.which(tool) is None for tool in REQUIRED_TOOLS),
-    reason="Bioconda tools (incl. mmseqs/iqtree2) not on PATH")
+    reason="Bioconda tools (incl. mmseqs/iqtree3) not on PATH")
 
 
 def test_end_to_end_modern_engine(tmp_path, monkeypatch):

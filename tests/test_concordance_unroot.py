@@ -134,7 +134,7 @@ def test_non_tree_input_unchanged():
 
 # --- the pooled file Run_Concordance writes ------------------------------
 
-_IQTREE = shutil.which("iqtree2")
+_IQTREE = shutil.which("iqtree3")
 
 
 @pytest.mark.skipif(_IQTREE is None,

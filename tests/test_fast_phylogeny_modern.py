@@ -8,7 +8,7 @@ method this name, for consistency with GLIMPS v1, whose
 of the v2 flag existed for part of 2026-12-20 and was replaced the
 same day; its runs refuse resume (see the manifest tests below).
 IQ-TREE is mocked except in the real-tool test, which runs when
-iqtree2 is on PATH.
+iqtree3 is on PATH.
 """
 import json
 import os
@@ -51,7 +51,7 @@ def _run(tmp_path, out, fast):
         os.makedirs(d, exist_ok=True)
     _FakeIQTree.commands = []
     with mock.patch.object(gp.subprocess, "Popen", _FakeIQTree):
-        gp.Run_IQTree(dirs[0], dirs[1], "iqtree2", 2, dirs[3], dirs[2], out, Seed=1, Fast_Phylogeny=fast)
+        gp.Run_IQTree(dirs[0], dirs[1], "iqtree3", 2, dirs[3], dirs[2], out, Seed=1, Fast_Phylogeny=fast)
     return _FakeIQTree.commands
 
 
@@ -88,9 +88,9 @@ def test_concordance_labels_shalrt_only():
     assert gp._Merge_Concordance_Trees(gcf, scf, 1) == "(A:0.1,B:0.1,(C:0.1,D:0.1)99.1/98.3/76:0.05);"
 
 
-@pytest.mark.skipif(shutil.which("iqtree2") is None, reason="needs iqtree2 on PATH")
+@pytest.mark.skipif(shutil.which("iqtree3") is None, reason="needs iqtree3 on PATH")
 def test_real_iqtree_fast_labels(tmp_path, out):
-    # IQ-TREE 2 writes one SH-aLRT value per internal node without -B.
+    # IQ-TREE 3 writes one SH-aLRT value per internal node without -B.
     concat = tmp_path / "concat"; concat.mkdir()
     seqs = {"0001": "MKVLAAGLLLSTAPAQAEDNKPLSRSEVLEAI", "0002": "MKVLAAGLLLSTAPAQAEDNKPLSRAEVLEAL",
             "0003": "MKVLSAGLLLATAPAQAEDNKPISRAEVIEAL", "0004": "MKILSAGLLVATAPSQAEDTKPISRAEIIEAL",
@@ -98,7 +98,7 @@ def test_real_iqtree_fast_labels(tmp_path, out):
     (concat / "Concatenated_Alignment.fasta").write_text("".join(">%s\n%s\n" % kv for kv in seqs.items()))
     for d in ("tree", "logs", "out"):
         (tmp_path / d).mkdir()
-    gp.Run_IQTree(str(tmp_path / "tree"), str(concat), "iqtree2", 1, str(tmp_path / "logs"),
+    gp.Run_IQTree(str(tmp_path / "tree"), str(concat), "iqtree3", 1, str(tmp_path / "logs"),
                   str(tmp_path / "out"), out, Seed=1, Fast_Phylogeny=True)
     tree = (tmp_path / "tree" / "IQTree.treefile").read_text()
     assert gp._Tree_Has_Support_Labels(tree, 1)

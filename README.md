@@ -52,11 +52,11 @@ GLIMPS contains two complete pipelines. They take the same input, offer the same
 | Finding protein families | CD-HIT groups similar proteins at 90%, 80%, 70% and 60% identity, then HMMER refines the groups in two rounds | MMseqs2 does the same grouping at the same thresholds, then refines in two rounds. About 11-15 times faster |
 | Lining up proteins | MAFFT | MAFFT |
 | Cleaning up alignments | trimAl removes badly aligned columns (`Trim`) or down-weights them (`Weight`) | Alignments are used as they are in `Trim` mode, because testing found trimming changed no well-supported branch. `Weight` mode still uses trimAl |
-| Building the tree | FastTree makes a first tree, then RAxML 8 improves it | IQ-TREE 2 makes a quick first tree, then a thorough second search improves it and measures support |
+| Building the tree | FastTree makes a first tree, then RAxML 8 improves it | IQ-TREE 3 makes a quick first tree, then a thorough second search improves it and measures support |
 | Support values | One per branch (SH-like) | Two per branch, SH-aLRT and ultrafast bootstrap (UFBoot), written as `SH-aLRT/UFBoot` |
 | Fast option | `--Fast_Phylogeny`: FastTree tree only, no RAxML | `--Fast_Phylogeny`: a quick IQ-TREE search, then SH-aLRT support scored on that tree (no UFBoot) |
 | Extra features | none | `--Max_Memory` (memory cap), `--Concordance` (how many genes and sites agree with each branch), resume from inside the tree stage |
-| Programs needed | CD-HIT, HMMER, MAFFT, trimAl, FastTree, RAxML | MMseqs2, MAFFT, IQ-TREE 2 (plus trimAl for `Weight`, FastTree for `--Concordance`) |
+| Programs needed | CD-HIT, HMMER, MAFFT, trimAl, FastTree, RAxML | MMseqs2, MAFFT, IQ-TREE 3 (plus trimAl for `Weight`, FastTree for `--Concordance`) |
 
 In both versions, marker mode also needs HMMER's `hmmsearch` and target mode its `jackhmmer`, and `--POCP` needs MMseqs2. `--Marker_Check` needs `hmmsearch`. GLIMPS checks for exactly the programs your settings use before it starts.
 
@@ -85,7 +85,7 @@ A larger example: 100 very different bacteria (14 phyla, 389,043 proteins) with 
 | 4. Alignment | Each family is aligned | MAFFT | MAFFT |
 | 5. Clean-up | Badly aligned columns are trimmed or weighted | trimAl | skipped in `Trim` mode |
 | 6. Supermatrix | Alignments are joined. A genome missing from a family gets gaps (`-`) there | GLIMPS | GLIMPS |
-| 7. Tree | The tree is built from the supermatrix | FastTree, then RAxML | IQ-TREE 2, two stages |
+| 7. Tree | The tree is built from the supermatrix | FastTree, then RAxML | IQ-TREE 3, two stages |
 | 8. Tables | Optional comparison tables (presence/absence, PoCP, AAI) and genome comparison report | GLIMPS (MMseqs2 for PoCP) | GLIMPS (MMseqs2 for PoCP) |
 
 You can skip parts: `--Fast_Cluster` skips the refinement rounds in step 2, `--Fast_Phylogeny` makes step 7 much faster, and `--No_Tree` skips step 7 entirely.
@@ -107,7 +107,7 @@ glimps --version
 
 - **Linux, macOS or Windows.** On Windows, the external programs are easiest to install under WSL (Windows Subsystem for Linux).
 - **Python 3.10 or newer.** The graphical window also needs Tkinter, which comes with Python from python.org. On Ubuntu/Debian Linux install it with `sudo apt-get install python3-tk`.
-- **The external programs** listed in the table above. They are not included in GLIMPS. The easy way to get all of them is the Conda environment file that comes with GLIMPS. It pins MMseqs2 and IQ-TREE 2, the two programs whose exact version most affects GLIMPS v2's results.
+- **The external programs** listed in the table above. They are not included in GLIMPS. The easy way to get all of them is the Conda environment file that comes with GLIMPS. It pins MMseqs2 and IQ-TREE 3, the two programs whose exact version most affects GLIMPS v2's results.
 - **Optional:** DendroPy. If it is installed, GLIMPS tidies the final tree's layout (ladderizes it). Otherwise the tree is written as the tree program produced it.
 
 **Steps:**
@@ -386,7 +386,7 @@ The end-to-end tests run the real programs when they are installed and skip them
 
 **Author:** Mobolaji Adeolu, Department of Biochemistry and Biomedical Sciences, McMaster University (Gupta Lab).
 
-**Citing GLIMPS:** please cite this repository and the thesis chapter that describes it, and also the programs GLIMPS ran for you (MMseqs2, MAFFT and IQ-TREE 2 for GLIMPS v2; CD-HIT, HMMER, MAFFT, trimAl, FastTree and RAxML for GLIMPS v1).
+**Citing GLIMPS:** please cite this repository and the thesis chapter that describes it, and also the programs GLIMPS ran for you (MMseqs2, MAFFT and IQ-TREE 3 for GLIMPS v2; CD-HIT, HMMER, MAFFT, trimAl, FastTree and RAxML for GLIMPS v1).
 
 > Adeolu, M. *GLIMPS: Gupta Lab Integrated Microbial Phylogeny and Supermatrix Pipeline*, version 2.1.0 (2026; originally version 0.8, 2016). https://github.com/Mobolaji-Adeolu/GLIMPS
 >

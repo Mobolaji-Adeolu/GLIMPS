@@ -230,7 +230,7 @@ def test_older_manifests_resume_without_the_report_only():
     assert gp._Manifest_Mismatches(old, gp._Run_Manifest(gp.PipelineConfig(Marker_Check=True))) == ["marker_check"]
 
 
-@pytest.mark.skipif(any(gp.shutil.which(t) is None for t in ("mmseqs", "mafft", "iqtree2")),
+@pytest.mark.skipif(any(gp.shutil.which(t) is None for t in ("mmseqs", "mafft", "iqtree3")),
                     reason="real tools not on PATH")
 def test_end_to_end_report(tmp_path, monkeypatch):
     from test_e2e import _write_dataset
