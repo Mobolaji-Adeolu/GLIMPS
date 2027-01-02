@@ -4592,7 +4592,9 @@ def main():
             MMseqs = args.mmseqs
         if "iqtree" in Required:
             if not _tool_available(args.iqtree):
-                raise PipelineError("\nUnable to execute IQ-TREE dependency. Check binaries and permissions.\n")
+                raise PipelineError("\nUnable to execute IQ-TREE dependency (" + args.iqtree + "). GLIMPS v2 needs "
+                                    "IQ-TREE 3, whose program is called iqtree3. Install it (environment.yml "
+                                    "includes it), or give its location with --iqtree.\n")
             IQTree = args.iqtree
         config = PipelineConfig(
             Input_Directory=args.Input_Directory, Target_Proteins=args.Target_Proteins,
