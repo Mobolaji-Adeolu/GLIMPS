@@ -6,8 +6,7 @@ package:
 
 source:
   url: https://github.com/Mobolaji-Adeolu/GLIMPS/archive/refs/tags/v{{ version }}.tar.gz
-  # Placeholder: the archive's checksum exists only once v2.1.1 is tagged.
-  sha256: 0000000000000000000000000000000000000000000000000000000000000000
+  sha256: 06afc69ef8816768709b96326e4f304138a04d506aaf060acf91a1c9ec1926b8
 
 build:
   number: 0
