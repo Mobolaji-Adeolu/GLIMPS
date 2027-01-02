@@ -133,7 +133,7 @@ class Page:
 TOOLS = (
     ("mafft", "MAFFT", "Aligns every protein family."),
     ("mmseqs", "MMseqs2", "GLIMPS v2 clustering; also the PoCP search."),
-    ("iqtree", "IQ-TREE 2", "GLIMPS v2 tree and supports."),
+    ("iqtree", "IQ-TREE 3", "GLIMPS v2 tree and supports."),
     ("fasttree", "FastTree", "GLIMPS v1 trees; concordance gene trees."),
     ("raxml", "RAxML", "GLIMPS v1 tree."),
     ("cdhit", "CD-HIT", "GLIMPS v1 clustering."),
@@ -156,7 +156,7 @@ PAGES = (
         Section("Protein families", (
             Field("mode", "Families to use", "mode"),
             Field("engine", "GLIMPS version", "segmented",
-                  "GLIMPS v2: MMseqs2 + IQ-TREE 2 (default). GLIMPS v1: CD-HIT + HMMER + RAxML, for "
+                  "GLIMPS v2: MMseqs2 + IQ-TREE 3 (default). GLIMPS v1: CD-HIT + HMMER + RAxML, for "
                   "reproducing earlier results.",
                   choices=(("modern", "GLIMPS v2"), ("legacy", "GLIMPS v1"))),
             Field("Protein_Distribution", "Present in at least", "percent",
@@ -466,6 +466,10 @@ def load_settings(path=None):
                 (isinstance(default, (int, float)) and isinstance(value, (int, float))
                  and not isinstance(value, bool)):
             values[key] = value
+    # Settings saved by 2.1.0 or earlier hold the old default program
+    # name; keeping it would go on running IQ-TREE 2.
+    if values.get("iqtree") == "iqtree2":
+        values["iqtree"] = default_values()["iqtree"]
     return values
 
 

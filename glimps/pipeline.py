@@ -374,7 +374,7 @@ def build_parser():
         metavar="{v2,v1}",
         help="Pipeline version. 'v2' (GLIMPS v2, the default) uses MMseqs2 cascaded "
              "clustering and iterative-search merging for core-genome identification and "
-             "IQ-TREE 2 for tree inference; 'v1' (GLIMPS v1) is the validated CD-HIT cascade "
+             "IQ-TREE 3 for tree inference; 'v1' (GLIMPS v1) is the validated CD-HIT cascade "
              "+ HMM refinement + RAxML pipeline, kept for reproducing earlier results. "
              "'modern' and 'legacy' are accepted as the older names for v2 and v1. "
              "Marker and target-protein modes are unaffected",
@@ -391,9 +391,9 @@ def build_parser():
         "--iqtree",
         action="store",
         type=str,
-        default="iqtree2",
+        default="iqtree3",
         required=False,
-        help="Path to the IQ-TREE 2 executable (GLIMPS v2 only)",
+        help="Path to the IQ-TREE 3 executable (GLIMPS v2 only)",
     )
     arguments.add_argument(
         "--Concordance",
@@ -403,7 +403,7 @@ def build_parser():
         help="GLIMPS v2 only (Phase 7): additionally compute gene and site "
              "concordance factors (gCF/sCF) for the final tree — per-family gene "
              "trees are built with FastTreeMP from the accepted families present "
-             "in at least 4 genomes, then IQ-TREE 2 scores them against the "
+             "in at least 4 genomes, then IQ-TREE 3 scores them against the "
              "final tree and supermatrix (likelihood sCF, --scfl). Outputs (Concordance.cf.tree, "
              "labelled SH-aLRT/UFBoot/gCF/sCF / "
              "Concordance.cf.branch) are written alongside the tree; "
@@ -818,7 +818,7 @@ def default_dependency_args():
     return argparse.Namespace(cdhit="cd-hit", jackhmmer="jackhmmer", hmmbuild="hmmbuild",
                               hmmsearch="hmmsearch", mafft="mafft", trimal="trimal",
                               fasttree="FastTreeMP", raxml="raxmlHPC-PTHREADS", Threads=0,
-                              engine="modern", mmseqs="mmseqs", iqtree="iqtree2",
+                              engine="modern", mmseqs="mmseqs", iqtree="iqtree3",
                               Alignment_Filtering="Trim", Target_Proteins="", Marker_Proteins="",
                               Fast_Cluster=False, Fast_Phylogeny=False, No_Tree=False)
 
@@ -850,7 +850,7 @@ def Required_Tools(deps):
       runs HMMSEARCH.
     - Tree tools follow the tree stage that will run: FastTree alone
       under legacy --Fast_Phylogeny, FastTree + RAxML for the legacy
-      engine, IQ-TREE 2 for the modern engine (with or without
+      engine, IQ-TREE 3 for the modern engine (with or without
       --Fast_Phylogeny), none under --No_Tree.
 
     A namespace that does not describe a recognisable run (no valid
@@ -3200,7 +3200,7 @@ def _Remove_IQTree_Prefix_Files(Tree_Dir, Prefix_Name):
 
 def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Output_Dir, Output, Seed=None,
                Tracker=None, Resume=False, Fast_Phylogeny=False, Max_Memory=""):
-    """Builds the modern-engine tree with a two-stage IQ-TREE 2 run.
+    """Builds the modern-engine tree with a two-stage IQ-TREE 3 run.
 
     Phase 4 introduced Run_IQTree as a single full search seeded from
     the FastTree tree; the Phase 6 IQ-TREE scaling study (benchmark,
@@ -3209,10 +3209,13 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
     validated two-stage configuration below and dropped the FastTree
     start from the modern path — the FastTree topology itself cost
     likelihood at 15 taxa, and the stage 1 search below matched the
-    full reference search exactly at 25 taxa (RF 0, ΔlogL 0):
+    full reference search exactly at 25 taxa (RF 0, ΔlogL 0).
+    Those studies used IQ-TREE 2.3.6. Moving to 3.1.4 (Ben's decision
+    2027-01-02) left trees and supports identical in the comparison
+    runs; only the --Concordance site values (sCF) changed:
 
     Stage 1: a fast search with NO starting tree,
-        iqtree2 -s <supermatrix> -m LG+F+G4 --fast
+        iqtree3 -s <supermatrix> -m LG+F+G4 --fast
     which also yields the fitted gamma shape alpha. Stage 1 computes
     no support values: review round 3 (2026-12-17) dropped its
     --alrt 1000, whose labels were stripped before stage 2 seeding
@@ -3230,7 +3233,7 @@ def Run_IQTree(Tree_Dir, Concatenated_Dir, IQTree, Threads, Log_Dir, GLIMPSe_Out
     internal-node support labels stripped (see
     Strip_Newick_Support_Labels) and the stage 1 alpha passed as a
     fixed LG+F+G4{alpha}, so neither is re-estimated:
-        iqtree2 -s <supermatrix> -m LG+F+G4{alpha} -t <stripped tree>
+        iqtree3 -s <supermatrix> -m LG+F+G4{alpha} -t <stripped tree>
                 -B 1000 --alrt 1000
     Stage 2 deliberately uses IQ-TREE's DEFAULT stopping behaviour —
     no --ninit/--nstop/--nstep/--nmax caps. Capped ("lean") searches
@@ -3525,13 +3528,13 @@ def _Report_Memory_Estimate(Stage1_Log, Max_Memory, Output, Fast_Phylogeny=False
 
 
 def _Concordance_Command(IQTree, Species_Tree, Gene_Trees_File, Prefix, Threads):
-    """The IQ-TREE 2 gene concordance (gCF) command (Phase 7). Kept as a
+    """The IQ-TREE 3 gene concordance (gCF) command (Phase 7). Kept as a
     separate builder so tests can assert its exact shape.
 
     Review fix (2026-12-17): site concordance is no longer requested
     here. The parsimony sCF (--scf) that this command used to add is
     the version IQ-TREE itself warns against ("You probably want the
-    --scfl option"), and IQ-TREE 2.3.6 refuses --scfl together with
+    --scfl option"), and IQ-TREE refuses --scfl together with
     --gcf, so the likelihood sCF runs as a separate command
     (_Site_Concordance_Command)."""
     return [IQTree,
@@ -3544,10 +3547,14 @@ def _Concordance_Command(IQTree, Species_Tree, Gene_Trees_File, Prefix, Threads)
 
 
 def _Site_Concordance_Command(IQTree, Species_Tree, Supermatrix, Model, Prefix, Threads, Seed=None, Max_Memory=""):
-    """The IQ-TREE 2 likelihood-based site concordance (sCFL) command:
+    """The IQ-TREE 3 likelihood-based site concordance (sCFL) command:
     the species tree is fixed (-te) and scored under the tree stage's
     own model, with 100 quartets sampled per branch. The quartets are
-    random, so the run's --seed is passed for reproducible values."""
+    random, so the run's --seed is passed for reproducible values.
+
+    Needs IQ-TREE 3.1.1 or later: earlier releases, 2.3.6 included,
+    misread many sites as gaps when the model has rate categories (+G4)
+    and so give wrong sCF values."""
     return [IQTree,
             "-te", Species_Tree,
             "-s", Supermatrix,
@@ -3812,16 +3819,16 @@ def Run_Concordance(Tree_Dir, Concatenated_Dir, Alignment_Dir, Accepted_Proteins
     Concatenate_Alignments selects them), with sequences relabelled
     from protein IDs to genome names and the all-gap filler sequences
     Insert_Filler_Sequences added for missing genomes removed. The
-    gene trees are pooled in Accepted_Proteins order and IQ-TREE 2
+    gene trees are pooled in Accepted_Proteins order and IQ-TREE 3
     then scores the stage 2 species tree (IQTree.treefile) in two
-    calls (IQ-TREE 2.3.6 refuses --scfl together with --gcf). Gene
+    calls (IQ-TREE refuses --scfl together with --gcf). Gene
     trees whose FastTreeMP root is bifurcating (degree-2) are written
     to the pooled file unrooted (_Unroot_Gene_Tree): IQ-TREE reads a
     degree-2 root as a rooted tree and its --gcf aborts on it.
 
-        iqtree2 -t <species tree> --gcf <gene trees>
+        iqtree3 -t <species tree> --gcf <gene trees>
                 --prefix <Tree_Dir>/Concordance
-        iqtree2 -te <species tree> -s <supermatrix> -m LG+F+G4{alpha}
+        iqtree3 -te <species tree> -s <supermatrix> -m LG+F+G4{alpha}
                 --scfl 100 --prefix <Tree_Dir>/Concordance_sCF
 
     The site concordance is the likelihood-based sCF (--scfl, review
@@ -4188,7 +4195,7 @@ def Core_Pipeline(*args, **kwargs):
     # pass (legacy engine, or IQ-TREE when no tree will be built) are
     # for configurations that never invoke these tools.
     MMseqs = config.MMseqs or "mmseqs"
-    IQTree = config.IQTree or "iqtree2"
+    IQTree = config.IQTree or "iqtree3"
     Concordance = config.Concordance
     Resume = config.Resume
     Max_Memory = config.Max_Memory

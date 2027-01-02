@@ -220,7 +220,7 @@ def test_iqtree_supportless_treefile_rejected(tmp_path, monkeypatch, out):
     # The verifier's repro_kill construction: stage 2 "succeeds"
     # (exit 0) but its treefile has no support labels.
     monkeypatch.setenv("FAKE_IQTREE_MODE", "supportless")
-    fake = _write_tool(tmp_path, "iqtree2_fake", _FAKE_IQTREE)
+    fake = _write_tool(tmp_path, "iqtree_fake", _FAKE_IQTREE)
     d = _iqtree_dirs(tmp_path)
     with pytest.raises(gp.PipelineError):
         gp.Run_IQTree(d["Tree"], d["Concat"], fake, 1, d["Logs"], d["Out"], out, Seed=42)
@@ -228,7 +228,7 @@ def test_iqtree_supportless_treefile_rejected(tmp_path, monkeypatch, out):
 
 def test_iqtree_nonzero_stage1_rejected(tmp_path, monkeypatch, out):
     monkeypatch.setenv("FAKE_IQTREE_MODE", "fail_stage1")
-    fake = _write_tool(tmp_path, "iqtree2_fake", _FAKE_IQTREE)
+    fake = _write_tool(tmp_path, "iqtree_fake", _FAKE_IQTREE)
     d = _iqtree_dirs(tmp_path)
     with pytest.raises(gp.PipelineError):
         gp.Run_IQTree(d["Tree"], d["Concat"], fake, 1, d["Logs"], d["Out"], out, Seed=42)
@@ -236,7 +236,7 @@ def test_iqtree_nonzero_stage1_rejected(tmp_path, monkeypatch, out):
 
 def test_iqtree_nonzero_stage2_rejected(tmp_path, monkeypatch, out):
     monkeypatch.setenv("FAKE_IQTREE_MODE", "fail_stage2")
-    fake = _write_tool(tmp_path, "iqtree2_fake", _FAKE_IQTREE)
+    fake = _write_tool(tmp_path, "iqtree_fake", _FAKE_IQTREE)
     d = _iqtree_dirs(tmp_path)
     with pytest.raises(gp.PipelineError):
         gp.Run_IQTree(d["Tree"], d["Concat"], fake, 1, d["Logs"], d["Out"], out, Seed=42)
@@ -244,7 +244,7 @@ def test_iqtree_nonzero_stage2_rejected(tmp_path, monkeypatch, out):
 
 def test_iqtree_good_run_still_succeeds(tmp_path, monkeypatch, out):
     monkeypatch.setenv("FAKE_IQTREE_MODE", "good")
-    fake = _write_tool(tmp_path, "iqtree2_fake", _FAKE_IQTREE)
+    fake = _write_tool(tmp_path, "iqtree_fake", _FAKE_IQTREE)
     d = _iqtree_dirs(tmp_path)
     info = gp.Run_IQTree(d["Tree"], d["Concat"], fake, 1, d["Logs"], d["Out"], out, Seed=42)
     assert info["Tool"] == "IQ-TREE"
@@ -345,7 +345,7 @@ def test_gui_style_config_gets_modern_tool_defaults(tmp_path):
     # The CLI argparse defaults, non-empty — the modern path is reached
     # with resolvable tool names instead of "".
     assert captured["MMseqs"] == "mmseqs"
-    assert captured["IQTree"] == "iqtree2"
+    assert captured["IQTree"] == "iqtree3"
 
 
 # --- Claim 4: MAFFT failures propagate ---------------------------------------

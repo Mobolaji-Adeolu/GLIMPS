@@ -7,7 +7,7 @@
 3. Opt-in --resume: stage-level resume from a run manifest + stage
    markers; without --resume the historical fresh-run wipe stands.
 4. --Concordance (modern engine, opt-in): per-family gene trees +
-   IQ-TREE 2 gene/site concordance factors (gCF/sCF) as additional
+   IQ-TREE 3 gene/site concordance factors (gCF/sCF) as additional
    tree outputs.
 5. The legacy OUBZJX drop is fixed: upper-case O/U/B/Z/J/X are valid
    residue codes and are retained by the shared input processing.
@@ -264,21 +264,21 @@ from unittest import mock
 
 
 def test_concordance_command_shape():
-    cmd = gp._Concordance_Command("iqtree2", "/t/IQTree.treefile", "/t/genes.nwk",
+    cmd = gp._Concordance_Command("iqtree3", "/t/IQTree.treefile", "/t/genes.nwk",
                                   "/t/Concordance", 4)
-    assert cmd == ["iqtree2", "-t", "/t/IQTree.treefile", "--gcf", "/t/genes.nwk",
+    assert cmd == ["iqtree3", "-t", "/t/IQTree.treefile", "--gcf", "/t/genes.nwk",
                    "--prefix", "/t/Concordance", "-redo", "-T", "4"]
 
 
 def test_site_concordance_command_is_likelihood_based():
-    cmd = gp._Site_Concordance_Command("iqtree2", "/t/IQTree.treefile",
+    cmd = gp._Site_Concordance_Command("iqtree3", "/t/IQTree.treefile",
                                        "/c/Concatenated_Alignment.fasta", "LG+F+G4{0.5}",
                                        "/t/Concordance_sCF", 4)
-    assert cmd == ["iqtree2", "-te", "/t/IQTree.treefile",
+    assert cmd == ["iqtree3", "-te", "/t/IQTree.treefile",
                    "-s", "/c/Concatenated_Alignment.fasta", "-m", "LG+F+G4{0.5}",
                    "--scfl", "100", "--prefix", "/t/Concordance_sCF", "-redo", "-T", "4"]
     assert "--scf" not in cmd and "--gcf" not in cmd  # IQ-TREE 2.3.6 refuses the mix
-    seeded = gp._Site_Concordance_Command("iqtree2", "/t/IQTree.treefile",
+    seeded = gp._Site_Concordance_Command("iqtree3", "/t/IQTree.treefile",
                                           "/c/Concatenated_Alignment.fasta", "LG+F+G4{0.5}",
                                           "/t/Concordance_sCF", 4, Seed=42)
     assert seeded[-2:] == ["--seed", "42"]  # quartets are random: seed for reproducibility
@@ -405,7 +405,7 @@ def test_concordance_off_by_default(tmp_path):
 
 
 _FASTTREE = shutil.which("FastTreeMP") or shutil.which("fasttree")
-_IQTREE = shutil.which("iqtree2")
+_IQTREE = shutil.which("iqtree3")
 
 
 @pytest.mark.skipif(_FASTTREE is None or _IQTREE is None,
@@ -607,7 +607,7 @@ def test_resume_refuses_unmanifested_directory(tmp_path):
         gp.Core_Pipeline(config)
 
 
-@pytest.mark.skipif(any(shutil.which(t) is None for t in ("mmseqs", "mafft", "iqtree2")),
+@pytest.mark.skipif(any(shutil.which(t) is None for t in ("mmseqs", "mafft", "iqtree3")),
                     reason="modern-engine tools not on PATH (activate the environment.yml env to run)")
 def test_resume_real_run_killed_at_tree_stage(tmp_path, monkeypatch):
     """Real tools, tiny dataset: a first run whose tree stage dies,

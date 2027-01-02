@@ -66,7 +66,7 @@ def _run(tmp_path, out, tracker, resume, seed=42):
     tree_dir, concat_dir, out_dir, log_dir = _dirs(tmp_path)
     _FakeIQTree.commands = []
     with mock.patch.object(gp.subprocess, "Popen", _FakeIQTree):
-        info = gp.Run_IQTree(tree_dir, concat_dir, "iqtree2", 2, log_dir, out_dir, out,
+        info = gp.Run_IQTree(tree_dir, concat_dir, "iqtree3", 2, log_dir, out_dir, out,
                              Seed=seed, Tracker=tracker, Resume=resume)
     return info, tree_dir
 
@@ -235,7 +235,7 @@ def test_concordance_reads_alignments_already_renamed_to_genome_names(tmp_path, 
     with mock.patch.object(gp.multiprocessing, "Pool", fake_pool):
         with pytest.raises(gp.PipelineError, match="every gene tree build failed"):
             gp.Run_Concordance(str(tree_dir), str(tmp_path), str(alignment_dir),
-                               ["Protein_Family_1.fasta"], genomes, "FastTreeMP", "iqtree2",
+                               ["Protein_Family_1.fasta"], genomes, "FastTreeMP", "iqtree3",
                                1, str(tmp_path), out, Use_Raw=True)
     assert len(jobs) == 1  # the family was found (not "no family in >= 4 genomes")
 

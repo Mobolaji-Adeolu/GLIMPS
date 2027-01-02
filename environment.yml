@@ -28,5 +28,6 @@ dependencies:
   - mmseqs2=20.ae60e  # Phase 4: GLIMPS v2 clustering/search. Pinned (2026-12-17): family
                       # clustering and the PoCP search depend on the release; 20.ae60e is the
                       # release the review rounds were tested with.
-  - iqtree=2.3.6   # Phase 4: GLIMPS v2 tree inference (IQ-TREE 2)
+  - iqtree=3.1.4   # GLIMPS v2 tree inference (the program is iqtree3). Pinned: releases
+                   # before 3.1.1 give wrong site concordance (sCF) under LG+F+G4
   - pytest  # for the test suite in tests/

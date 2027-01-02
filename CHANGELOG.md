@@ -6,6 +6,25 @@ What changed in each GLIMPS release. See [README.md](README.md) for how to use G
 
 ---
 
+## Unreleased
+
+**Repeat a GLIMPS v2 run if you used the site values (sCF) from `--Concordance`.** You don't need to rebuild the tree: the entry below gives the command.
+
+### Changed
+
+- **GLIMPS v2 now uses IQ-TREE 3 (3.1.4) instead of IQ-TREE 2 (2.3.6). [changes results]** Only the sCF values from `--Concordance` change. Trees, branch lengths, SH-aLRT, UFBoot and gCF were identical in our comparison runs.
+  - IQ-TREE 2.3.6 has an error that made it skip about half or more of the usable sites when it worked out sCF. On 100 real genomes the average sCF was 51 instead of 61, and single branches were up to 42 points too low.
+  - To correct the sCF of a finished run, run this in its output folder. The new values are in `sCF.cf.stat`. (`--resume` would keep the old ones.)
+
+    ```bash
+    iqtree3 -te "Data/Phylogenetic Trees/IQTree.treefile" -s "GLIMPSe Output/Concatenated_Alignment.fasta" -m LG+F+G4 --scfl 100 --prefix sCF
+    ```
+
+  - **You need to install IQ-TREE 3.** Its program is called `iqtree3`, not `iqtree2`. If you installed GLIMPS from source, create the Conda environment again from `environment.yml`.
+  - Take `--iqtree iqtree2` out of saved commands. IQ-TREE 2 still runs if you name it, but its sCF values are wrong.
+
+---
+
 ## 2.1.0 (31 December 2026)
 
 Adds a genome comparison report and fixes several errors in 2.0.0. **Repeat a 2.0.0 run if it:**
